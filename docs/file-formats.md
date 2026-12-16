@@ -265,23 +265,33 @@ matching OpenGL):
 | `BuildRotMatrix_OrderB` | `0x004B2E40` | `Rz(-z) * Ry(-y) * Rx(-x)` | All child fighter limbs (`b00, b01, b03..b20`) |
 | `BuildRotMatrix_OrderC` | `0x004B2BC0` | `Rx(-x) * Ry(-y) * Rz(-z)` | Root Pelvis (`b02`) |
 
-### Fighter skeleton hierarchy & coordinate basis
+### Fighter skeleton hierarchy, `.GEO` vertex normals & joint offsets
 
 In native MK4 `.GEO` limb space, `-Y` is up on Pelvis/Torso/Head and
 proximal→distal on arm/leg segments, `-Z` is face/front, and `+X` is the
-fighter's left side.
+fighter's left side. Each 12-byte `.GEO` vertex stores three signed
+16-bit positions `(x=+0, y=+2, z=+4)` followed by a smooth 1.12
+fixed-point unit normal (`len ≈ 4095`) packed in **`(nz=+6, nx=+8, ny=+10)`**
+order (verified in `DrawMeshBlock @ 0x004BB250`: `TransformVertex(vtx+8, vtx+10, vtx+6)`),
+matching 99.7%–100% outward face alignment across both fighters and stages.
 
-| Limb | Parent | Anim bone | Rotation order | Notes |
-|------|--------|-----------|----------------|-------|
-| `0` Pelvis | *(root)* | `b02` | `OrderC` | Root transform; ninja/tabard cloth attaches at `(0, 0, 0)` |
-| `1` Torso | `0` | `b00` | `OrderB` | Origin `(0, 0, 0)` on Pelvis |
-| `2` Head | `1` | `b01` | `OrderB` | Neck socket measured from Torso crown vertices; Raiden hat lifts `(0, -34, -8)` |
-| `3..5` Left Arm (`+X`) | `1 → 3 → 4` | `b03, b05, b07` | `OrderB` | Shoulder socket on `+X` side of Torso |
-| `6..8` Right Arm (`-X`) | `1 → 6 → 7` | `b04, b06, b08` | `OrderB` | Drawn weapon attaches to `8` (Right Hand) |
-| `9..11` Left Leg (`+X`) | `0 → 9 → 10` | `b09, b11, b13` | `OrderB` | Hip socket on `+X` side of Pelvis |
-| `12..14` Right Leg (`-X`) | `0 → 12 → 13` | `b10, b12, b14` | `OrderB` | Hip socket on `-X` side of Pelvis |
-| Goro Lower Left Arm (`+X`) | `1` | `b15, b16, b17` | `OrderB` | 24-node clips only (`go_geo.geo` `sub[10..12]`) |
-| Goro Lower Right Arm (`-X`) | `1` | `b18, b19, b20` | `OrderB` | 24-node clips only (`go_geo.geo` `sub[13..15]`) |
+Every fighter's exact 3D joint offsets and accessory attachments live in
+the 28-byte skeleton descriptor records referenced by `MK4.EXE`
+`0x004DAE60`–`0x004DB158` (`raw_s32 / 256.0` in native `.GEO` units,
+right limbs mirroring `X`), where each node's `bid = word0 >> 20` maps
+directly to `anim_bone_index + 2`:
+
+| Limb | Parent | `MK4.EXE` `bid` | Anim bone | Rotation order | Notes |
+|------|--------|-----------------|-----------|----------------|-------|
+| `0` Pelvis | *(root)* | `0x004` | `b02` | `OrderC` | Root transform; front tabards/loincloths & Raiden sash (`sub[16]`) attach at `(0, 0, 0)` |
+| `1` Torso | `0` | `0x003` | `b01` | `OrderB` | Per-fighter waist offset (usually `(0, 0, 0)`; non-zero for Kai, Liu Kang, Jax, Goro) |
+| `2` Head | `1` | `0x002` | `b00` | `OrderB` | Exact neck offset; Raiden hat at `(0, -32.00, -2.56)`, Sonya ponytail at `(0, -16.12, +24.86)` |
+| `3..5` Left Arm (`+X`) | `1 → 3 → 4` | `0x005, 0x007, 0x009` | `b03, b05, b07` | `OrderB` | Exact 3D shoulder/elbow/wrist offsets; Reiko L hand guard (`sub[6]`) on `5` |
+| `6..8` Right Arm (`-X`) | `1 → 6 → 7` | `0x006, 0x008, 0x00A` | `b04, b06, b08` | `OrderB` | X-mirrored offsets; Reiko R hand guard (`sub[10]`) & drawn weapon on `8` |
+| `9..11` Left Leg (`+X`) | `0 → 9 → 10` | `0x00B, 0x00D, 0x00F` | `b09, b11, b13` | `OrderB` | Exact 3D hip/knee/ankle offsets; Sub-Zero L knee pad (`sub[13]`, `0xFFC`) bisects Thigh/Shin |
+| `12..14` Right Leg (`-X`) | `0 → 12 → 13` | `0x00C, 0x00E, 0x010` | `b10, b12, b14` | `OrderB` | X-mirrored offsets; Sub-Zero R knee pad (`sub[17]`, `0xFFD`) bisects Thigh/Shin |
+| Goro Lower Left Arm (`+X`) | `1` | `0x011..0x013` | `b15, b16, b17` | `OrderB` | 24-node clips only (`go_geo.geo` `sub[10..12]`, shoulder `(+55.93, -73.60, +20.61)`) |
+| Goro Lower Right Arm (`-X`) | `1` | `0x014..0x016` | `b18, b19, b20` | `OrderB` | 24-node clips only (`go_geo.geo` `sub[13..15]`, shoulder `(-55.93, -73.60, +20.61)`) |
 
 In decoded MK4 mocap world space, **`+Z_mk4`** is fight forward (toward
 the opponent), **`-Y_mk4`** is up, and **`+X_mk4`** is the open chest /

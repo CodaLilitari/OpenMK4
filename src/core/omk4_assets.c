@@ -324,9 +324,12 @@ static void read_geo_vtx(const uint8_t *base, uint32_t idx,
     out_pos->y = (float)omk4_read_s16_le(p + 2u);
     out_pos->z = (float)omk4_read_s16_le(p + 4u);
 
-    float nx = (float)omk4_read_s16_le(p + 6u);
-    float ny = (float)omk4_read_s16_le(p + 8u);
-    float nz = (float)omk4_read_s16_le(p + 10u);
+    /* MK4 .GEO stores 1.12 fixed-point smooth authored vertex normals in
+     * (nz=+6, nx=+8, ny=+10) order (verified in DrawMeshBlock @ 0x004bb250:
+     * TransformVertex(vtx+8, vtx+10, vtx+6) -> 99.7%-100% outward alignment). */
+    float nz = (float)omk4_read_s16_le(p + 6u);
+    float nx = (float)omk4_read_s16_le(p + 8u);
+    float ny = (float)omk4_read_s16_le(p + 10u);
     float len = sqrtf(nx * nx + ny * ny + nz * nz);
     if (len > 1e-4f) {
         float inv = 1.0f / len;

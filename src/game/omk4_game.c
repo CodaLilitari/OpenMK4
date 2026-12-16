@@ -473,10 +473,9 @@ static bool gpu_geo_load_ex(Omk4Game *game, const char *geo_filename, Omk4GpuGeo
                     }
                 }
 
-                /* Smooth fighter limb normals so specular & rim lighting look sculpted. */
-                if (!is_stage && sm->block_type == 1u) {
-                    omk4_renderer_smooth_mesh_normals(verts, dst, 0.25f);
-                }
+                /* MK4 .GEO vertices carry authentic 1.12 fixed-point smooth Gouraud
+                 * normals in (nz=+6, nx=+8, ny=+10) order (decoded by omk4_geo_decode),
+                 * so we preserve Midway's sculpted shading directly without faceting. */
 
                 if (out->batch_count >= batch_cap) {
                     batch_cap *= 2u;
@@ -1994,53 +1993,163 @@ static void render_stage_3d(Omk4Game *game, int32_t stage_id, float darken, floa
 typedef struct Omk4FighterRigMap {
     int8_t limb[15];       /* Primary submesh indices for the 15 humanoid bones */
     int8_t head_acc;       /* Optional head accessory (hat / hair / ponytail), -1 if none */
-    int8_t pelvis_acc;     /* Optional pelvis accessory (ninja front loincloth/tabard), -1 if none */
-    bool   wide_hat;       /* Lift wide-brimmed hat onto crown of head (Raiden) */
+    int8_t pelvis_acc;     /* Optional pelvis accessory (front loincloth/tabard/sash), -1 if none */
+    int8_t extra_acc_sub[2];  /* Optional bilateral limb accessories (Sub-Zero knee pads, Reiko hand guards) */
+    int8_t extra_acc_bone[2]; /* Parent humanoid bone indices (0..14) for extra_acc_sub, -1 if unused */
     bool   has_extra_arms; /* Goro's second pair of arms */
     int8_t extra_arm[6];   /* Lower L_arm (3) + Lower R_arm (3) primary submesh indices */
 } Omk4FighterRigMap;
 
-/* Verified per-fighter primary (block_type==1) submesh mapping across all 18 MK4 kombatants.
+/* Verified per-fighter primary (block_type==1) submesh mapping across all 18 MK4 kombatants
+ * (cross-verified directly against MK4.EXE skeleton descriptor table 0x004DAE60..0x004DB158).
  * Bone order: 0:Pelvis, 1:Torso, 2:Head,
  *   3..5:L_Arm(+X side: upper/fore/hand), 6..8:R_Arm(-X side: upper/fore/hand),
  *   9..11:L_Leg(+X side: thigh/shin/foot), 12..14:R_Leg(-X side: thigh/shin/foot). */
 static const Omk4FighterRigMap k_fighter_rigs[OMK4_FIGHTER_COUNT] = {
     /* 0: Kai (me_geo.geo, 17 prim; skips 2-tri markers 3 & 10) */
-    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 11,12,13, 14,15,16 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
-    /* 1: Raiden (ra_geo.geo, 17 prim; sub[3]=straw hat) */
-    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 10,11,12, 13,14,15 },  3, -1, true,  false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 11,12,13, 14,15,16 }, -1, -1, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
+    /* 1: Raiden (ra_geo.geo, 17 prim; sub[3]=straw hat, sub[16]=front sash) */
+    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 10,11,12, 13,14,15 },  3, 16, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
     /* 2: Shinnok (sh_geo.geo, 15 prim; feet are 17 tris) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
     /* 3: Liu Kang (lk_geo.geo, 16 prim; sub[3]=hair/headband) */
-    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 10,11,12, 13,14,15 },  3, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 10,11,12, 13,14,15 },  3, -1, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
     /* 4: Reptile (re_geo.geo, 18 prim; sub[2..5]=4 head variants) */
-    { { 0, 1, 2,  6, 7, 8,  9,10,11, 12,13,14, 15,16,17 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  6, 7, 8,  9,10,11, 12,13,14, 15,16,17 }, -1, -1, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
     /* 5: Scorpion (sc_geo.geo, 21 prim; sub[9]=front loincloth) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 15,16,17, 18,19,20 }, -1,  9, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 15,16,17, 18,19,20 }, -1,  9, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
     /* 6: Jax (jx_geo.geo, 15 prim) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
-    /* 7: Reiko (ns_geo.geo, 18 prim; sub[11]=front tabard, skips wrist cuffs 6,10) */
-    { { 0, 1, 2,  3, 4, 5,  7, 8, 9, 12,13,14, 15,16,17 }, -1, 11, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
+    /* 7: Reiko (ns_geo.geo, 18 prim; sub[11]=front tabard, sub[6,10]=L/R hand guards) */
+    { { 0, 1, 2,  3, 4, 5,  7, 8, 9, 12,13,14, 15,16,17 }, -1, 11, { 6,10}, { 5, 8}, false, {-1,-1,-1,-1,-1,-1} },
     /* 8: Johnny Cage (jc_geo.geo, 15 prim) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
     /* 9: Jarek (ja_geo.geo, 15 prim) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
     /* 10: Tanya (ta_geo.geo, 16 prim; UNIQUE: L_arm=2..4, Head=5, Ponytail=6, R_arm=7..9) */
-    { { 0, 1, 5,  2, 3, 4,  7, 8, 9, 10,11,12, 13,14,15 },  6, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 5,  2, 3, 4,  7, 8, 9, 10,11,12, 13,14,15 },  6, -1, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
     /* 11: Fujin (wg_geo.geo, 27 prim; sub[3..14]=flowing hair sway frames, neutral=3) */
-    { { 0, 1, 2, 15,16,17, 18,19,20, 21,22,23, 24,25,26 },  3, -1, false, false, {-1,-1,-1,-1,-1,-1} },
-    /* 12: Sub-Zero (sz_geo.geo, 18 prim; sub[9]=front tabard, skips boot straps 13,17) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 10,11,12, 14,15,16 }, -1,  9, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2, 15,16,17, 18,19,20, 21,22,23, 24,25,26 },  3, -1, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
+    /* 12: Sub-Zero (sz_geo.geo, 18 prim; sub[9]=front tabard, sub[13,17]=L/R blue knee pads) */
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 10,11,12, 14,15,16 }, -1,  9, {13,17}, {10,13}, false, {-1,-1,-1,-1,-1,-1} },
     /* 13: Quan Chi (qc_geo.geo, 15 prim) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
     /* 14: Sonya (sb_geo.geo, 27 prim; sub[3..14]=ponytail sway frames, centered neutral=4) */
-    { { 0, 1, 2, 15,16,17, 18,19,20, 21,22,23, 24,25,26 },  4, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2, 15,16,17, 18,19,20, 21,22,23, 24,25,26 },  4, -1, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
     /* 15: Goro (go_geo.geo, 22 prim; sub[3]=ponytail, 4..9=upper arms, 10..15=lower arms!) */
-    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 16,17,18, 19,20,21 },  3, -1, false, true,  {10,11,12, 13,14,15} },
+    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 16,17,18, 19,20,21 },  3, -1, {-1,-1}, {-1,-1}, true,  {10,11,12, 13,14,15} },
     /* 16: Noob Saibot (nns_geo.geo, 16 prim; sub[9]=front tabard) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 10,11,12, 13,14,15 }, -1,  9, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 10,11,12, 13,14,15 }, -1,  9, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
     /* 17: Meat (sc_g_geo.geo, 21 prim; sub[9]=front loincloth) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 15,16,17, 18,19,20 }, -1,  9, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 15,16,17, 18,19,20 }, -1,  9, {-1,-1}, {-1,-1}, false, {-1,-1,-1,-1,-1,-1} },
+};
+
+/* Exact per-fighter MK4.EXE joint offset tables (in native MK4 .GEO units = raw_s32 / 256.0f),
+ * extracted verbatim from 1998 US CD MK4.EXE skeleton descriptor blocks (0x004DAE60..0x004DB158).
+ * Right-side limbs mirror the X component (-x, +y, +z) exactly as in MK4.EXE. */
+typedef struct Omk4FighterJoints {
+    float torso[3];        /* Pelvis -> Torso */
+    float head[3];         /* Torso  -> Head */
+    float sh_l[3];         /* Torso  -> L_UpperArm (+X) */
+    float el_l[3];         /* L_UArm -> L_Forearm */
+    float wr_l[3];         /* L_FArm -> L_Hand */
+    float hip_l[3];        /* Pelvis -> L_Thigh (+X) */
+    float kn_l[3];         /* L_Thigh-> L_Shin */
+    float an_l[3];         /* L_Shin -> L_Foot */
+    float head_acc_off[3]; /* Head   -> Head accessory (Raiden hat, Sonya ponytail) */
+} Omk4FighterJoints;
+
+static const Omk4FighterJoints k_fighter_joints[OMK4_FIGHTER_COUNT] = {
+    /*  0: Kai (me_geo.geo) */
+    { {0.0f, -8.33f, 0.0f},  {0.0f, -149.72f, 20.29f},
+      {56.58f, -86.82f, 20.16f}, { 0.54f, -80.77f, 3.36f}, {1.34f, -78.22f, -1.48f},
+      {23.92f,  36.96f,  0.67f}, {-1.75f,-116.20f, 1.64f}, {13.17f,-132.38f,  9.41f},
+      {0.0f, 0.0f, 0.0f} },
+    /*  1: Raiden (ra_geo.geo; straw hat at (0, -32.00, -2.56)) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -147.20f, 18.81f},
+      {61.05f, -76.80f, 20.22f}, {-5.12f, -87.17f, 0.77f}, {5.76f, -71.04f,  0.00f},
+      {24.32f,  43.52f, -6.65f}, {-5.38f,-120.57f, 0.00f}, {15.36f,-129.28f,  5.12f},
+      {0.0f, -32.00f, -2.56f} },
+    /*  2: Shinnok (sh_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -149.63f, 21.25f},
+      {60.16f, -88.32f, 21.12f}, { 0.00f, -80.64f, 6.40f}, {1.28f, -74.24f, -1.28f},
+      {26.24f,  42.24f, 11.52f}, { 2.56f,-119.04f, 5.12f}, {12.80f,-134.40f,  8.96f},
+      {0.0f, 0.0f, 0.0f} },
+    /*  3: Liu Kang (lk_geo.geo) */
+    { {0.0f, -8.33f, -3.34f}, {0.0f, -149.72f, 20.29f},
+      {56.58f, -86.82f, 20.16f}, { 0.54f, -80.77f, 3.36f}, {1.34f, -78.22f, -1.48f},
+      {27.95f,  36.96f,  0.67f}, {-1.75f,-116.20f, 1.64f}, {11.15f,-132.38f,  9.41f},
+      {0.0f, 0.0f, 0.0f} },
+    /*  4: Reptile (re_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -149.63f, 21.25f},
+      {60.16f, -84.48f, 19.84f}, { 0.00f, -81.92f, 5.12f}, {2.56f, -79.36f,  0.00f},
+      {26.24f,  39.68f, 11.52f}, { 2.56f,-121.60f, 5.12f}, {13.44f,-134.40f,  8.96f},
+      {0.0f, 0.0f, 0.0f} },
+    /*  5: Scorpion (sc_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -138.09f, 22.04f},
+      {63.36f, -81.88f, 24.24f}, {-8.06f, -80.89f, 2.69f}, {4.35f, -64.64f, -0.77f},
+      {22.96f,  51.43f, -2.25f}, {-7.22f,-119.52f, 5.79f}, {17.92f,-127.31f,  7.04f},
+      {0.0f, 0.0f, 0.0f} },
+    /*  6: Jax (jx_geo.geo) */
+    { {0.0f, -6.53f, 0.0f},  {0.0f, -142.31f, 30.81f},
+      {58.75f, -82.25f, 29.38f}, {-7.83f, -84.86f, 1.30f}, {2.61f, -75.72f,  0.00f},
+      {24.15f,  40.47f, 11.75f}, {-7.31f,-122.46f, 5.88f}, {15.14f,-137.09f, 10.96f},
+      {0.0f, 0.0f, 0.0f} },
+    /*  7: Reiko (ns_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -138.11f, 22.31f},
+      {63.36f, -81.89f, 24.24f}, {-8.19f, -80.38f, 0.00f}, {4.35f, -64.64f,  0.00f},
+      {22.97f,  51.43f, -0.96f}, {-7.22f,-119.57f, 5.79f}, {14.72f,-129.66f,  7.04f},
+      {0.0f, 0.0f, 0.0f} },
+    /*  8: Johnny Cage (jc_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -138.11f, 28.93f},
+      {57.60f, -80.64f, 28.80f}, {-7.68f, -83.20f, 0.64f}, {2.56f, -74.36f,  0.00f},
+      {21.76f,  37.12f, 11.52f}, {-4.48f,-121.60f, 5.12f}, {14.72f,-132.48f,  1.92f},
+      {0.0f, 0.0f, 0.0f} },
+    /*  9: Jarek (ja_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -149.63f, 28.93f},
+      {57.60f, -80.64f, 28.80f}, {-7.68f, -83.20f, 1.28f}, {2.56f, -74.24f,  0.00f},
+      {26.24f,  39.68f, 11.52f}, { 2.56f,-121.60f, 5.12f}, {13.44f,-134.40f,  7.68f},
+      {0.0f, 0.0f, 0.0f} },
+    /* 10: Tanya (ta_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -138.24f,  5.12f},
+      {41.60f, -89.60f, 19.84f}, { 3.84f, -72.32f, 0.00f}, {0.00f, -65.92f,  0.00f},
+      {24.32f,  37.25f, 10.88f}, { 1.28f,-117.12f, 0.00f}, {11.52f,-120.32f,  8.32f},
+      {0.0f, 0.0f, 0.0f} },
+    /* 11: Fujin (wg_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -149.63f, 21.25f},
+      {62.85f, -87.17f, 23.04f}, { 0.51f, -77.57f, 4.48f}, {2.56f, -74.49f, -1.41f},
+      {26.62f,  46.08f,  0.64f}, {-1.66f,-114.58f, 5.40f}, {11.90f,-135.68f,  8.96f},
+      {0.0f, 0.0f, 0.0f} },
+    /* 12: Sub-Zero (sz_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -138.11f, 22.31f},
+      {63.36f, -81.89f, 24.24f}, {-8.19f, -80.38f, 0.00f}, {4.35f, -64.64f,  0.00f},
+      {22.97f,  51.43f, -0.96f}, {-7.22f,-119.57f, 5.79f}, {17.92f,-129.66f,  7.04f},
+      {0.0f, 0.0f, 0.0f} },
+    /* 13: Quan Chi (qc_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -140.16f, 18.81f},
+      {62.34f, -73.60f, 25.34f}, {-0.64f, -91.01f,-1.15f}, {1.28f, -78.72f,  3.20f},
+      {20.09f,  68.48f,  1.02f}, {-5.38f,-117.38f,-8.96f}, {12.16f,-122.88f,  8.96f},
+      {0.0f, 0.0f, 0.0f} },
+    /* 14: Sonya (sb_geo.geo; ponytail at (0, -16.12, +24.86)) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -137.76f, 13.44f},
+      {43.01f, -92.20f, 23.52f}, { 2.02f, -84.27f, 1.34f}, {0.00f, -66.93f,  0.54f},
+      {25.94f,  30.78f, 10.48f}, { 0.00f,-123.64f, 3.36f}, {16.93f,-128.21f, 12.77f},
+      {0.0f, -16.12f, 24.86f} },
+    /* 15: Goro (go_geo.geo; lower shoulders at (+/-55.93, -73.60, +20.61)) */
+    { {0.0f,  0.0f,  2.21f}, {0.0f, -186.06f, 26.76f},
+      {68.45f,-119.23f, 33.12f}, {-8.83f, -95.68f, 1.47f}, {2.94f, -85.38f,  0.00f},
+      {27.23f,  42.69f,  9.57f}, {-5.15f,-139.84f,10.89f}, {16.93f,-152.35f,  2.21f},
+      {0.0f, 0.0f, 0.0f} },
+    /* 16: Noob Saibot (nns_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -138.11f, 22.31f},
+      {63.36f, -81.89f, 24.24f}, {-8.19f, -80.38f, 0.00f}, {4.35f, -64.64f,  0.00f},
+      {22.97f,  51.43f, -0.96f}, {-7.22f,-119.57f, 5.79f}, {14.72f,-129.66f,  7.04f},
+      {0.0f, 0.0f, 0.0f} },
+    /* 17: Meat (sc_g_geo.geo) */
+    { {0.0f,  0.0f,  0.0f},  {0.0f, -138.09f, 22.04f},
+      {63.36f, -81.88f, 24.24f}, {-8.06f, -80.89f, 2.69f}, {4.35f, -64.64f, -0.77f},
+      {22.96f,  51.43f, -2.25f}, {-7.22f,-119.52f, 5.79f}, {17.92f,-127.31f,  7.04f},
+      {0.0f, 0.0f, 0.0f} },
 };
 
 /* Verified per-fighter MK4.EXE (.AP0/.AP1) idle stance and walk clip IDs
@@ -2290,9 +2399,9 @@ static void make_fallback_mk4_pose(Omk4AnimPose *out_pose)
     out_pose->bone_euler_rad[2].x = -175.0f * d2r;
     out_pose->bone_euler_rad[2].y =   75.0f * d2r;
     out_pose->bone_euler_rad[2].z =  175.0f * d2r;
-    /* b00: Torso slight twist toward opponent; b01: Head looking at opponent */
-    out_pose->bone_euler_rad[0].y =  -35.0f * d2r;
-    out_pose->bone_euler_rad[1].y =  -15.0f * d2r;
+    /* b01: Torso open toward camera; b00: Head turned toward opponent */
+    out_pose->bone_euler_rad[1].y =  -10.0f * d2r;
+    out_pose->bone_euler_rad[0].y =  -55.0f * d2r;
     /* b03/b05: Left arm (+X) guard; b04/b06: Right arm (-X) guard */
     out_pose->bone_euler_rad[3].x =  -25.0f * d2r;
     out_pose->bone_euler_rad[3].z = -150.0f * d2r;
@@ -2438,13 +2547,17 @@ static void render_fighter_3d(Omk4Game *game,
         uint32_t limb_count = 0u;
         int32_t  head_acc_sub = -1;
         int32_t  pelvis_acc_sub = -1;
-        bool     head_acc_wide_hat = false;
+        int32_t  extra_acc_sub[2] = { -1, -1 };
+        int8_t   extra_acc_bone[2] = { -1, -1 };
+        float    head_acc_off[3] = { 0.0f, 0.0f, 0.0f };
         bool     has_extra_arms = false;
         uint16_t extra_arm_sub[6] = {0};
-        uint32_t extra_arm_slot[6] = {0};
 
         const Omk4FighterRigMap *rig = (fighter_id >= 0 && fighter_id < (int32_t)OMK4_FIGHTER_COUNT)
                                            ? &k_fighter_rigs[fighter_id]
+                                           : NULL;
+        const Omk4FighterJoints *jnt = (fighter_id >= 0 && fighter_id < (int32_t)OMK4_FIGHTER_COUNT)
+                                           ? &k_fighter_joints[fighter_id]
                                            : NULL;
         bool rig_fits = (rig != NULL && prim_cnt >= 15u);
         if (rig_fits) {
@@ -2465,10 +2578,23 @@ static void render_fighter_3d(Omk4Game *game,
             limb_count = 15u;
             if (rig->head_acc >= 0 && (uint32_t)rig->head_acc < prim_cnt) {
                 head_acc_sub = (int32_t)prim_ids[rig->head_acc];
-                head_acc_wide_hat = rig->wide_hat;
+                if (jnt) {
+                    head_acc_off[0] = jnt->head_acc_off[0];
+                    head_acc_off[1] = jnt->head_acc_off[1];
+                    head_acc_off[2] = jnt->head_acc_off[2];
+                }
             }
             if (rig->pelvis_acc >= 0 && (uint32_t)rig->pelvis_acc < prim_cnt) {
                 pelvis_acc_sub = (int32_t)prim_ids[rig->pelvis_acc];
+            }
+            for (int ea = 0; ea < 2; ea++) {
+                if (rig->extra_acc_sub[ea] >= 0 &&
+                    (uint32_t)rig->extra_acc_sub[ea] < prim_cnt &&
+                    rig->extra_acc_bone[ea] >= 0 &&
+                    rig->extra_acc_bone[ea] < 15) {
+                    extra_acc_sub[ea]  = (int32_t)prim_ids[rig->extra_acc_sub[ea]];
+                    extra_acc_bone[ea] = rig->extra_acc_bone[ea];
+                }
             }
             if (rig->has_extra_arms) {
                 bool extra_ok = true;
@@ -2477,8 +2603,7 @@ static void render_fighter_3d(Omk4Game *game,
                         extra_ok = false;
                         break;
                     }
-                    extra_arm_slot[k] = (uint32_t)rig->extra_arm[k];
-                    extra_arm_sub[k]  = prim_ids[rig->extra_arm[k]];
+                    extra_arm_sub[k] = prim_ids[rig->extra_arm[k]];
                 }
                 has_extra_arms = extra_ok;
             }
@@ -2491,7 +2616,10 @@ static void render_fighter_3d(Omk4Game *game,
             if (cursor < prim_cnt && prim_miny[cursor] > -65.0f) {
                 if (prim_tris[cursor] >= 10u) {
                     head_acc_sub = (int32_t)prim_ids[cursor];
-                    head_acc_wide_hat = ((prim_maxx[cursor] - prim_minx[cursor]) > 80.0f);
+                    if ((prim_maxx[cursor] - prim_minx[cursor]) > 80.0f) {
+                        head_acc_off[1] = -32.0f;
+                        head_acc_off[2] = -2.56f;
+                    }
                 }
                 cursor++;
             }
@@ -2584,72 +2712,39 @@ static void render_fighter_3d(Omk4Game *game,
             blend_t = 0.0f;
         }
 
-        /* Compute exact MK4-unit anatomical joint sockets from measured .GEO vertex centroids
-         * and per-limb distal extents (all in native MK4 coordinates: -Y = up/distal). */
-        float neck_y = (limb_count > 1u && prim_miny[limb_slot[1]] < -40.0f)
-                           ? (prim_miny[limb_slot[1]] * 0.92f) : -134.0f;
-        float neck_z = 22.0f;
-        float sh_x   = (limb_count > 1u) ? (prim_maxx[limb_slot[1]] * 0.80f) : 60.0f;
-        float sh_y   = (limb_count > 1u && prim_miny[limb_slot[1]] < -40.0f)
-                           ? (prim_miny[limb_slot[1]] * 0.68f) : -96.0f;
-        float sh_z   = 22.0f;
-        float hip_x  = (limb_count > 0u) ? (prim_maxx[limb_slot[0]] * 0.68f) : 32.0f;
-        float hip_y  = (limb_count > 0u && prim_maxy[limb_slot[0]] > 20.0f)
-                           ? (prim_maxy[limb_slot[0]] * 0.72f) : 52.0f;
-        float hip_z  = 12.0f;
-        if (fg->sockets_valid) {
-            neck_y = fg->neck_pos.y;
-            neck_z = fg->neck_pos.z;
-            sh_x   = fg->shoulder_l_pos.x;
-            sh_y   = fg->shoulder_l_pos.y;
-            sh_z   = fg->shoulder_l_pos.z;
-            hip_x  = fg->hip_l_pos.x;
-            hip_y  = fg->hip_l_pos.y;
-            hip_z  = fg->hip_l_pos.z;
-        }
-        /* Clamp wide shoulder pauldrons (e.g. Raiden/Sub-Zero) without narrowing massive Goro. */
-        float sh_cap = (fighter_id == (int32_t)OMK4_FIGHTER_GORO) ? 78.0f : 61.0f;
-        if (sh_x > sh_cap) sh_x = sh_cap;
-
-        float uarm_l_len  = (limb_count > 3u  && prim_miny[limb_slot[3]]  < -25.0f) ? (prim_miny[limb_slot[3]]  * 0.90f) : -88.0f;
-        float farm_l_len  = (limb_count > 4u  && prim_miny[limb_slot[4]]  < -25.0f) ? (prim_miny[limb_slot[4]]  * 0.88f) : -82.0f;
-        float uarm_r_len  = (limb_count > 6u  && prim_miny[limb_slot[6]]  < -25.0f) ? (prim_miny[limb_slot[6]]  * 0.90f) : uarm_l_len;
-        float farm_r_len  = (limb_count > 7u  && prim_miny[limb_slot[7]]  < -25.0f) ? (prim_miny[limb_slot[7]]  * 0.88f) : farm_l_len;
-        float thigh_l_len = (limb_count > 9u  && prim_miny[limb_slot[9]]  < -35.0f) ? (prim_miny[limb_slot[9]]  * 0.91f) : -128.0f;
-        float shin_l_len  = (limb_count > 10u && prim_miny[limb_slot[10]] < -35.0f) ? (prim_miny[limb_slot[10]] * 0.91f) : -132.0f;
-        float thigh_r_len = (limb_count > 12u && prim_miny[limb_slot[12]] < -35.0f) ? (prim_miny[limb_slot[12]] * 0.91f) : thigh_l_len;
-        float shin_r_len  = (limb_count > 13u && prim_miny[limb_slot[13]] < -35.0f) ? (prim_miny[limb_slot[13]] * 0.91f) : shin_l_len;
-
-        /* MK4 skeleton hierarchy & animation bone mapping:
-         *   Limb 0(Pelvis) <- b02 (OrderC, root)
-         *   Limb 1(Torso)  <- b00 (OrderB, parent Pelvis)
-         *   Limb 2(Head)   <- b01 (OrderB, parent Torso)
-         *   Limb 3..5(L_Arm, +X) <- b03, b05, b07 (OrderB)
-         *   Limb 6..8(R_Arm, -X) <- b04, b06, b08 (OrderB)
-         *   Limb 9..11(L_Leg, +X) <- b09, b11, b13 (OrderB)
-         *   Limb 12..14(R_Leg, -X) <- b10, b12, b14 (OrderB) */
+        /* MK4 skeleton hierarchy & EXACT MK4.EXE animation bone mapping (bid = anim_bone + 2):
+         *   Limb 0(Pelvis) <- b02 (bid 0x004, OrderC, root)
+         *   Limb 1(Torso)  <- b01 (bid 0x003, OrderB, parent Pelvis)
+         *   Limb 2(Head)   <- b00 (bid 0x002, OrderB, parent Torso)
+         *   Limb 3..5(L_Arm, +X) <- b03, b05, b07 (bid 0x005/7/9, OrderB)
+         *   Limb 6..8(R_Arm, -X) <- b04, b06, b08 (bid 0x006/8/a, OrderB)
+         *   Limb 9..11(L_Leg, +X) <- b09, b11, b13 (bid 0x00b/d/f, OrderB)
+         *   Limb 12..14(R_Leg, -X) <- b10, b12, b14 (bid 0x00c/e/10, OrderB) */
         static const int8_t k_parent[15] = {
             -1,  0,  1,   1,  3,  4,   1,  6,  7,   0,  9, 10,   0, 12, 13
         };
         static const uint8_t k_anim_bone[15] = {
-             2u, 0u, 1u,  3u, 5u, 7u,  4u, 6u, 8u,  9u,11u,13u, 10u,12u,14u
+             2u, 1u, 0u,  3u, 5u, 7u,  4u, 6u, 8u,  9u,11u,13u, 10u,12u,14u
         };
+
+        /* Use exact MK4.EXE per-fighter 3D joint offsets (fallback to .GEO sockets if unknown). */
+        const Omk4FighterJoints *use_jnt = jnt ? jnt : &k_fighter_joints[5];
         float joff[15][3] = {
-            {  0.0f,  0.0f,        0.0f   }, /* 0: Pelvis root */
-            {  0.0f,  0.0f,        0.0f   }, /* 1: Torso */
-            {  0.0f,  neck_y,      neck_z }, /* 2: Head */
-            {  sh_x,  sh_y,        sh_z   }, /* 3: L_UpperArm (+X) */
-            {  0.0f,  uarm_l_len,  0.0f   }, /* 4: L_Forearm */
-            {  0.0f,  farm_l_len,  0.0f   }, /* 5: L_Hand */
-            { -sh_x,  sh_y,        sh_z   }, /* 6: R_UpperArm (-X) */
-            {  0.0f,  uarm_r_len,  0.0f   }, /* 7: R_Forearm */
-            {  0.0f,  farm_r_len,  0.0f   }, /* 8: R_Hand */
-            {  hip_x, hip_y,       hip_z  }, /* 9: L_Thigh (+X) */
-            {  0.0f,  thigh_l_len, 0.0f   }, /* 10: L_Shin */
-            {  0.0f,  shin_l_len,  0.0f   }, /* 11: L_Foot */
-            { -hip_x, hip_y,       hip_z  }, /* 12: R_Thigh (-X) */
-            {  0.0f,  thigh_r_len, 0.0f   }, /* 13: R_Shin */
-            {  0.0f,  shin_r_len,  0.0f   }  /* 14: R_Foot */
+            {  0.0f,               0.0f,               0.0f              }, /* 0: Pelvis root */
+            {  use_jnt->torso[0],  use_jnt->torso[1],  use_jnt->torso[2] }, /* 1: Torso */
+            {  use_jnt->head[0],   use_jnt->head[1],   use_jnt->head[2]  }, /* 2: Head */
+            {  use_jnt->sh_l[0],   use_jnt->sh_l[1],   use_jnt->sh_l[2]  }, /* 3: L_UpperArm (+X) */
+            {  use_jnt->el_l[0],   use_jnt->el_l[1],   use_jnt->el_l[2]  }, /* 4: L_Forearm */
+            {  use_jnt->wr_l[0],   use_jnt->wr_l[1],   use_jnt->wr_l[2]  }, /* 5: L_Hand */
+            { -use_jnt->sh_l[0],   use_jnt->sh_l[1],   use_jnt->sh_l[2]  }, /* 6: R_UpperArm (-X) */
+            { -use_jnt->el_l[0],   use_jnt->el_l[1],   use_jnt->el_l[2]  }, /* 7: R_Forearm */
+            { -use_jnt->wr_l[0],   use_jnt->wr_l[1],   use_jnt->wr_l[2]  }, /* 8: R_Hand */
+            {  use_jnt->hip_l[0],  use_jnt->hip_l[1],  use_jnt->hip_l[2] }, /* 9: L_Thigh (+X) */
+            {  use_jnt->kn_l[0],   use_jnt->kn_l[1],   use_jnt->kn_l[2]  }, /* 10: L_Shin */
+            {  use_jnt->an_l[0],   use_jnt->an_l[1],   use_jnt->an_l[2]  }, /* 11: L_Foot */
+            { -use_jnt->hip_l[0],  use_jnt->hip_l[1],  use_jnt->hip_l[2] }, /* 12: R_Thigh (-X) */
+            { -use_jnt->kn_l[0],   use_jnt->kn_l[1],   use_jnt->kn_l[2]  }, /* 13: R_Shin */
+            { -use_jnt->an_l[0],   use_jnt->an_l[1],   use_jnt->an_l[2]  }  /* 14: R_Foot */
         };
 
         /* 1. Compute full MK4 forward kinematics in native MK4 coordinates. */
@@ -2741,31 +2836,27 @@ static void render_fighter_3d(Omk4Game *game,
         dp.lit = true;
         dp.double_sided = true;
         dp.alpha_cutoff = 0.1f;
-        dp.specular_power = 42.0f;
-        dp.specular_scale = 0.28f;
-        dp.rim_strength = 0.24f;
+        dp.specular_power = 36.0f;
+        dp.specular_scale = 0.14f;
+        dp.rim_strength = 0.14f;
 
         for (uint32_t bi = 0u; bi < limb_count; bi++) {
             draw_submesh_batches(r, fg, limb_sub[bi], bone_world[bi], &dp, do_shadow, shadow_light);
         }
 
-        /* Goro's iconic lower pair of arms driven by real 24-node .AP0/.AP1 bones b15..b20! */
+        /* Goro's iconic lower pair of arms driven by exact MK4.EXE lower-shoulder sockets
+         * and real 24-node .AP0/.AP1 bones b15..b20! */
         if (has_extra_arms && limb_count >= 9u) {
-            float l_sh_x = sh_x * 0.72f;
-            float l_sh_y = sh_y * 0.36f;
-            float l_sh_z = sh_z * 0.65f;
+            const float l_sh_x = 55.93f;
+            const float l_sh_y = -73.60f;
+            const float l_sh_z = 20.61f;
             for (int side = 0; side < 2; side++) {
-                float sx = (side == 0) ? l_sh_x : -l_sh_x;
+                float sign = (side == 0) ? 1.0f : -1.0f;
                 uint32_t eb0 = (side == 0) ? 15u : 18u;
                 uint32_t fb_u = (side == 0) ? 3u : 4u;
                 uint32_t fb_f = (side == 0) ? 5u : 6u;
                 uint32_t fb_h = (side == 0) ? 7u : 8u;
                 bool has_lower_bones = (pose0.bone_count >= 21u && pose1.bone_count >= 21u);
-
-                float lu_len = (prim_miny[extra_arm_slot[side * 3 + 0]] < -25.0f)
-                                   ? (prim_miny[extra_arm_slot[side * 3 + 0]] * 0.90f) : uarm_l_len;
-                float lf_len = (prim_miny[extra_arm_slot[side * 3 + 1]] < -25.0f)
-                                   ? (prim_miny[extra_arm_slot[side * 3 + 1]] * 0.88f) : farm_l_len;
 
                 Omk4Vec3 eu0 = has_lower_bones ? pose0.bone_euler_rad[eb0 + 0u] : pose0.bone_euler_rad[fb_u];
                 Omk4Vec3 eu1 = has_lower_bones ? pose1.bone_euler_rad[eb0 + 0u] : pose1.bone_euler_rad[fb_u];
@@ -2779,19 +2870,19 @@ static void render_fighter_3d(Omk4Game *game,
 
                 mat4_mk4_rot_b(ra, eu0); mat4_mk4_rot_b(rb, eu1);
                 mat4_blend_rot_orthonormal(r_bl, ra, rb, blend_t);
-                omk4_mat4_translate(t_l, sx, l_sh_y, l_sh_z);
+                omk4_mat4_translate(t_l, sign * l_sh_x, l_sh_y, l_sh_z);
                 omk4_mat4_mul(m_l, t_l, r_bl);
                 omk4_mat4_mul(u_mk4, bone_mk4[1], m_l);
 
                 mat4_mk4_rot_b(ra, ef0); mat4_mk4_rot_b(rb, ef1);
                 mat4_blend_rot_orthonormal(r_bl, ra, rb, blend_t);
-                omk4_mat4_translate(t_l, 0.0f, lu_len, 0.0f);
+                omk4_mat4_translate(t_l, sign * use_jnt->el_l[0], use_jnt->el_l[1], use_jnt->el_l[2]);
                 omk4_mat4_mul(m_l, t_l, r_bl);
                 omk4_mat4_mul(f_mk4, u_mk4, m_l);
 
                 mat4_mk4_rot_b(ra, eh0); mat4_mk4_rot_b(rb, eh1);
                 mat4_blend_rot_orthonormal(r_bl, ra, rb, blend_t);
-                omk4_mat4_translate(t_l, 0.0f, lf_len, 0.0f);
+                omk4_mat4_translate(t_l, sign * use_jnt->wr_l[0], use_jnt->wr_l[1], use_jnt->wr_l[2]);
                 omk4_mat4_mul(m_l, t_l, r_bl);
                 omk4_mat4_mul(h_mk4, f_mk4, m_l);
 
@@ -2807,10 +2898,9 @@ static void render_fighter_3d(Omk4Game *game,
         /* Attach head accessory (Raiden's straw hat, Liu Kang's hair, Tanya/Sonya/Fujin/Goro ponytail) */
         if (head_acc_sub >= 0 && limb_count >= 3u) {
             float acc_mat[16];
-            if (head_acc_wide_hat) {
+            if (head_acc_off[0] != 0.0f || head_acc_off[1] != 0.0f || head_acc_off[2] != 0.0f) {
                 float lift[16];
-                /* Lift Raiden's conical hat cleanly onto the crown/brow in MK4 Head-local space (-Y = up) */
-                omk4_mat4_translate(lift, 0.0f, -34.0f, -8.0f);
+                omk4_mat4_translate(lift, head_acc_off[0], head_acc_off[1], head_acc_off[2]);
                 omk4_mat4_mul(acc_mat, bone_world[2], lift);
             } else {
                 memcpy(acc_mat, bone_world[2], sizeof(acc_mat));
@@ -2818,9 +2908,33 @@ static void render_fighter_3d(Omk4Game *game,
             draw_submesh_batches(r, fg, (uint16_t)head_acc_sub, acc_mat, &dp, false, shadow_light);
         }
 
-        /* Attach ninja/tabard pelvis loincloth directly to Pelvis root (0,0,0) */
+        /* Attach front loincloth/tabard/sash directly to Pelvis root (0,0,0) */
         if (pelvis_acc_sub >= 0 && limb_count >= 1u) {
             draw_submesh_batches(r, fg, (uint16_t)pelvis_acc_sub, bone_world[0], &dp, false, shadow_light);
+        }
+
+        /* Attach bilateral limb accessories (Sub-Zero blue knee pads bisecting the Thigh/Shin
+         * bend just like MK4.EXE 0xffc/0xffd helper bones; Reiko spiked hand guards on L/R Hand). */
+        for (int ea = 0; ea < 2; ea++) {
+            if (extra_acc_sub[ea] >= 0 && extra_acc_bone[ea] >= 0 && (uint32_t)extra_acc_bone[ea] < limb_count) {
+                int8_t bidx = extra_acc_bone[ea];
+                if ((bidx == 10 || bidx == 13) && k_parent[bidx] >= 0) {
+                    /* Knee-pad bisector: sit at Shin origin with 50% orthonormal blend between
+                     * Thigh and Shin rotations so knee pads hug the kneecap during deep bends. */
+                    float r_bis[16], acc_mk4[16], acc_world[16];
+                    mat4_blend_rot_orthonormal(r_bis, bone_mk4[k_parent[bidx]], bone_mk4[bidx], 0.5f);
+                    memcpy(acc_mk4, r_bis, sizeof(acc_mk4));
+                    acc_mk4[12] = bone_mk4[bidx][12];
+                    acc_mk4[13] = bone_mk4[bidx][13];
+                    acc_mk4[14] = bone_mk4[bidx][14];
+                    omk4_mat4_mul(acc_world, m_root, acc_mk4);
+                    draw_submesh_batches(r, fg, (uint16_t)extra_acc_sub[ea],
+                                         acc_world, &dp, false, shadow_light);
+                } else {
+                    draw_submesh_batches(r, fg, (uint16_t)extra_acc_sub[ea],
+                                         bone_world[bidx], &dp, false, shadow_light);
+                }
+            }
         }
     } else if (game->box_mesh) {
         /* Fallback stylized 3D fighter silhouette (only if FILESYS.DAT absent in unit tests) */
