@@ -23,7 +23,7 @@ While planning [OpenMKGold](https://github.com/CodaLilitari/OpenMKGold), Andrei 
 ## Open questions for Andrei
 
 1. **The reference executable.** Proposed: the CD's `MK4.EXE`, if its MD5 matches mk4decomp's target (`a3d2bf7f1222e5fcf8df93c7d8d8b5cf`); otherwise decide between the CD and GOG builds once both are hashed ([game plan](game-plan.md#which-executable)).
-2. **Goals beyond the port.** [Proposed](game-plan.md#goals-beyond-the-port): online play with rollback, modding, HD packs. None are agreed yet.
+2. **Goals: set.** Andrei set them on 16 December 2026: SDL3, modern netcode for online play, higher resolutions and widescreen, custom textures, mouse and keyboard ([game plan](game-plan.md#andreis-goals)). Modding and HD sound packs are likely but not yet set.
 3. **Contact.** Whether to send Nathan Casabieille and mariuszk911 a direct message about OpenMK4 (Andrei prefers a direct message to an unsolicited GitHub issue).
 
 ## Next, in order

@@ -57,10 +57,10 @@ Andrei has both builds (16 December 2026), kept outside any checkout in `E:\Open
 
 ## Phase 3: modern subsystems
 
-Behind an SDL3 platform layer, switched on one at a time inside the hooked game:
+Behind an **SDL3** platform layer, switched on one at a time inside the hooked game:
 
 - **Renderer**: OpenGL 3.3 (and later SDL's GPU API), with classic modes that look like the original software renderer and like Glide, and a separate enhanced mode; higher resolutions, widescreen where the camera allows it, and texture packs by hash.
-- **Input**: keyboard, gamepads and arcade sticks, with rebinding.
+- **Input**: mouse and keyboard, gamepads and arcade sticks, with rebinding.
 - **Audio**: a native mixer in place of DirectSound, and the CD music from OGG files ripped from the player's own disc.
 - **Files**: read `FILESYS.DAT` from an install, the CD image or the GOG installer.
 
@@ -70,13 +70,16 @@ Behind an SDL3 platform layer, switched on one at a time inside the hooked game:
 - Replay the traces from Phase 1 and match the original on every frame. A fighting game's simulation is small and deterministic, which makes this checkable.
 - Builds for Windows, Linux and macOS.
 
-## Goals beyond the port
+## Andrei's goals
 
-**Proposed, not yet agreed with Andrei:**
+Set on 16 December 2026. Some arrive in Phase 3 inside the hooked game; all of them in the standalone engine:
 
-- **Online play with rollback.** A deterministic standalone engine is exactly what rollback needs, and the design can be shared with katana-recomp's work for OpenMKGold.
-- Modding: new fighters, arenas and moves from loose files.
-- HD textures and sound packs, as for OpenOutwars.
+- **SDL3** for the window, input, sound and files (Phase 3).
+- **Modern netcode for online play.** The PC game has no online play of its own. A deterministic standalone engine is what rollback needs, and the design can follow katana-recomp's for OpenMKGold: only the controllers travel, guesses are corrected by going back a few frames, and the two machines' states are compared as they play. A relay for players behind NAT and a lobby, as OpenOutwars has, come with it.
+- **Higher resolutions, and widescreen** where the camera allows it without showing what the arenas were never built to show.
+- **Custom textures**: dump the game's textures and replace them by hash, at any size.
+- **Mouse and keyboard**, with rebinding, alongside gamepads and arcade sticks.
+- Also likely, not yet set: modding (new fighters, arenas and moves from loose files) and HD sound packs, as for OpenOutwars.
 
 ## Relationship to OpenMKGold
 

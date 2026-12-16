@@ -15,6 +15,14 @@ Two good projects already exist, and we learn from both ([prior art](docs/game-p
 
 Both keep the original program's shape: its data is rebuilt from your `MK4.EXE` in memory at every start and reached through the executable's 32-bit addresses. OpenMK4 goes the other way, as OpenJKDF2 did. It replaces the game's code piece by piece inside the original executable, checks every piece against the original, and then leaves the executable behind. The result is a **64-bit engine with its own data structures** that reads your own game files, runs on Windows, Linux and macOS, and can be modded and extended.
 
+## Goals
+
+- **SDL3**, 64-bit, on Windows, Linux and macOS.
+- **Online play** with modern netcode (rollback).
+- **Higher resolutions** and, where the camera allows it, **widescreen**.
+- **Custom textures**, replaced by hash.
+- **Mouse and keyboard** with rebinding, as well as gamepads and arcade sticks.
+
 ## Bring your own copy
 
 This repository contains code, documentation and file hashes only: no executables, data files, art, sound, music, movies or extracted assets. You need your own copy of Mortal Kombat 4 for the PC: the 1998 CD or the [GOG release](https://www.gog.com/game/mortal_kombat_4).
