@@ -92,6 +92,8 @@ jobs:
              GOG install folder, or CD disk image (.cue / .iso / .bin), or
              drag and drop it onto the OpenMK4 window.
           3. Press F6 anytime from the Main Menu or Options to change game assets.
+          4. Press F7 anytime to open Graphics & RTX Enhancements (4K, SSAA, MSAA,
+             FXAA 3.11, 16x AF, HDR Bloom, CAS sharpening, Adaptive VSync, low-latency sync).
 
           No copyrighted game files are bundled with OpenMK4.
           EOF
@@ -181,6 +183,8 @@ jobs:
              PC CD or GOG install folder, or click "Browse Disk Image..." to select
              a .cue / .iso / .bin disk image (or drag and drop it onto the window).
           3. Press F6 anytime from the Main Menu or Options to change game assets.
+          4. Press F7 anytime to open Graphics & RTX Enhancements (4K, SSAA, MSAA,
+             FXAA 3.11, 16x AF, HDR Bloom, CAS sharpening, Adaptive VSync, low-latency sync).
 
           Optional Phase 2 CD Hook (hook\dsound.dll):
              Drop into an unmodified 1998 US CD MK4.EXE directory to run the
@@ -331,6 +335,8 @@ jobs:
              folder, or CD disk image (.cue / .iso / .bin), or drag & drop it onto
              the OpenMK4 window.
           3. Press F6 anytime from the Main Menu or Options to change game assets.
+          4. Press F7 anytime to open Graphics & RTX Enhancements (4K, SSAA, MSAA,
+             FXAA 3.11, 16x AF, HDR Bloom, CAS sharpening, Adaptive VSync, low-latency sync).
 
           No copyrighted game files are bundled with OpenMK4.
           EOF
@@ -403,8 +409,8 @@ jobs:
             5. Press **`F6`** anytime from the Main Menu or Options to switch install folders or disk images.
 
             ### Highlights
-            - **Standalone 64-bit SDL3 + OpenGL 3.3 Engine**: Native Classic 4:3 (320x240 SW / 640x480 Glide + scanlines) and Enhanced Hor+ 16:9 HD widescreen, 32-voice ESF/ECM/CD-DA audio mixer, keyboard/mouse/gamepad rebinding, and 64-bit hash `--dump-textures` / `--texture-pack` HD texture replacement.
-            - **Deterministic Rollback Netcode**: Controller-only UDP rollback + relay server with configurable delay, rollback window, and periodic state checksum desync detection.
-            - **GUI Asset & Disk-Image Importer**: Native OS folder/file dialogs (`SDL_ShowOpenFolderDialog` / `SDL_ShowOpenFileDialog`), built-in clean-room ISO-9660 + MODE1/MODE2 `.cue`/`.bin` extractor, drag-and-drop, and per-user config persistence.
-            - **Windows Phase 2 Hook (`hook/dsound.dll`)**: Included in the Windows x64 zip — 66 shadow- and active-verified C replacements for unmodified 1998 US CD `MK4.EXE`.
+            - **Modern GPU & NVIDIA RTX Enhancements (`F7`)**: Live in-game Graphics & RTX Settings overlay persisted to `openmk4.cfg` — supports 720p/1080p/1440p/**4K UHD** output, **100%–200% SSAA** internal render scaling, hardware **MSAA (2×/4×/8×)** + Alpha-to-Coverage, **FXAA 3.11 HQ**, **16× Anisotropic Filtering** + trilinear mipmaps, **RGBA16F multi-pass HDR Bloom**, **Contrast Adaptive Sharpening (CAS)**, real-time GPU 1998 texture micro-sharpen, smooth vertex normals + Blinn-Phong specular + Fresnel rim lighting, **Adaptive VSync**, **1-frame GPU fence** low-latency sync, Windows `NvOptimusEnablement` discrete GPU selection, and NVIDIA `GL_NVX_gpu_memory_info` live VRAM telemetry.
+            - **Complete 12-Stage & 18-Fighter `.GEO` Visual Overhaul**: Recovers 149 previously-skipped `.GEO` stage floor (`0x40`) and animated flame/portal (`0x100`) blocks across all 12 arenas (including full Tomb pillars/braziers/floor, Prison spinning fan, Reptile's Lair giant 3D Skull cavern, and Shinnok's Spire monument + cliff) plus verified per-fighter rigs for all 18 kombatants (including 4-armed Goro, Raiden's hat, Tanya/Sonya/Fujin hair, and Shinnok's feet) and overhauled beveled metallic HUD & Character Select UI.
+            - **Zero-Missing Hash Texture Packs (`--dump-textures` / `--texture-pack`)**: Eliminated synthetic floor hashes and added recursive flexible matching (`<hash>.png`, `<HASH>.PNG`, `<name>_<hash>.png`, subdirectories) with live `overridden/total` telemetry.
+            - **Deterministic Rollback Netcode & GUI Asset Importer (`F6`)**: Controller-only UDP rollback + relay server with zero-desync checksums, native OS folder/file pickers, built-in ISO-9660 + `.cue`/`.bin` extractor, and Phase 2 Windows `hook/dsound.dll` (66 verified C replacements).
           files: /tmp/all-artifacts/*

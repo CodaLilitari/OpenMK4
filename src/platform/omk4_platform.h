@@ -22,6 +22,7 @@ typedef struct Omk4PlatformConfig {
     bool        fullscreen;
     bool        headless;
     bool        vsync;
+    int         vsync_mode; /* 0=OFF, 1=ON, 2=ADAPTIVE (-1 with fallback to 1) */
     bool        resizable;
     int         tick_hz; /* Default: 60 */
 } Omk4PlatformConfig;
@@ -74,8 +75,12 @@ bool omk4_platform_set_fullscreen(Omk4Platform *platform, bool fullscreen);
 bool omk4_platform_toggle_fullscreen(Omk4Platform *platform);
 bool omk4_platform_is_fullscreen(const Omk4Platform *platform);
 
-/* Enable or disable swap-interval vsync. */
+/* Resize logical window (windowed mode; re-centers window on desktop). */
+bool omk4_platform_set_window_size(Omk4Platform *platform, int width, int height);
+
+/* Enable/disable swap-interval vsync or set explicit mode (0=OFF, 1=ON, 2=ADAPTIVE). */
 bool omk4_platform_set_vsync(Omk4Platform *platform, bool vsync);
+bool omk4_platform_set_vsync_mode(Omk4Platform *platform, int mode);
 
 /* Update window title bar text (no-op in headless mode). */
 void omk4_platform_set_title(Omk4Platform *platform, const char *title);

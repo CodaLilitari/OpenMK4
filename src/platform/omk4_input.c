@@ -274,6 +274,8 @@ void omk4_input_handle_sdl_event(Omk4Input *in, const void *sdl_event) {
                 in->pending_hotkeys |= OMK4_HOTKEY_QUICK_RESET;
             } else if (ev->key.scancode == SDL_SCANCODE_F6) {
                 in->pending_hotkeys |= OMK4_HOTKEY_ASSET_SETUP;
+            } else if (ev->key.scancode == SDL_SCANCODE_F7) {
+                in->pending_hotkeys |= OMK4_HOTKEY_GRAPHICS_MENU;
             } else if (ev->key.scancode == SDL_SCANCODE_F8) {
                 in->pending_hotkeys |= OMK4_HOTKEY_DUMP_TEXTURES;
             } else if (ev->key.scancode == SDL_SCANCODE_F9) {

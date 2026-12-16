@@ -433,6 +433,50 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    /* 0. GPU telemetry & runtime RTX/modern graphics enhancement toggles */
+    Omk4GpuInfo ginfo;
+    omk4_renderer_get_gpu_info(rend, &ginfo);
+    CHECK(ginfo.renderer[0] != '\0' && ginfo.gl_version[0] != '\0' && ginfo.max_texture_size >= 512,
+          "GPU info telemetry populated");
+
+    omk4_renderer_set_render_scale(rend, 150);
+    int ss_w = 0, ss_h = 0;
+    omk4_renderer_get_internal_size(rend, &ss_w, &ss_h);
+    CHECK(ss_w == 1920 && ss_h == 1080 && omk4_renderer_get_render_scale(rend) == 150,
+          "150% SSAA internal render scale produces 1920x1080 internal FBO");
+    omk4_renderer_set_render_scale(rend, 100);
+
+    omk4_renderer_set_msaa(rend, 4);
+    CHECK(omk4_renderer_get_msaa(rend) == 4, "MSAA 4x configured");
+    omk4_renderer_set_fxaa(rend, true);
+    CHECK(omk4_renderer_get_fxaa(rend), "FXAA 3.11 enabled");
+    omk4_renderer_set_anisotropy(rend, 16);
+    CHECK(omk4_renderer_get_anisotropy(rend) == 16, "16x AF configured");
+    omk4_renderer_set_bloom(rend, true);
+    CHECK(omk4_renderer_get_bloom(rend), "HDR bloom enabled");
+    omk4_renderer_set_sharpen(rend, 0.45f);
+    CHECK(omk4_renderer_get_sharpen(rend) > 0.40f, "CAS sharpen configured");
+    omk4_renderer_set_enhanced_lighting(rend, true);
+    CHECK(omk4_renderer_get_enhanced_lighting(rend), "enhanced lighting enabled");
+    omk4_renderer_set_texture_upscale(rend, true);
+    CHECK(omk4_renderer_get_texture_upscale(rend), "GPU 1998 texture sharpen enabled");
+    omk4_renderer_set_low_latency_sync(rend, true);
+    CHECK(omk4_renderer_get_low_latency_sync(rend), "low-latency 1-frame GPU fence enabled");
+
+    /* Smooth normal sanity check on a bent 2-triangle wedge */
+    Omk4Vertex3D wedge[6];
+    memset(wedge, 0, sizeof(wedge));
+    wedge[0].pos[0] = -10.0f; wedge[0].pos[1] = 0.0f; wedge[0].pos[2] = 0.0f;
+    wedge[1].pos[0] =   0.0f; wedge[1].pos[1] = 0.0f; wedge[1].pos[2] = 5.0f;
+    wedge[2].pos[0] =   0.0f; wedge[2].pos[1] = 10.0f; wedge[2].pos[2] = 5.0f;
+    wedge[3].pos[0] =   0.0f; wedge[3].pos[1] = 0.0f; wedge[3].pos[2] = 5.0f;
+    wedge[4].pos[0] =  10.0f; wedge[4].pos[1] = 0.0f; wedge[4].pos[2] = 0.0f;
+    wedge[5].pos[0] =   0.0f; wedge[5].pos[1] = 10.0f; wedge[5].pos[2] = 5.0f;
+    for (int wi = 0; wi < 6; ++wi) { wedge[wi].normal[2] = 1.0f; }
+    omk4_renderer_smooth_mesh_normals(wedge, 6u, 0.25f);
+    CHECK(wedge[1].normal[2] > 0.9f && fabsf(wedge[1].normal[0]) < 0.05f,
+          "smooth_mesh_normals averages shared ridge vertex smoothly outward");
+
     /* Try opening real CD FILESYS.DAT; fallback cleanly if absent in CI */
     char            data_dir[OMK4_MAX_PATH];
     Omk4FsysArchive arc;
@@ -712,6 +756,54 @@ int main(int argc, char **argv) {
               pinfo.overridden && pinfo.width == HD && pinfo.height == HD,
           "texture pack override loaded at 512x512 HD resolution");
     CHECK(omk4_renderer_override_count(rend) >= 1u, "override_count incremented");
+
+    /* 4b. Flexible texture-pack matching: subdirectory + descriptive prefix + uppercase HEX + .PNG */
+    char flex_pack_dir[OMK4_MAX_PATH];
+    char flex_sub_dir[OMK4_MAX_PATH + 16];
+#if defined(_WIN32)
+    snprintf(flex_pack_dir, sizeof(flex_pack_dir), "%s\\omk4-render-flex-pack", tmp_root);
+    snprintf(flex_sub_dir, sizeof(flex_sub_dir), "%s\\hd_4x", flex_pack_dir);
+#else
+    snprintf(flex_pack_dir, sizeof(flex_pack_dir), "/tmp/omk4-render-flex-pack");
+    snprintf(flex_sub_dir, sizeof(flex_sub_dir), "/tmp/omk4-render-flex-pack/hd_4x");
+#endif
+    omk4_renderer_set_dump_dir(rend, flex_pack_dir);
+    omk4_renderer_set_dump_dir(rend, flex_sub_dir);
+    omk4_renderer_set_dump_dir(rend, NULL);
+
+    uint8_t tiny_src[16u * 16u * 4u];
+    for (size_t i = 0u; i < sizeof(tiny_src); i += 4u) {
+        tiny_src[i + 0u] = (uint8_t)((i / 4u) & 0xFFu);
+        tiny_src[i + 1u] = 90u;
+        tiny_src[i + 2u] = 180u;
+        tiny_src[i + 3u] = 255u;
+    }
+    uint64_t tiny_hash = omk4_texture_compute_hash(16u, 16u, tiny_src);
+    char tiny_hex[17];
+    omk4_tex_hash_to_hex(tiny_hash, tiny_hex);
+    for (int k = 0; k < 16; ++k) {
+        if (tiny_hex[k] >= 'a' && tiny_hex[k] <= 'f') {
+            tiny_hex[k] = (char)(tiny_hex[k] - 'a' + 'A');
+        }
+    }
+    uint8_t tiny_hd[64u * 64u * 4u];
+    memset(tiny_hd, 200, sizeof(tiny_hd));
+    char flex_png[OMK4_MAX_PATH + 64];
+    snprintf(flex_png, sizeof(flex_png), "%s/stage_tomb_%s.PNG", flex_sub_dir, tiny_hex);
+    CHECK(omk4_png_write_rgba(flex_png, tiny_hd, 64u, 64u, 64u * 4u),
+          "write flexible <prefix>_<HASH>.PNG inside pack subdirectory");
+
+    omk4_renderer_set_texture_pack_dir(rend, flex_pack_dir);
+    Omk4TextureHandle flex_tex = omk4_renderer_create_texture(
+        rend, tiny_src, 16u, 16u, "flex_test", OMK4_TEX_FILTER_LINEAR, true);
+    Omk4TextureInfo finfo;
+    uint32_t stat_tot = 0u, stat_ovr = 0u, stat_idx = 0u;
+    omk4_renderer_get_pack_stats(rend, &stat_tot, &stat_ovr, &stat_idx);
+    CHECK(omk4_renderer_get_texture_info(rend, flex_tex, &finfo) &&
+          finfo.overridden && finfo.width == 64u && finfo.height == 64u &&
+          stat_idx >= 1u && stat_ovr >= 2u && stat_tot >= stat_ovr,
+          "flexible subdir <prefix>_<UPPER_HASH>.PNG matched & pack stats accurate");
+    omk4_renderer_destroy_texture(rend, flex_tex);
 
     /* Render side-by-side comparison + verify pixel delta against baseline */
     omk4_renderer_begin_frame(rend, 0.04f, 0.04f, 0.06f, 1.0f);

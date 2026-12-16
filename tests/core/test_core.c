@@ -291,9 +291,19 @@ static void test_tga_config_cdmusic_synthetic(void)
     Omk4Config c1, c2;
     omk4_config_set_defaults(&c1);
     c1.video.mode = OMK4_VIDEO_CLASSIC_4_3;
-    c1.video.width = 1920u;
-    c1.video.height = 1080u;
+    c1.video.width = 2560u;
+    c1.video.height = 1440u;
     c1.video.integer_scale = true;
+    c1.video.vsync_mode = OMK4_VSYNC_ADAPTIVE;
+    c1.video.msaa_samples = 8u;
+    c1.video.fxaa = false;
+    c1.video.anisotropy = 16u;
+    c1.video.render_scale_pct = 150u;
+    c1.video.bloom = false;
+    c1.video.sharpen_pct = 65u;
+    c1.video.enhanced_lighting = false;
+    c1.video.texture_upscale = false;
+    c1.video.low_latency_sync = false;
     c1.video.dump_textures = true;
     snprintf(c1.video.texture_pack_dir, sizeof(c1.video.texture_pack_dir), "/tmp/my_texpack");
     c1.audio.music_volume = 42u;
@@ -306,8 +316,13 @@ static void test_tga_config_cdmusic_synthetic(void)
     CHECK(omk4_config_save(&c1, cfg_path) == OMK4_OK, "config save");
     CHECK(omk4_config_load(&c2, cfg_path) == OMK4_OK, "config load");
     CHECK(c2.video.mode == OMK4_VIDEO_CLASSIC_4_3, "cfg mode");
-    CHECK(c2.video.width == 1920u && c2.video.height == 1080u, "cfg dims");
+    CHECK(c2.video.width == 2560u && c2.video.height == 1440u, "cfg dims");
     CHECK(c2.video.integer_scale && c2.video.dump_textures, "cfg flags");
+    CHECK(c2.video.vsync_mode == OMK4_VSYNC_ADAPTIVE && c2.video.msaa_samples == 8u &&
+          !c2.video.fxaa && c2.video.anisotropy == 16u && c2.video.render_scale_pct == 150u &&
+          !c2.video.bloom && c2.video.sharpen_pct == 65u && !c2.video.enhanced_lighting &&
+          !c2.video.texture_upscale && !c2.video.low_latency_sync,
+          "cfg RTX/graphics settings round-trip");
     CHECK(strcmp(c2.video.texture_pack_dir, "/tmp/my_texpack") == 0, "cfg texpack");
     CHECK(c2.audio.music_volume == 42u, "cfg music vol");
     CHECK(c2.bindings[0].key_scancode[OMK4_ACT_HP] == 99, "cfg p1 key");
@@ -487,6 +502,19 @@ static void test_real_cd_assets(void)
         CHECK(omk4_geo_load_from_fsys(&arc, stages[i].geo_file, &geo) == OMK4_OK, "load stage .geo");
         CHECK(geo.tex_count >= 1u && geo.has_mesh && geo.submesh_count >= 1u,
               "stage .geo has textures & 3D mesh");
+        if (stages[i].id == OMK4_STAGE_TOMB) {
+            bool has_floor_64 = false;
+            bool has_flame_256 = false;
+            for (uint32_t s = 0u; s < geo.submesh_count; ++s) {
+                if ((geo.submeshes[s].block_type & 0x0040u) != 0u) has_floor_64 = true;
+                if ((geo.submeshes[s].block_type & 0x0100u) != 0u) has_flame_256 = true;
+            }
+            CHECK(geo.submesh_count >= 40u && has_floor_64 && has_flame_256,
+                  "tomb_geo.geo recovers native floor (0x40), pillars & flames (0x100)");
+        } else if (stages[i].id == OMK4_STAGE_REPTILE_LAIR) {
+            CHECK(geo.submesh_count >= 25u,
+                  "skull_ge.geo recovers full 3D giant skull cavern & portals");
+        }
         omk4_geo_free(&geo);
     }
 

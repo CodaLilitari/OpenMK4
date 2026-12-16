@@ -20,6 +20,12 @@ typedef enum Omk4FilterMode {
     OMK4_FILTER_BILINEAR = 1
 } Omk4FilterMode;
 
+typedef enum Omk4VsyncMode {
+    OMK4_VSYNC_OFF      = 0,
+    OMK4_VSYNC_ON       = 1,
+    OMK4_VSYNC_ADAPTIVE = 2  /* SwapInterval(-1) with automatic fallback to ON */
+} Omk4VsyncMode;
+
 typedef enum Omk4Action {
     OMK4_ACT_UP = 0,
     OMK4_ACT_DOWN,
@@ -44,9 +50,19 @@ typedef struct Omk4VideoConfig {
     uint32_t       classic_internal_height; /* 240 or 480 */
     bool           fullscreen;
     bool           vsync;
+    Omk4VsyncMode  vsync_mode;              /* 0=OFF, 1=ON, 2=ADAPTIVE */
+    bool           low_latency_sync;        /* 1-frame GPU fence for minimal input lag */
     bool           integer_scale;
     bool           scanlines;
     Omk4FilterMode filter_mode;
+    uint32_t       msaa_samples;            /* 0 (OFF), 2, 4, or 8 */
+    bool           fxaa;                    /* Post-process FXAA 3.11 High Quality */
+    uint32_t       anisotropy;              /* 1, 2, 4, 8, or 16 */
+    uint32_t       render_scale_pct;        /* 100, 125, 150, 200 (SSAA supersampling) */
+    bool           bloom;                   /* Multi-pass HDR bloom on flames & projectiles */
+    uint32_t       sharpen_pct;             /* Contrast Adaptive Sharpening (CAS) 0..100 */
+    bool           enhanced_lighting;       /* Smooth normals + Blinn-Phong + rim + ACES */
+    bool           texture_upscale;         /* Real-time GPU edge-aware sharpen on 1998 tex */
     bool           dump_textures;
     char           texture_pack_dir[OMK4_MAX_PATH];
     char           dump_textures_dir[OMK4_MAX_PATH];

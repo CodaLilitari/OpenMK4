@@ -4,7 +4,7 @@ OpenMK4 is a clean-room reverse-engineering and reimplementation project for **M
 
 **Can I play it yet?** **Yes.** All four phases (Phases 0–4) are implemented, verified, and packaged for **Windows (x64)**, **Linux (x64)**, and **macOS (Apple Silicon arm64)**:
 - **Prebuilt Releases**: Download the latest release for your OS from [GitHub Releases](https://github.com/CodaLilitari/OpenMK4/releases) — no copyrighted game files are bundled. Launch `openmk4` and use the built-in **Asset Setup GUI** (native OS folder/file picker, or drag-and-drop) to point at your own 1998 PC CD install, GOG install, or `.cue`/`.iso`/`.bin` disk image.
-- **Standalone 64-bit C11 engine (`openmk4`)**: runs natively on **Windows**, **Linux**, and **macOS** with SDL3, OpenGL 3.3 Core, built-in ISO-9660 + `.cue`/`.bin` asset importer, Classic 4:3 (320×240 software / 640×480 Glide + scanlines) and Enhanced 16:9 widescreen rendering, 64-bit FNV-1a hash custom texture packs, rebindable keyboard/mouse/gamepad controls, 32-voice ESF/ECM/CD-DA audio mixing (loose `.wav`/`.ogg` or direct Red Book `.cue`/`.bin`), deterministic 64-bit simulation with trace dump/replay, and controller-only UDP rollback netcode + relay.
+- **Standalone 64-bit C11 engine (`openmk4`)**: runs natively on **Windows**, **Linux**, and **macOS** with SDL3, OpenGL 3.3 Core, built-in ISO-9660 + `.cue`/`.bin` asset importer, Classic 4:3 (320×240 software / 640×480 Glide + scanlines) and Enhanced 16:9 widescreen rendering up to **4K UHD + 200% SSAA**, hardware **MSAA (2×/4×/8×)** + **FXAA 3.11 HQ**, **16× Anisotropic Filtering**, **RGBA16F HDR Bloom**, **CAS sharpening**, smooth specular/rim lighting, **NVIDIA RTX** discrete-GPU + low-latency sync & live VRAM telemetry (`F7`), flexible 64-bit FNV-1a hash custom HD texture packs (zero missing textures), rebindable keyboard/mouse/gamepad controls, 32-voice ESF/ECM/CD-DA audio mixing (loose `.wav`/`.ogg` or direct Red Book `.cue`/`.bin`), deterministic 64-bit simulation with trace dump/replay, and controller-only UDP rollback netcode + relay.
 - **Phase 2 Hook-and-Replace (`src/hook/dsound.dll`)**: **66 active C detours** (plus superseded `DeobfuscateConfig` core) running inside the unmodified 1998 CD `MK4.EXE` (SHA-256 `45791cdf…40f5`), retiring the legacy `ADVAPI32` HKLM→HKCU IAT shim in active mode, passing **105/105** `test_harness.exe` unit checks and matching both M6 Arcade (`bf5ff831…`) and 2P Versus (`08ed60cb…`) live fight traces byte-for-byte in shadow and active modes ([replacements](docs/replacements.md)).
 
 [Game plan](docs/game-plan.md) · [Developer handoff](docs/handoff.md) · [Binary notes](docs/binary-notes.md) · [File formats](docs/file-formats.md) · [Traces](docs/traces.md) · [Replacements](docs/replacements.md) · [Rules for contributors](AGENTS.md)
@@ -21,13 +21,13 @@ All standalone screenshots below were rendered directly from the user's own 1998
 | --- | --- |
 | ![OpenMK4 Enhanced 16:9 Fight in The Tomb](docs/screenshots/openmk4-fight-enhanced-16x9.png) | ![OpenMK4 Classic 4:3 Fight in The Prison](docs/screenshots/openmk4-fight-classic-4x3.png) |
 
-| Hash-Based HD Texture Pack Override | Live 2-Process UDP Rollback Netplay (Zero Desync) |
+| 4× HD Hash Texture Pack (Reptile's Lair: Raiden vs 4-Armed Goro) | Live 2-Process UDP Rollback Netplay (Elder Gods, Zero Desync) |
 | --- | --- |
-| ![OpenMK4 Live 512x512 HD Texture Pack Override](docs/screenshots/openmk4-texture-pack.png) | ![OpenMK4 Two-Process UDP Rollback Netplay](docs/screenshots/openmk4-netplay-rollback.png) |
+| ![OpenMK4 4x HD Hash Texture Pack in Reptile's Lair](docs/screenshots/openmk4-texture-pack.png) | ![OpenMK4 Two-Process UDP Rollback Netplay in Elder Gods](docs/screenshots/openmk4-netplay-rollback.png) |
 
-| First-Run & In-Game Asset / Disk-Image Setup GUI (`F6`) |
-| --- |
-| ![OpenMK4 Asset Setup GUI](docs/screenshots/openmk4-asset-setup.png) |
+| Graphics & RTX Enhancements Overlay (`F7`) | First-Run & In-Game Asset / Disk-Image Setup GUI (`F6`) |
+| --- | --- |
+| ![OpenMK4 Graphics and RTX Enhancements Panel](docs/screenshots/openmk4-graphics-rtx.png) | ![OpenMK4 Asset Setup GUI](docs/screenshots/openmk4-asset-setup.png) |
 
 <details>
 <summary>Phase 2 live hook-and-replace inside unmodified 1998 CD MK4.EXE</summary>
@@ -49,6 +49,18 @@ No game assets are bundled with OpenMK4. On first launch — or anytime by press
 - **Drag & Drop**: Drag any MK4 install folder or `.cue`/`.iso`/`.bin` disk image directly onto the OpenMK4 window.
 - **Auto-Detect / Manual Path**: Scans standard local and GOG install locations or lets you paste (`Ctrl+V` / `Cmd+V`) a path manually.
 - Your chosen `data_dir` and `cd_cue_path` are saved automatically to `openmk4.cfg` in your user config directory (`%APPDATA%\OpenMK4\OpenMK4\` on Windows, `~/Library/Application Support/OpenMK4/OpenMK4/` on macOS, `~/.local/share/OpenMK4/OpenMK4/` on Linux, or `./openmk4.cfg` when present for portable installs).
+
+### Modern GPU & NVIDIA RTX Enhancements (`F7`)
+Press **`F7`** anytime (or click **`[F7] GRAPHICS & RTX`** in Options, or launch with `--graphics-menu`) to tune the live OpenGL 3.3 Core pipeline — every setting applies immediately and saves to `openmk4.cfg`:
+- **Resolutions & Supersampling**: Native **720p / 1080p / 1440p / 4K UHD (3840×2160)** output plus **100% / 125% / 150% / 200% SSAA** internal render scaling (e.g., 4K internal supersampling downsampled crisply to 1440p/1080p on high-end RTX GPUs).
+- **Anti-Aliasing**: Hardware **MSAA (`OFF / 2× / 4× / 8×`)** with **Alpha-to-Coverage** for crisp grates/hair/alpha cutouts, paired with optional **FXAA 3.11 High Quality** post-process edge smoothing.
+- **Texture Filtering & 1998 Upscale Polish**: Automatic **trilinear mipmaps** + hardware **Anisotropic Filtering (`1×..16×`)** across all stages and fighters, plus optional real-time GPU **edge-aware micro-sharpening** on un-overridden 1998 textures.
+- **Enhanced 3D Lighting, HDR Bloom & CAS**: Smooth averaged vertex normals across all 18 fighters (including 4-armed Goro, Raiden's hat, Tanya/Sonya/Fujin hair, and full `.GEO` stage floor/flame recovery across all 12 arenas), Blinn-Phong specular + Fresnel rim lighting, **RGBA16F multi-pass HDR Bloom** on fireballs/braziers/portals without UI bleed, and **Contrast Adaptive Sharpening (CAS)**.
+- **NVIDIA RTX & G-Sync Integration**: Exports `NvOptimusEnablement` & `AmdPowerXpressRequestHighPerformance` on Windows to guarantee discrete GPU selection, queries live NVIDIA VRAM usage via `GL_NVX_gpu_memory_info`, supports **Adaptive VSync (`OFF / ON / ADAPTIVE`)**, and includes a **1-frame GPU fence (`glFenceSync`)** low-latency frame-queue sync for responsive fighting-game inputs on RTX / G-Sync displays.
+
+### Hash-Based HD Texture Packs (`--dump-textures` / `--texture-pack`)
+- Dump all real `.GEO` & `.TGA` textures from your own copy with `--dump-textures <dir>` (exported as `<16-hex-fnv1a64>.png` — zero orphan synthetic floor hashes).
+- Load replacement PNGs of any resolution (2× / 4× / 8×) with `--texture-pack <dir>` (or `texture_pack_dir` in `openmk4.cfg`). The pack indexer scans recursively up to 2 subdirectories deep and accepts `<hash>.png`, `<HASH>.PNG`, `<name>_<hash>.png`, and `<hash>_<name>.png` seamlessly, reporting live override coverage (`PACK: overridden/total`) inside the `F7` telemetry card.
 
 ## Building & Running
 
@@ -97,8 +109,8 @@ cmake --build /tmp/openmk4-build-win64
 ### Common CLI Flags
 
 - **Assets & Config**: `--data-dir <dir|img>` (folder or `.cue`/`.iso`/`.bin`, or `OPENMK4_DATA_DIR`), `--cd-cue <path>`, `--config <path>`, `--override-dir <dir>`, `--setup` (open Asset Setup GUI)
-- **Video & Texture Packs**: `--classic` (320×240 4:3), `--glide` (640×480 4:3), `--enhanced` (native 16:9 widescreen), `--width <W> --height <H>`, `--fullscreen`, `--scanlines`, `--no-vsync`, `--dump-textures <dir>`, `--texture-pack <dir>`
-- **Determinism & Traces**: `--replay-trace <path>`, `--dump-trace <path>`, `--headless`, `--headless-frames <N>`, `--screenshot <path.png>`, `--seed <hex|dec>`, `--start-screen <boot|attract|menu|select|fight|options|theater>`, `--start-fight`, `--p1 <0..17> --p2 <0..17> --stage <0..11>`
+- **Video, RTX Enhancements & Texture Packs**: `--classic` (320×240 4:3), `--glide` (640×480 4:3), `--enhanced` (native 16:9 widescreen), `--width <W> --height <H>` (up to 4K UHD), `--msaa <0|2|4|8>`, `--fxaa` / `--no-fxaa`, `--anisotropy <1..16>`, `--render-scale <50..200>`, `--bloom` / `--no-bloom`, `--sharpen <0..100>`, `--no-enhanced-lighting`, `--graphics-menu` (`F7`), `--fullscreen`, `--scanlines`, `--no-vsync`, `--dump-textures <dir>`, `--texture-pack <dir>`
+- **Determinism & Traces**: `--replay-trace <path>`, `--dump-trace <path>`, `--headless`, `--headless-frames <N>`, `--screenshot <path.png>`, `--seed <hex|dec>`, `--start-screen <boot|attract|menu|select|fight|options|theater|graphics>`, `--start-fight`, `--p1 <0..17> --p2 <0..17> --stage <0..11>`
 - **Rollback Netplay**: `--net-host <port>`, `--net-join <host:port>`, `--net-relay <host:port>`, `--net-room <code32>`, `--net-delay <0..6>`, `--net-rollback <1..12>`
 
 ### Phase 2 Hook DLL (32-bit Windows, MSVC)

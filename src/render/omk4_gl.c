@@ -17,12 +17,24 @@ static bool load_proc(void *dst_fn_ptr,
     return true;
 }
 
+static void load_proc_optional(void *dst_fn_ptr,
+                               Omk4GLGetProcFn get_proc,
+                               const char *name) {
+    void *sym = get_proc(name);
+    if (sym) {
+        memcpy(dst_fn_ptr, &sym, sizeof(sym));
+    }
+}
+
 #define OMK4_LOAD_GL(field, sym_name)                                         \
     do {                                                                      \
         if (!load_proc(&gl->field, get_proc, sym_name)) {                     \
             return false;                                                     \
         }                                                                     \
     } while (0)
+
+#define OMK4_LOAD_GL_OPT(field, sym_name)                                     \
+    load_proc_optional(&gl->field, get_proc, sym_name)
 
 bool omk4_gl_load(Omk4GL *gl, Omk4GLGetProcFn get_proc) {
     if (!gl || !get_proc) {
@@ -32,6 +44,10 @@ bool omk4_gl_load(Omk4GL *gl, Omk4GLGetProcFn get_proc) {
 
     OMK4_LOAD_GL(GetError, "glGetError");
     OMK4_LOAD_GL(GetString, "glGetString");
+    OMK4_LOAD_GL_OPT(GetStringi, "glGetStringi");
+    OMK4_LOAD_GL(GetIntegerv, "glGetIntegerv");
+    OMK4_LOAD_GL(GetFloatv, "glGetFloatv");
+    OMK4_LOAD_GL(Flush, "glFlush");
     OMK4_LOAD_GL(Viewport, "glViewport");
     OMK4_LOAD_GL(Scissor, "glScissor");
     OMK4_LOAD_GL(ClearColor, "glClearColor");
@@ -55,6 +71,8 @@ bool omk4_gl_load(Omk4GL *gl, Omk4GLGetProcFn get_proc) {
     OMK4_LOAD_GL(BindTexture, "glBindTexture");
     OMK4_LOAD_GL(ActiveTexture, "glActiveTexture");
     OMK4_LOAD_GL(TexParameteri, "glTexParameteri");
+    OMK4_LOAD_GL(TexParameterf, "glTexParameterf");
+    OMK4_LOAD_GL(GenerateMipmap, "glGenerateMipmap");
     OMK4_LOAD_GL(TexImage2D, "glTexImage2D");
     OMK4_LOAD_GL(TexSubImage2D, "glTexSubImage2D");
 
@@ -104,7 +122,13 @@ bool omk4_gl_load(Omk4GL *gl, Omk4GLGetProcFn get_proc) {
     OMK4_LOAD_GL(DeleteRenderbuffers, "glDeleteRenderbuffers");
     OMK4_LOAD_GL(BindRenderbuffer, "glBindRenderbuffer");
     OMK4_LOAD_GL(RenderbufferStorage, "glRenderbufferStorage");
+    OMK4_LOAD_GL(RenderbufferStorageMultisample, "glRenderbufferStorageMultisample");
+    OMK4_LOAD_GL(BlitFramebuffer, "glBlitFramebuffer");
     OMK4_LOAD_GL(FramebufferRenderbuffer, "glFramebufferRenderbuffer");
+
+    OMK4_LOAD_GL_OPT(FenceSync, "glFenceSync");
+    OMK4_LOAD_GL_OPT(ClientWaitSync, "glClientWaitSync");
+    OMK4_LOAD_GL_OPT(DeleteSync, "glDeleteSync");
 
     return true;
 }

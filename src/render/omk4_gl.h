@@ -32,6 +32,8 @@ typedef double         OMK4_GLdouble;
 typedef char           OMK4_GLchar;
 typedef ptrdiff_t      OMK4_GLintptr;
 typedef ptrdiff_t      OMK4_GLsizeiptr;
+typedef uint64_t       OMK4_GLuint64;
+typedef struct Omk4GLSyncObj *OMK4_GLsync;
 
 /* Core GL 3.3 constants used by omk4_render */
 #define OMK4_GL_FALSE                      0
@@ -66,6 +68,8 @@ typedef ptrdiff_t      OMK4_GLsizeiptr;
 #define OMK4_GL_BLEND                      0x0BE2u
 #define OMK4_GL_SCISSOR_TEST               0x0C11u
 #define OMK4_GL_POLYGON_OFFSET_FILL        0x8037u
+#define OMK4_GL_MULTISAMPLE                0x809Du
+#define OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE   0x809Eu
 
 #define OMK4_GL_UNPACK_ALIGNMENT           0x0CF5u
 #define OMK4_GL_PACK_ALIGNMENT             0x0D05u
@@ -75,27 +79,36 @@ typedef ptrdiff_t      OMK4_GLsizeiptr;
 #define OMK4_GL_UNSIGNED_SHORT             0x1403u
 #define OMK4_GL_UNSIGNED_INT               0x1405u
 #define OMK4_GL_FLOAT                      0x1406u
+#define OMK4_GL_HALF_FLOAT                 0x140Bu
 
 #define OMK4_GL_RGB                        0x1907u
 #define OMK4_GL_RGBA                       0x1908u
 #define OMK4_GL_RGBA8                      0x8058u
+#define OMK4_GL_RGBA16F                    0x881Au
 #define OMK4_GL_DEPTH24_STENCIL8           0x88F0u
 #define OMK4_GL_DEPTH_STENCIL_ATTACHMENT   0x821Au
 
 #define OMK4_GL_NEAREST                    0x2600u
 #define OMK4_GL_LINEAR                     0x2601u
+#define OMK4_GL_NEAREST_MIPMAP_NEAREST     0x2700u
+#define OMK4_GL_LINEAR_MIPMAP_LINEAR       0x2703u
 #define OMK4_GL_TEXTURE_MAG_FILTER         0x2800u
 #define OMK4_GL_TEXTURE_MIN_FILTER         0x2801u
 #define OMK4_GL_TEXTURE_WRAP_S             0x2802u
 #define OMK4_GL_TEXTURE_WRAP_T             0x2803u
 #define OMK4_GL_REPEAT                     0x2901u
 #define OMK4_GL_CLAMP_TO_EDGE              0x812Fu
+#define OMK4_GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FEu
+#define OMK4_GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FFu
 
 #define OMK4_GL_VENDOR                     0x1F00u
 #define OMK4_GL_RENDERER                   0x1F01u
 #define OMK4_GL_VERSION                    0x1F02u
+#define OMK4_GL_EXTENSIONS                 0x1F03u
+#define OMK4_GL_NUM_EXTENSIONS             0x821Du
 
 #define OMK4_GL_TEXTURE0                   0x84C0u
+#define OMK4_GL_TEXTURE1                   0x84C1u
 #define OMK4_GL_ARRAY_BUFFER               0x8892u
 #define OMK4_GL_ELEMENT_ARRAY_BUFFER       0x8893u
 #define OMK4_GL_STATIC_DRAW                0x88E4u
@@ -108,9 +121,21 @@ typedef ptrdiff_t      OMK4_GLsizeiptr;
 #define OMK4_GL_LINK_STATUS                0x8B82u
 
 #define OMK4_GL_FRAMEBUFFER                0x8D40u
+#define OMK4_GL_READ_FRAMEBUFFER           0x8CA8u
+#define OMK4_GL_DRAW_FRAMEBUFFER           0x8CA9u
 #define OMK4_GL_RENDERBUFFER               0x8D41u
 #define OMK4_GL_COLOR_ATTACHMENT0          0x8CE0u
 #define OMK4_GL_FRAMEBUFFER_COMPLETE       0x8CD5u
+#define OMK4_GL_MAX_SAMPLES                0x8D57u
+#define OMK4_GL_MAX_TEXTURE_SIZE           0x0D33u
+
+/* NVIDIA GL_NVX_gpu_memory_info VRAM telemetry queries */
+#define OMK4_GL_GPU_MEMORY_INFO_TOTAL_AVAILABLE_MEMORY_NVX   0x9048u
+#define OMK4_GL_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX 0x9049u
+
+/* GL 3.2+ Fence Sync (low-latency frame pacing) */
+#define OMK4_GL_SYNC_GPU_COMMANDS_COMPLETE 0x9117u
+#define OMK4_GL_SYNC_FLUSH_COMMANDS_BIT    0x00000001u
 
 #define OMK4_GL_KEEP                       0x1E00u
 #define OMK4_GL_REPLACE                    0x1E01u
@@ -121,6 +146,10 @@ typedef struct Omk4GL {
     /* Core 1.x / 2.x state & textures */
     OMK4_GLenum (OMK4_GL_APIENTRY *GetError)(void);
     const OMK4_GLubyte *(OMK4_GL_APIENTRY *GetString)(OMK4_GLenum name);
+    const OMK4_GLubyte *(OMK4_GL_APIENTRY *GetStringi)(OMK4_GLenum name, OMK4_GLuint index);
+    void (OMK4_GL_APIENTRY *GetIntegerv)(OMK4_GLenum pname, OMK4_GLint *data);
+    void (OMK4_GL_APIENTRY *GetFloatv)(OMK4_GLenum pname, OMK4_GLfloat *data);
+    void (OMK4_GL_APIENTRY *Flush)(void);
     void (OMK4_GL_APIENTRY *Viewport)(OMK4_GLint x, OMK4_GLint y, OMK4_GLsizei w, OMK4_GLsizei h);
     void (OMK4_GL_APIENTRY *Scissor)(OMK4_GLint x, OMK4_GLint y, OMK4_GLsizei w, OMK4_GLsizei h);
     void (OMK4_GL_APIENTRY *ClearColor)(OMK4_GLfloat r, OMK4_GLfloat g, OMK4_GLfloat b, OMK4_GLfloat a);
@@ -144,6 +173,8 @@ typedef struct Omk4GL {
     void (OMK4_GL_APIENTRY *BindTexture)(OMK4_GLenum target, OMK4_GLuint texture);
     void (OMK4_GL_APIENTRY *ActiveTexture)(OMK4_GLenum texture);
     void (OMK4_GL_APIENTRY *TexParameteri)(OMK4_GLenum target, OMK4_GLenum pname, OMK4_GLint param);
+    void (OMK4_GL_APIENTRY *TexParameterf)(OMK4_GLenum target, OMK4_GLenum pname, OMK4_GLfloat param);
+    void (OMK4_GL_APIENTRY *GenerateMipmap)(OMK4_GLenum target);
     void (OMK4_GL_APIENTRY *TexImage2D)(OMK4_GLenum target, OMK4_GLint level, OMK4_GLint internalformat, OMK4_GLsizei w, OMK4_GLsizei h, OMK4_GLint border, OMK4_GLenum format, OMK4_GLenum type, const void *data);
     void (OMK4_GL_APIENTRY *TexSubImage2D)(OMK4_GLenum target, OMK4_GLint level, OMK4_GLint xoff, OMK4_GLint yoff, OMK4_GLsizei w, OMK4_GLsizei h, OMK4_GLenum format, OMK4_GLenum type, const void *data);
 
@@ -196,7 +227,14 @@ typedef struct Omk4GL {
     void (OMK4_GL_APIENTRY *DeleteRenderbuffers)(OMK4_GLsizei n, const OMK4_GLuint *renderbuffers);
     void (OMK4_GL_APIENTRY *BindRenderbuffer)(OMK4_GLenum target, OMK4_GLuint renderbuffer);
     void (OMK4_GL_APIENTRY *RenderbufferStorage)(OMK4_GLenum target, OMK4_GLenum internalformat, OMK4_GLsizei w, OMK4_GLsizei h);
+    void (OMK4_GL_APIENTRY *RenderbufferStorageMultisample)(OMK4_GLenum target, OMK4_GLsizei samples, OMK4_GLenum internalformat, OMK4_GLsizei w, OMK4_GLsizei h);
+    void (OMK4_GL_APIENTRY *BlitFramebuffer)(OMK4_GLint srcX0, OMK4_GLint srcY0, OMK4_GLint srcX1, OMK4_GLint srcY1, OMK4_GLint dstX0, OMK4_GLint dstY0, OMK4_GLint dstX1, OMK4_GLint dstY1, OMK4_GLbitfield mask, OMK4_GLenum filter);
     void (OMK4_GL_APIENTRY *FramebufferRenderbuffer)(OMK4_GLenum target, OMK4_GLenum attachment, OMK4_GLenum renderbuffertarget, OMK4_GLuint renderbuffer);
+
+    /* Optional GL 3.2+ Sync Fences for low-latency frame pacing */
+    OMK4_GLsync (OMK4_GL_APIENTRY *FenceSync)(OMK4_GLenum condition, OMK4_GLbitfield flags);
+    OMK4_GLenum (OMK4_GL_APIENTRY *ClientWaitSync)(OMK4_GLsync sync, OMK4_GLbitfield flags, OMK4_GLuint64 timeout);
+    void (OMK4_GL_APIENTRY *DeleteSync)(OMK4_GLsync sync);
 } Omk4GL;
 
 typedef void *(*Omk4GLGetProcFn)(const char *name);

@@ -446,9 +446,10 @@ Omk4Result omk4_geo_decode(const uint8_t *data, size_t size,
         }
     }
 
+    size_t first_data_off = mesh_end;
     for (uint32_t bi = 0u; bi < max_blocks; ++bi) {
         size_t o = 12u + (size_t)bi * 16u;
-        if (o + 16u > mesh_end) {
+        if (o + 16u > first_data_off) {
             break;
         }
         uint16_t typ = omk4_read_u16_le(data + o + 0u);
@@ -457,7 +458,9 @@ Omk4Result omk4_geo_decode(const uint8_t *data, size_t size,
         int32_t  ofs_b = omk4_read_s32_le(data + o + 8u);
         int32_t  ofs_c = omk4_read_s32_le(data + o + 12u);
 
-        if (cnt == 0u || typ > 15u) {
+        /* MK4 .GEO block type flags: low nibble 0..15 plus bit 6 (0x0040 = arena
+         * floor mesh) and bit 8 (0x0100 = animated/additive VFX flames & glows). */
+        if (cnt == 0u || (typ & (uint16_t)~0x0140u) > 15u) {
             break;
         }
         int64_t vtx_off = (int64_t)o + 4 + ofs_a;
@@ -495,6 +498,13 @@ Omk4Result omk4_geo_decode(const uint8_t *data, size_t size,
         }
         if ((size_t)tri_off + (size_t)cnt * 8u > mesh_end) {
             break;
+        }
+
+        if ((size_t)strip_off < first_data_off) {
+            first_data_off = (size_t)strip_off;
+        }
+        if ((size_t)vtx_off < first_data_off) {
+            first_data_off = (size_t)vtx_off;
         }
 
         metas[bcount].type = typ;

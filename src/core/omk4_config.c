@@ -91,15 +91,25 @@ void omk4_config_set_defaults(Omk4Config *cfg)
     memset(cfg, 0, sizeof(*cfg));
 
     cfg->video.mode = OMK4_VIDEO_ENHANCED_16_9;
-    cfg->video.width = 1280u;
-    cfg->video.height = 720u;
+    cfg->video.width = 1920u;
+    cfg->video.height = 1080u;
     cfg->video.classic_internal_width = 640u;
     cfg->video.classic_internal_height = 480u;
     cfg->video.fullscreen = false;
     cfg->video.vsync = true;
+    cfg->video.vsync_mode = OMK4_VSYNC_ADAPTIVE;
+    cfg->video.low_latency_sync = true;
     cfg->video.integer_scale = false;
     cfg->video.scanlines = false;
     cfg->video.filter_mode = OMK4_FILTER_BILINEAR;
+    cfg->video.msaa_samples = 4u;
+    cfg->video.fxaa = true;
+    cfg->video.anisotropy = 16u;
+    cfg->video.render_scale_pct = 100u;
+    cfg->video.bloom = true;
+    cfg->video.sharpen_pct = 35u;
+    cfg->video.enhanced_lighting = true;
+    cfg->video.texture_upscale = true;
     cfg->video.dump_textures = false;
 
     cfg->audio.master_volume = 100u;
@@ -263,6 +273,20 @@ Omk4Result omk4_config_load(Omk4Config *cfg, const char *path)
                 cfg->video.fullscreen = parse_bool(val);
             } else if (strcmp(key, "vsync") == 0) {
                 cfg->video.vsync = parse_bool(val);
+                cfg->video.vsync_mode = cfg->video.vsync ? OMK4_VSYNC_ON : OMK4_VSYNC_OFF;
+            } else if (strcmp(key, "vsync_mode") == 0) {
+                if (strcmp(val, "off") == 0 || strcmp(val, "0") == 0) {
+                    cfg->video.vsync_mode = OMK4_VSYNC_OFF;
+                    cfg->video.vsync = false;
+                } else if (strcmp(val, "adaptive") == 0 || strcmp(val, "2") == 0) {
+                    cfg->video.vsync_mode = OMK4_VSYNC_ADAPTIVE;
+                    cfg->video.vsync = true;
+                } else {
+                    cfg->video.vsync_mode = OMK4_VSYNC_ON;
+                    cfg->video.vsync = true;
+                }
+            } else if (strcmp(key, "low_latency_sync") == 0) {
+                cfg->video.low_latency_sync = parse_bool(val);
             } else if (strcmp(key, "integer_scale") == 0) {
                 cfg->video.integer_scale = parse_bool(val);
             } else if (strcmp(key, "scanlines") == 0) {
@@ -271,6 +295,33 @@ Omk4Result omk4_config_load(Omk4Config *cfg, const char *path)
                 cfg->video.filter_mode = (strcmp(val, "nearest") == 0 || strcmp(val, "0") == 0)
                                              ? OMK4_FILTER_NEAREST
                                              : OMK4_FILTER_BILINEAR;
+            } else if (strcmp(key, "msaa_samples") == 0) {
+                uint32_t ms = (uint32_t)strtoul(val, NULL, 10);
+                if (ms >= 8u) ms = 8u;
+                else if (ms >= 4u) ms = 4u;
+                else if (ms >= 2u) ms = 2u;
+                else ms = 0u;
+                cfg->video.msaa_samples = ms;
+            } else if (strcmp(key, "fxaa") == 0) {
+                cfg->video.fxaa = parse_bool(val);
+            } else if (strcmp(key, "anisotropy") == 0) {
+                uint32_t af = (uint32_t)strtoul(val, NULL, 10);
+                if (af >= 16u) af = 16u;
+                else if (af >= 8u) af = 8u;
+                else if (af >= 4u) af = 4u;
+                else if (af >= 2u) af = 2u;
+                else af = 1u;
+                cfg->video.anisotropy = af;
+            } else if (strcmp(key, "render_scale_pct") == 0) {
+                cfg->video.render_scale_pct = clamp_u32((uint32_t)strtoul(val, NULL, 10), 50u, 200u);
+            } else if (strcmp(key, "bloom") == 0) {
+                cfg->video.bloom = parse_bool(val);
+            } else if (strcmp(key, "sharpen_pct") == 0) {
+                cfg->video.sharpen_pct = clamp_u32((uint32_t)strtoul(val, NULL, 10), 0u, 100u);
+            } else if (strcmp(key, "enhanced_lighting") == 0) {
+                cfg->video.enhanced_lighting = parse_bool(val);
+            } else if (strcmp(key, "texture_upscale") == 0) {
+                cfg->video.texture_upscale = parse_bool(val);
             } else if (strcmp(key, "dump_textures") == 0) {
                 cfg->video.dump_textures = parse_bool(val);
             } else if (strcmp(key, "texture_pack_dir") == 0) {
@@ -343,10 +394,23 @@ Omk4Result omk4_config_save(const Omk4Config *cfg, const char *path)
     fprintf(fp, "classic_internal_height = %u\n", cfg->video.classic_internal_height);
     fprintf(fp, "fullscreen = %d\n", cfg->video.fullscreen ? 1 : 0);
     fprintf(fp, "vsync = %d\n", cfg->video.vsync ? 1 : 0);
+    fprintf(fp, "vsync_mode = %s\n",
+            (cfg->video.vsync_mode == OMK4_VSYNC_OFF)
+                ? "off"
+                : ((cfg->video.vsync_mode == OMK4_VSYNC_ADAPTIVE) ? "adaptive" : "on"));
+    fprintf(fp, "low_latency_sync = %d\n", cfg->video.low_latency_sync ? 1 : 0);
     fprintf(fp, "integer_scale = %d\n", cfg->video.integer_scale ? 1 : 0);
     fprintf(fp, "scanlines = %d\n", cfg->video.scanlines ? 1 : 0);
     fprintf(fp, "filter_mode = %s\n",
             (cfg->video.filter_mode == OMK4_FILTER_NEAREST) ? "nearest" : "bilinear");
+    fprintf(fp, "msaa_samples = %u\n", cfg->video.msaa_samples);
+    fprintf(fp, "fxaa = %d\n", cfg->video.fxaa ? 1 : 0);
+    fprintf(fp, "anisotropy = %u\n", cfg->video.anisotropy);
+    fprintf(fp, "render_scale_pct = %u\n", cfg->video.render_scale_pct);
+    fprintf(fp, "bloom = %d\n", cfg->video.bloom ? 1 : 0);
+    fprintf(fp, "sharpen_pct = %u\n", cfg->video.sharpen_pct);
+    fprintf(fp, "enhanced_lighting = %d\n", cfg->video.enhanced_lighting ? 1 : 0);
+    fprintf(fp, "texture_upscale = %d\n", cfg->video.texture_upscale ? 1 : 0);
     fprintf(fp, "dump_textures = %d\n", cfg->video.dump_textures ? 1 : 0);
     fprintf(fp, "texture_pack_dir = %s\n", cfg->video.texture_pack_dir);
     fprintf(fp, "dump_textures_dir = %s\n\n", cfg->video.dump_textures_dir);

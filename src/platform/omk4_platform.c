@@ -20,6 +20,7 @@ struct Omk4Platform {
     bool          fullscreen;
     bool          headless;
     bool          vsync;
+    int           vsync_mode;
     bool          should_quit;
     bool          video_inited;
     bool          gamepad_inited;
@@ -77,6 +78,7 @@ Omk4PlatformConfig omk4_platform_default_config(void) {
     cfg.fullscreen = false;
     cfg.headless   = false;
     cfg.vsync      = true;
+    cfg.vsync_mode = 2; /* Adaptive VSync (fallback to standard VSync) */
     cfg.resizable  = true;
     cfg.tick_hz    = 60;
     return cfg;
@@ -105,11 +107,18 @@ bool omk4_platform_parse_cli_arg(Omk4PlatformConfig *cfg,
         return true;
     }
     if (strcmp(arg, "--no-vsync") == 0) {
-        cfg->vsync = false;
+        cfg->vsync      = false;
+        cfg->vsync_mode = 0;
         return true;
     }
     if (strcmp(arg, "--vsync") == 0) {
-        cfg->vsync = true;
+        cfg->vsync      = true;
+        cfg->vsync_mode = 1;
+        return true;
+    }
+    if (strcmp(arg, "--adaptive-vsync") == 0) {
+        cfg->vsync      = true;
+        cfg->vsync_mode = 2;
         return true;
     }
     if (strcmp(arg, "--width") == 0 && *index + 1 < argc) {
@@ -143,7 +152,8 @@ Omk4Platform *omk4_platform_create(const Omk4PlatformConfig *cfg_in) {
 
     p->headless   = cfg.headless;
     p->fullscreen = cfg.headless ? false : cfg.fullscreen;
-    p->vsync      = cfg.headless ? false : cfg.vsync;
+    p->vsync_mode = cfg.headless ? 0 : (cfg.vsync ? (cfg.vsync_mode ? cfg.vsync_mode : 1) : 0);
+    p->vsync      = (p->vsync_mode != 0);
     p->tick_hz    = cfg.tick_hz;
     p->window_w   = cfg.width;
     p->window_h   = cfg.height;
@@ -207,7 +217,7 @@ Omk4Platform *omk4_platform_create(const Omk4PlatformConfig *cfg_in) {
     }
 
     SDL_GL_MakeCurrent(p->window, p->gl_ctx);
-    SDL_GL_SetSwapInterval(p->vsync ? 1 : 0);
+    omk4_platform_set_vsync_mode(p, p->vsync_mode);
 
     if (!cfg.headless) {
         int lw = 0;
@@ -410,19 +420,75 @@ bool omk4_platform_is_fullscreen(const Omk4Platform *p) {
     return p ? p->fullscreen : false;
 }
 
-bool omk4_platform_set_vsync(Omk4Platform *p, bool vsync) {
+bool omk4_platform_set_window_size(Omk4Platform *p, int width, int height) {
+    if (!p || !p->window || width < 320 || height < 240) {
+        return false;
+    }
+    if (p->headless) {
+        p->window_w      = width;
+        p->window_h      = height;
+        p->drawable_w    = width;
+        p->drawable_h    = height;
+        p->resized_dirty = true;
+        return true;
+    }
+    if (p->fullscreen) {
+        (void)omk4_platform_set_fullscreen(p, false);
+    }
+    if (!SDL_SetWindowSize(p->window, width, height)) {
+        return false;
+    }
+    (void)SDL_SetWindowPosition(p->window,
+                                SDL_WINDOWPOS_CENTERED,
+                                SDL_WINDOWPOS_CENTERED);
+    p->window_w = width;
+    p->window_h = height;
+    int pw = 0, ph = 0;
+    if (SDL_GetWindowSizeInPixels(p->window, &pw, &ph) && pw > 0 && ph > 0) {
+        p->drawable_w = pw;
+        p->drawable_h = ph;
+    } else {
+        p->drawable_w = width;
+        p->drawable_h = height;
+    }
+    p->resized_dirty = true;
+    return true;
+}
+
+bool omk4_platform_set_vsync_mode(Omk4Platform *p, int mode) {
     if (!p) {
         return false;
     }
     if (p->headless) {
-        p->vsync = false;
+        p->vsync      = false;
+        p->vsync_mode = 0;
         return true;
     }
-    if (!SDL_GL_SetSwapInterval(vsync ? 1 : 0)) {
+    if (mode == 2) {
+        if (SDL_GL_SetSwapInterval(-1)) {
+            p->vsync      = true;
+            p->vsync_mode = 2;
+            return true;
+        }
+        /* Fallback cleanly to standard VSync if adaptive tear-control is unavailable. */
+        if (SDL_GL_SetSwapInterval(1)) {
+            p->vsync      = true;
+            p->vsync_mode = 1;
+            return true;
+        }
         return false;
     }
-    p->vsync = vsync;
+    bool on = (mode != 0);
+    if (!SDL_GL_SetSwapInterval(on ? 1 : 0)) {
+        return false;
+    }
+    p->vsync      = on;
+    p->vsync_mode = on ? 1 : 0;
     return true;
+}
+
+bool omk4_platform_set_vsync(Omk4Platform *p, bool vsync) {
+    return omk4_platform_set_vsync_mode(p, vsync ? 1 : 0);
 }
 
 void omk4_platform_set_title(Omk4Platform *p, const char *title) {

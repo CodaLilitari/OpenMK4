@@ -1,8 +1,15 @@
 /* OpenMK4 OpenGL 3.3 Core Renderer implementation:
- * 3D mesh/skeletal/stage pipeline, lighting, planar ground shadows, 3D billboards,
- * 2D batched UI/HUD/font/ECM-movie pipeline, Classic 4:3 & Enhanced 16:9 modes,
- * hash-based texture dumping & arbitrary-res texture pack overrides, and
- * offscreen FBO framebuffer readback / PNG screenshot capture. */
+ * - 3D mesh/skeletal/stage pipeline with smooth normals, Blinn-Phong specular,
+ *   Fresnel rim lighting, dynamic point lights, planar ground shadows, 3D billboards
+ * - Modern GPU / NVIDIA RTX 5070 Ti pipeline: hardware MSAA (2x/4x/8x), SSAA
+ *   internal render scale (100%..200%), hardware Anisotropic Filtering (up to 16x)
+ *   with trilinear mipmaps, RGBA16F HDR multi-pass Bloom, FXAA 3.11 High Quality,
+ *   Contrast Adaptive Sharpening (CAS), real-time GPU 1998 texture edge-sharpen,
+ *   NVIDIA VRAM telemetry (GL_NVX_gpu_memory_info), and 1-frame GPU fence sync
+ * - Bulletproof hash-based texture packs (--dump-textures <dir>, --texture-pack <dir>)
+ *   with flexible filename matching (<hash>.png, <HASH>.PNG, <name>_<hash>.png, subdirs)
+ * - Classic 4:3 (320x240 SW / 640x480 Glide + scanlines) & Enhanced 16:9 widescreen
+ * - Offscreen FBO framebuffer readback / PNG screenshot capture */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -19,8 +26,10 @@
 
 #if defined(_WIN32)
 #include <direct.h>
+#include <io.h>
 #define omk4_mkdir_one(path) _mkdir(path)
 #else
+#include <dirent.h>
 #include <errno.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -32,6 +41,7 @@ static int omk4_mkdir_one(const char *path) {
 #define OMK4_MAX_TEXTURES      2048u
 #define OMK4_MAX_MESHES        1024u
 #define OMK4_MAX_DUMPED_HASHES 4096u
+#define OMK4_MAX_PACK_ENTRIES  4096u
 #define OMK4_BATCH_2D_QUADS    2048u
 #define OMK4_STREAM_3D_VERTS   16384u
 
@@ -46,6 +56,7 @@ typedef struct TexSlot {
     Omk4TexFilter   filter;
     bool            wrap_repeat;
     bool            is_dynamic;
+    bool            has_mipmaps;
 } TexSlot;
 
 typedef struct MeshSlot {
@@ -57,6 +68,11 @@ typedef struct MeshSlot {
     uint32_t    vertex_count;
     uint32_t    index_count;
 } MeshSlot;
+
+typedef struct PackEntry {
+    uint64_t hash;
+    char     full_path[OMK4_MAX_PATH];
+} PackEntry;
 
 typedef struct Vertex2D {
     float    x, y;
@@ -70,10 +86,22 @@ typedef struct FramebufferTarget {
     OMK4_GLuint depth_stencil_rbo;
     int         width;
     int         height;
+    bool        is_hdr;
 } FramebufferTarget;
 
+typedef struct MsaaTarget {
+    OMK4_GLuint fbo;
+    OMK4_GLuint color_rbo;
+    OMK4_GLuint depth_stencil_rbo;
+    int         width;
+    int         height;
+    int         samples;
+    bool        is_hdr;
+} MsaaTarget;
+
 struct Omk4Renderer {
-    Omk4GL gl;
+    Omk4GL      gl;
+    Omk4GpuInfo gpu_info;
 
     Omk4RenderMode mode;
     int            window_w;
@@ -81,11 +109,30 @@ struct Omk4Renderer {
     bool           scanlines;
     float          scanline_strength;
     bool           integer_scale;
+
+    /* Modern GPU / RTX 5070 Ti enhancement controls */
+    int            msaa_samples;      /* Requested: 0, 2, 4, 8 */
+    bool           fxaa;
+    int            anisotropy;        /* 1, 2, 4, 8, 16 */
+    int            render_scale_pct;  /* 50 .. 200 */
+    bool           bloom;
+    float          sharpen_strength;  /* 0.0 .. 1.0 */
+    bool           enhanced_lighting;
+    bool           texture_upscale;
+    bool           low_latency_sync;
+
     char           dump_dir[OMK4_MAX_PATH];
     char           pack_dir[OMK4_MAX_PATH];
 
     FramebufferTarget scene_fb;
+    MsaaTarget        scene_msaa_fb;
+    FramebufferTarget bloom_fb[2];
     FramebufferTarget output_fb;
+    bool              drew_3d_this_frame;
+    bool              scene_hdr_active;
+
+    /* Low-latency 1-frame GPU fence */
+    OMK4_GLsync       frame_fence;
 
     /* 3D shader program & uniform locations */
     OMK4_GLuint prog_3d;
@@ -93,9 +140,16 @@ struct Omk4Renderer {
     OMK4_GLint  u3d_view_proj;
     OMK4_GLint  u3d_cam_eye;
     OMK4_GLint  u3d_tex;
+    OMK4_GLint  u3d_tex_size;
+    OMK4_GLint  u3d_tex_upscale;
     OMK4_GLint  u3d_tint;
     OMK4_GLint  u3d_alpha_cutoff;
     OMK4_GLint  u3d_lit;
+    OMK4_GLint  u3d_enhanced_lighting;
+    OMK4_GLint  u3d_emissive_boost;
+    OMK4_GLint  u3d_spec_power;
+    OMK4_GLint  u3d_spec_scale;
+    OMK4_GLint  u3d_rim_strength;
     OMK4_GLint  u3d_ambient;
     OMK4_GLint  u3d_dir_dir;
     OMK4_GLint  u3d_dir_color;
@@ -113,9 +167,28 @@ struct Omk4Renderer {
     OMK4_GLint  u2d_ortho;
     OMK4_GLint  u2d_tex;
 
+    /* Bloom shader programs & uniform locations */
+    OMK4_GLuint prog_bloom_extract;
+    OMK4_GLint  ubext_tex;
+    OMK4_GLint  ubext_texel;
+    OMK4_GLint  ubext_threshold;
+    OMK4_GLint  ubext_knee;
+
+    OMK4_GLuint prog_bloom_blur;
+    OMK4_GLint  ubblur_tex;
+    OMK4_GLint  ubblur_dir;
+
     /* Present / post-process shader program & uniforms */
     OMK4_GLuint prog_present;
     OMK4_GLint  upres_tex;
+    OMK4_GLint  upres_bloom_tex;
+    OMK4_GLint  upres_texel;
+    OMK4_GLint  upres_fxaa;
+    OMK4_GLint  upres_bloom_enabled;
+    OMK4_GLint  upres_bloom_strength;
+    OMK4_GLint  upres_sharpen;
+    OMK4_GLint  upres_hdr_tonemap;
+    OMK4_GLint  upres_vignette;
     OMK4_GLint  upres_scanlines;
     OMK4_GLint  upres_scan_strength;
     OMK4_GLint  upres_scene_h;
@@ -135,7 +208,7 @@ struct Omk4Renderer {
     bool          in_2d;
     float         ortho_2d[16];
 
-    /* Empty VAO for attribute-less fullscreen present quad */
+    /* Empty VAO for attribute-less fullscreen quads */
     OMK4_GLuint present_vao;
 
     /* Built-in resources */
@@ -152,7 +225,12 @@ struct Omk4Renderer {
     /* Resource tables */
     TexSlot  textures[OMK4_MAX_TEXTURES];
     MeshSlot meshes[OMK4_MAX_MESHES];
+    uint32_t total_hash_textures_loaded;
     uint32_t override_count;
+
+    /* Indexed texture-pack entries for flexible filename/case/subdir lookup */
+    PackEntry *pack_entries;
+    uint32_t   pack_entry_count;
 
     /* Deduplication table for dumped texture hashes */
     uint64_t dumped_hashes[OMK4_MAX_DUMPED_HASHES];
@@ -261,7 +339,7 @@ static const char *k_vs_3d =
     "    gl_Position = uViewProj * wp;\n"
     "}\n";
 
-static const char *k_fs_3d =
+static const char *k_fs_3d_part1 =
     "#version 330 core\n"
     "in vec3 vWorldPos;\n"
     "in vec3 vNormal;\n"
@@ -269,9 +347,17 @@ static const char *k_fs_3d =
     "in vec4 vColor;\n"
     "in float vViewDist;\n"
     "uniform sampler2D uTex;\n"
+    "uniform vec2 uTexSize;\n"
+    "uniform int uTexUpscale;\n"
+    "uniform vec3 uCamEye;\n"
     "uniform vec4 uTint;\n"
     "uniform float uAlphaCutoff;\n"
     "uniform int uLit;\n"
+    "uniform int uEnhancedLighting;\n"
+    "uniform float uEmissiveBoost;\n"
+    "uniform float uSpecPower;\n"
+    "uniform float uSpecScale;\n"
+    "uniform float uRimStrength;\n"
     "uniform vec3 uAmbient;\n"
     "uniform vec3 uDirDir;\n"
     "uniform vec3 uDirColor;\n"
@@ -284,8 +370,26 @@ static const char *k_fs_3d =
     "uniform vec4 uPointPosRad[8];\n"
     "uniform vec4 uPointColInt[8];\n"
     "out vec4 FragColor;\n"
+    "vec4 sampleEnhancedTex(vec2 uv) {\n"
+    "    vec4 c = texture(uTex, uv);\n"
+    "    if (uTexUpscale == 0 || uTexSize.x < 16.0 || uTexSize.y < 16.0) return c;\n"
+    "    vec2 d = 0.65 / uTexSize;\n"
+    "    vec4 n = texture(uTex, uv + vec2(0.0, -d.y));\n"
+    "    vec4 s = texture(uTex, uv + vec2(0.0,  d.y));\n"
+    "    vec4 e = texture(uTex, uv + vec2( d.x, 0.0));\n"
+    "    vec4 w = texture(uTex, uv + vec2(-d.x, 0.0));\n"
+    "    float minA = min(c.a, min(min(n.a, s.a), min(e.a, w.a)));\n"
+    "    if (minA < 0.85) return c;\n"
+    "    vec3 avg = 0.25 * (n.rgb + s.rgb + e.rgb + w.rgb);\n"
+    "    vec3 detail = c.rgb - avg;\n"
+    "    float contrast = clamp(length(detail) * 3.0, 0.0, 1.0);\n"
+    "    vec3 sharp = clamp(c.rgb + detail * (0.42 * (1.0 - 0.35 * contrast)), 0.0, 1.0);\n"
+    "    return vec4(sharp, c.a);\n"
+    "}\n";
+
+static const char *k_fs_3d_part2 =
     "void main() {\n"
-    "    vec4 texel = texture(uTex, vUV);\n"
+    "    vec4 texel = sampleEnhancedTex(vUV);\n"
     "    vec4 base = texel * vColor * uTint;\n"
     "    if (uAlphaCutoff > 0.0) {\n"
     "        if (base.a < uAlphaCutoff) discard;\n"
@@ -297,10 +401,20 @@ static const char *k_fs_3d =
     "    if (uLit != 0) {\n"
     "        float nlen = length(vNormal);\n"
     "        vec3 N = (nlen > 0.0001) ? (vNormal / nlen) : vec3(0.0, 1.0, 0.0);\n"
+    "        vec3 V = normalize(uCamEye - vWorldPos);\n"
+    "        if (!gl_FrontFacing && dot(N, V) < 0.0) N = -N;\n"
     "        vec3 L = normalize(uDirDir);\n"
     "        float ndl = max(dot(N, L), 0.0);\n"
     "        float wrap = max(dot(N, L) * 0.5 + 0.5, 0.0);\n"
-    "        vec3 light = uAmbient + uDirColor * uDirIntensity * (ndl * 0.78 + wrap * 0.22);\n"
+    "        vec3 hemi = mix(uAmbient * 0.82, uAmbient * 1.15, clamp(N.y * 0.5 + 0.5, 0.0, 1.0));\n"
+    "        vec3 light = (uEnhancedLighting != 0 ? hemi : uAmbient)\n"
+    "                   + uDirColor * uDirIntensity * (ndl * 0.78 + wrap * 0.22);\n"
+    "        vec3 specAcc = vec3(0.0);\n"
+    "        if (uEnhancedLighting != 0 && ndl > 0.0) {\n"
+    "            vec3 H = normalize(L + V);\n"
+    "            float sp = pow(max(dot(N, H), 0.0), max(uSpecPower, 4.0));\n"
+    "            specAcc += uDirColor * uDirIntensity * sp * uSpecScale;\n"
+    "        }\n"
     "        for (int i = 0; i < 8; ++i) {\n"
     "            if (i >= uPointCount) break;\n"
     "            vec3 toL = uPointPosRad[i].xyz - vWorldPos;\n"
@@ -309,12 +423,25 @@ static const char *k_fs_3d =
     "            if (dist < rad) {\n"
     "                float att = 1.0 - (dist / rad);\n"
     "                att *= att;\n"
-    "                float pndl = max(dot(N, toL / max(dist, 0.0001)), 0.0) * 0.8 + 0.2;\n"
-    "                light += uPointColInt[i].rgb * uPointColInt[i].w * att * pndl;\n"
+    "                vec3 pL = toL / max(dist, 0.0001);\n"
+    "                float pndl = max(dot(N, pL), 0.0) * 0.8 + 0.2;\n"
+    "                vec3 pcol = uPointColInt[i].rgb * uPointColInt[i].w * att;\n"
+    "                light += pcol * pndl;\n"
+    "                if (uEnhancedLighting != 0) {\n"
+    "                    vec3 pH = normalize(pL + V);\n"
+    "                    float psp = pow(max(dot(N, pH), 0.0), max(uSpecPower, 4.0));\n"
+    "                    specAcc += pcol * psp * (uSpecScale * 0.85);\n"
+    "                }\n"
     "            }\n"
     "        }\n"
-    "        col *= light;\n"
+    "        col = col * light + specAcc;\n"
+    "        if (uEnhancedLighting != 0 && uRimStrength > 0.001) {\n"
+    "            float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 3.0);\n"
+    "            vec3 rimCol = mix(vec3(0.70, 0.78, 0.98), uDirColor, 0.45);\n"
+    "            col += rimCol * (rim * uRimStrength * max(0.35, uDirIntensity));\n"
+    "        }\n"
     "    }\n"
+    "    col *= uEmissiveBoost;\n"
     "    if (uFogEnabled != 0) {\n"
     "        float f = clamp((vViewDist - uFogStart) / max(uFogEnd - uFogStart, 0.001), 0.0, 1.0);\n"
     "        col = mix(col, uFogColor, f);\n"
@@ -356,22 +483,137 @@ static const char *k_vs_present =
     "    gl_Position = vec4(pos, 0.0, 1.0);\n"
     "}\n";
 
-static const char *k_fs_present =
+static const char *k_fs_bloom_extract =
     "#version 330 core\n"
     "in vec2 vUV;\n"
     "uniform sampler2D uSceneTex;\n"
+    "uniform vec2 uTexelSize;\n"
+    "uniform float uThreshold;\n"
+    "uniform float uKnee;\n"
+    "out vec4 FragColor;\n"
+    "void main() {\n"
+    "    vec3 c0 = texture(uSceneTex, vUV + uTexelSize * vec2(-1.0, -1.0)).rgb;\n"
+    "    vec3 c1 = texture(uSceneTex, vUV + uTexelSize * vec2( 1.0, -1.0)).rgb;\n"
+    "    vec3 c2 = texture(uSceneTex, vUV + uTexelSize * vec2(-1.0,  1.0)).rgb;\n"
+    "    vec3 c3 = texture(uSceneTex, vUV + uTexelSize * vec2( 1.0,  1.0)).rgb;\n"
+    "    vec3 col = 0.25 * (c0 + c1 + c2 + c3);\n"
+    "    float br = max(col.r, max(col.g, col.b));\n"
+    "    float rq = clamp(br - uThreshold + uKnee, 0.0, 2.0 * uKnee);\n"
+    "    rq = (rq * rq) / max(4.0 * uKnee, 0.0001);\n"
+    "    float contrib = max(rq, br - uThreshold) / max(br, 0.0001);\n"
+    "    FragColor = vec4(col * max(contrib, 0.0), 1.0);\n"
+    "}\n";
+
+static const char *k_fs_bloom_blur =
+    "#version 330 core\n"
+    "in vec2 vUV;\n"
+    "uniform sampler2D uSrcTex;\n"
+    "uniform vec2 uDir;\n"
+    "out vec4 FragColor;\n"
+    "void main() {\n"
+    "    vec3 sum = texture(uSrcTex, vUV).rgb * 0.227027;\n"
+    "    sum += (texture(uSrcTex, vUV + uDir * 1.384615).rgb +\n"
+    "            texture(uSrcTex, vUV - uDir * 1.384615).rgb) * 0.316216;\n"
+    "    sum += (texture(uSrcTex, vUV + uDir * 3.230769).rgb +\n"
+    "            texture(uSrcTex, vUV - uDir * 3.230769).rgb) * 0.070270;\n"
+    "    FragColor = vec4(sum, 1.0);\n"
+    "}\n";
+
+/* Present / Post-Process Fragment Shader:
+ * FXAA 3.11 High Quality -> Contrast Adaptive Sharpening (CAS) ->
+ * HDR Bloom Composite -> Filmic Highlight Rolloff -> Vignette -> Scanlines */
+static const char *k_fs_present_part1 =
+    "#version 330 core\n"
+    "in vec2 vUV;\n"
+    "uniform sampler2D uSceneTex;\n"
+    "uniform sampler2D uBloomTex;\n"
+    "uniform vec2 uTexelSize;\n"
+    "uniform int uFxaa;\n"
+    "uniform int uBloomEnabled;\n"
+    "uniform float uBloomStrength;\n"
+    "uniform float uSharpen;\n"
+    "uniform int uHdrTonemap;\n"
+    "uniform float uVignette;\n"
     "uniform int uScanlines;\n"
     "uniform float uScanStrength;\n"
     "uniform float uSceneHeight;\n"
     "out vec4 FragColor;\n"
+    "float luma(vec3 rgb) {\n"
+    "    return dot(rgb, vec3(0.299, 0.587, 0.114));\n"
+    "}\n"
+    "vec3 sampleFxaa(vec2 uv) {\n"
+    "    vec3 rgbM  = texture(uSceneTex, uv).rgb;\n"
+    "    if (uFxaa == 0) return rgbM;\n"
+    "    vec2 t = uTexelSize;\n"
+    "    vec3 rgbNW = texture(uSceneTex, uv + vec2(-t.x, -t.y)).rgb;\n"
+    "    vec3 rgbNE = texture(uSceneTex, uv + vec2( t.x, -t.y)).rgb;\n"
+    "    vec3 rgbSW = texture(uSceneTex, uv + vec2(-t.x,  t.y)).rgb;\n"
+    "    vec3 rgbSE = texture(uSceneTex, uv + vec2( t.x,  t.y)).rgb;\n"
+    "    float lM  = luma(rgbM);\n"
+    "    float lNW = luma(rgbNW);\n"
+    "    float lNE = luma(rgbNE);\n"
+    "    float lSW = luma(rgbSW);\n"
+    "    float lSE = luma(rgbSE);\n"
+    "    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));\n"
+    "    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));\n"
+    "    float lRange = lMax - lMin;\n"
+    "    if (lRange < max(0.0312, lMax * 0.125)) return rgbM;\n"
+    "    vec2 dir;\n"
+    "    dir.x = -((lNW + lNE) - (lSW + lSE));\n"
+    "    dir.y =  ((lNW + lSW) - (lNE + lSE));\n"
+    "    float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);\n"
+    "    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);\n"
+    "    dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * t;\n"
+    "    vec3 rgbA = 0.5 * (texture(uSceneTex, uv + dir * (1.0 / 3.0 - 0.5)).rgb +\n"
+    "                       texture(uSceneTex, uv + dir * (2.0 / 3.0 - 0.5)).rgb);\n"
+    "    vec3 rgbB = rgbA * 0.5 + 0.25 * (texture(uSceneTex, uv + dir * -0.5).rgb +\n"
+    "                                     texture(uSceneTex, uv + dir *  0.5).rgb);\n"
+    "    float lB = luma(rgbB);\n"
+    "    return (lB < lMin || lB > lMax) ? rgbA : rgbB;\n"
+    "}\n";
+
+static const char *k_fs_present_part2 =
+    "vec3 applyCas(vec2 uv, vec3 center) {\n"
+    "    if (uSharpen <= 0.001) return center;\n"
+    "    vec2 t = uTexelSize;\n"
+    "    vec3 n = texture(uSceneTex, uv + vec2( 0.0, -t.y)).rgb;\n"
+    "    vec3 s = texture(uSceneTex, uv + vec2( 0.0,  t.y)).rgb;\n"
+    "    vec3 e = texture(uSceneTex, uv + vec2( t.x,  0.0)).rgb;\n"
+    "    vec3 w = texture(uSceneTex, uv + vec2(-t.x,  0.0)).rgb;\n"
+    "    vec3 mn = min(center, min(min(n, s), min(e, w)));\n"
+    "    vec3 mx = max(center, max(max(n, s), max(e, w)));\n"
+    "    vec3 amp = clamp(min(mn, 2.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);\n"
+    "    amp = sqrt(amp);\n"
+    "    float peak = -1.0 / mix(8.0, 5.0, clamp(uSharpen, 0.0, 1.0));\n"
+    "    vec3 wgt = amp * peak;\n"
+    "    vec3 outC = (center + (n + s + e + w) * wgt) / (1.0 + 4.0 * wgt);\n"
+    "    return mix(center, max(outC, vec3(0.0)), clamp(uSharpen, 0.0, 1.0));\n"
+    "}\n"
+    "vec3 filmicShoulder(vec3 x) {\n"
+    "    vec3 lo = min(x, vec3(0.82));\n"
+    "    vec3 hi = max(x - vec3(0.82), vec3(0.0));\n"
+    "    return lo + 0.18 * (hi / (hi + vec3(0.24)));\n"
+    "}\n"
     "void main() {\n"
-    "    vec4 c = texture(uSceneTex, vUV);\n"
+    "    vec3 col = sampleFxaa(vUV);\n"
+    "    col = applyCas(vUV, col);\n"
+    "    if (uBloomEnabled != 0) {\n"
+    "        col += texture(uBloomTex, vUV).rgb * uBloomStrength;\n"
+    "    }\n"
+    "    if (uHdrTonemap != 0) {\n"
+    "        col = filmicShoulder(max(col, vec3(0.0)));\n"
+    "    }\n"
+    "    if (uVignette > 0.001) {\n"
+    "        vec2 d = (vUV - vec2(0.5)) * vec2(1.25, 1.0);\n"
+    "        float vig = 1.0 - smoothstep(0.58, 1.12, length(d)) * uVignette;\n"
+    "        col *= vig;\n"
+    "    }\n"
     "    if (uScanlines != 0) {\n"
     "        float wave = 0.5 + 0.5 * sin(vUV.y * uSceneHeight * 6.2831853);\n"
     "        float mask = mix(1.0 - uScanStrength, 1.0, wave);\n"
-    "        c.rgb *= mask;\n"
+    "        col *= mask;\n"
     "    }\n"
-    "    FragColor = vec4(c.rgb, 1.0);\n"
+    "    FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n"
     "}\n";
 
 /* ---------------------------------------------------------------------------
@@ -491,7 +733,6 @@ void omk4_mat4_look_at(float out[16],
         fx /= fl; fy /= fl; fz /= fl;
     }
 
-    /* s = normalize(cross(f, up)) */
     float sx = fy * up[2] - fz * up[1];
     float sy = fz * up[0] - fx * up[2];
     float sz = fx * up[1] - fy * up[0];
@@ -502,7 +743,6 @@ void omk4_mat4_look_at(float out[16],
         sx /= sl; sy /= sl; sz /= sl;
     }
 
-    /* u = cross(s, f) */
     float ux = sy * fz - sz * fy;
     float uy = sz * fx - sx * fz;
     float uz = sx * fy - sy * fx;
@@ -547,8 +787,6 @@ void omk4_camera_compute_matrices(const Omk4Camera3D *cam,
     float eye[3]    = {c.eye[0], c.eye[1], c.eye[2]};
     float target[3] = {c.target[0], c.target[1], c.target[2]};
 
-    /* Hor+ widescreen arena-bounds awareness: keep frustum strictly within
-     * [arena_min_x, arena_max_x] at the fight plane so no void gaps show. */
     if (c.use_arena_bounds && c.arena_max_x > c.arena_min_x) {
         float dx = target[0] - eye[0];
         float dy = target[1] - eye[1];
@@ -561,7 +799,6 @@ void omk4_camera_compute_matrices(const Omk4Camera3D *cam,
         float vis_half   = dist * tanf(vfov_rad * 0.5f) * aspect;
 
         if (vis_half > arena_half && arena_half > 0.1f) {
-            /* Narrow FOV gently so the wide edges stay inside arena geometry. */
             float clamped_tan = arena_half / (dist * aspect);
             vfov_rad = 2.0f * atanf(clamped_tan);
             if (vfov_rad < 0.25f) vfov_rad = 0.25f;
@@ -585,8 +822,171 @@ void omk4_camera_compute_matrices(const Omk4Camera3D *cam,
 }
 
 /* ---------------------------------------------------------------------------
- * Directory & Path Helpers
+ * Directory, Texture Pack Indexer & GPU Capability Helpers
  * --------------------------------------------------------------------------- */
+static void copy_str_lim(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0u) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t n = strlen(src);
+    if (n >= cap) n = cap - 1u;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static bool contains_ci(const char *hay, const char *needle) {
+    if (!hay || !needle || !needle[0]) return false;
+    size_t nlen = strlen(needle);
+    for (const char *p = hay; *p != '\0'; ++p) {
+        size_t i = 0;
+        while (i < nlen && p[i] != '\0' &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+            ++i;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+static bool ends_with_ci(const char *s, const char *suffix) {
+    if (!s || !suffix) return false;
+    size_t sl = strlen(s);
+    size_t tl = strlen(suffix);
+    if (sl < tl) return false;
+    const char *p = s + (sl - tl);
+    for (size_t i = 0; i < tl; ++i) {
+        if (tolower((unsigned char)p[i]) != tolower((unsigned char)suffix[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static int hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+/* Extract a 16-hex-digit FNV-1a texture hash from flexible filenames:
+ * supports "<hash>.png", "<HASH>.PNG", "<name>_<hash>.png", "<hash>_<name>.png". */
+static bool extract_hash_from_filename(const char *filename, uint64_t *out_hash) {
+    if (!filename || !out_hash || !ends_with_ci(filename, ".png")) {
+        return false;
+    }
+    size_t len = strlen(filename);
+    if (len < 20u) { /* 16 hex + ".png" */
+        return false;
+    }
+    size_t stem_len = len - 4u;
+    for (size_t i = 0; i + 16u <= stem_len; ++i) {
+        bool left_ok = (i == 0u || hex_val(filename[i - 1u]) < 0);
+        bool right_ok = (i + 16u == stem_len || hex_val(filename[i + 16u]) < 0);
+        if (!left_ok || !right_ok) continue;
+
+        uint64_t v = 0u;
+        bool all_hex = true;
+        for (size_t k = 0; k < 16u; ++k) {
+            int hv = hex_val(filename[i + k]);
+            if (hv < 0) {
+                all_hex = false;
+                break;
+            }
+            v = (v << 4u) | (uint64_t)(unsigned)hv;
+        }
+        if (all_hex) {
+            *out_hash = v;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void add_pack_entry(Omk4Renderer *r, uint64_t hash, const char *full_path) {
+    if (!r || !full_path || !full_path[0]) return;
+    if (!r->pack_entries) {
+        r->pack_entries = (PackEntry *)calloc(OMK4_MAX_PACK_ENTRIES, sizeof(PackEntry));
+        if (!r->pack_entries) return;
+    }
+    for (uint32_t i = 0; i < r->pack_entry_count; ++i) {
+        if (r->pack_entries[i].hash == hash) {
+            copy_str_lim(r->pack_entries[i].full_path, OMK4_MAX_PATH, full_path);
+            return;
+        }
+    }
+    if (r->pack_entry_count < OMK4_MAX_PACK_ENTRIES) {
+        PackEntry *e = &r->pack_entries[r->pack_entry_count++];
+        e->hash = hash;
+        copy_str_lim(e->full_path, OMK4_MAX_PATH, full_path);
+    }
+}
+
+static void scan_pack_dir_recursive(Omk4Renderer *r, const char *dir, int depth) {
+    if (!r || !dir || !dir[0] || depth > 2) return;
+
+#if defined(_WIN32)
+    char pattern[OMK4_MAX_PATH + 8];
+    snprintf(pattern, sizeof(pattern), "%s/*", dir);
+    struct _finddata_t fd;
+    intptr_t h = _findfirst(pattern, &fd);
+    if (h == -1) return;
+    do {
+        if (strcmp(fd.name, ".") == 0 || strcmp(fd.name, "..") == 0) continue;
+        char full[OMK4_MAX_PATH];
+        int wn = snprintf(full, sizeof(full), "%s/%s", dir, fd.name);
+        if (wn <= 0 || (size_t)wn >= sizeof(full)) continue;
+        if ((fd.attrib & _A_SUBDIR) != 0) {
+            scan_pack_dir_recursive(r, full, depth + 1);
+        } else {
+            uint64_t hash = 0u;
+            if (extract_hash_from_filename(fd.name, &hash)) {
+                add_pack_entry(r, hash, full);
+            }
+        }
+    } while (_findnext(h, &fd) == 0);
+    _findclose(h);
+#else
+    DIR *dp = opendir(dir);
+    if (!dp) return;
+    struct dirent *ent = NULL;
+    while ((ent = readdir(dp)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        char full[OMK4_MAX_PATH];
+        int wn = snprintf(full, sizeof(full), "%s/%s", dir, ent->d_name);
+        if (wn <= 0 || (size_t)wn >= sizeof(full)) continue;
+        struct stat st;
+        if (stat(full, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            scan_pack_dir_recursive(r, full, depth + 1);
+        } else if (S_ISREG(st.st_mode)) {
+            uint64_t hash = 0u;
+            if (extract_hash_from_filename(ent->d_name, &hash)) {
+                add_pack_entry(r, hash, full);
+            }
+        }
+    }
+    closedir(dp);
+#endif
+}
+
+static void reindex_texture_pack(Omk4Renderer *r) {
+    if (!r) return;
+    r->pack_entry_count = 0u;
+    if (r->pack_dir[0] != '\0') {
+        scan_pack_dir_recursive(r, r->pack_dir, 0);
+    }
+}
+
+static const char *find_pack_file(const Omk4Renderer *r, uint64_t hash) {
+    if (!r || !r->pack_entries) return NULL;
+    for (uint32_t i = 0; i < r->pack_entry_count; ++i) {
+        if (r->pack_entries[i].hash == hash) {
+            return r->pack_entries[i].full_path;
+        }
+    }
+    return NULL;
+}
+
 static void ensure_dir_exists(const char *dir) {
     if (!dir || dir[0] == '\0') {
         return;
@@ -602,7 +1002,7 @@ static void ensure_dir_exists(const char *dir) {
     for (size_t i = 1; i < len; ++i) {
         if (tmp[i] == '/' || tmp[i] == '\\') {
             if (i == 2 && tmp[1] == ':') {
-                continue; /* Preserve Windows drive prefix e.g. C:\ */
+                continue;
             }
             char saved = tmp[i];
             tmp[i] = '\0';
@@ -628,15 +1028,83 @@ static void record_dumped_hash(Omk4Renderer *r, uint64_t hash) {
     }
 }
 
+static bool has_gl_extension(const Omk4GL *gl, const char *ext_name) {
+    if (!gl || !gl->GetStringi || !ext_name) return false;
+    OMK4_GLint n = 0;
+    gl->GetIntegerv(OMK4_GL_NUM_EXTENSIONS, &n);
+    for (OMK4_GLint i = 0; i < n; ++i) {
+        const char *e = (const char *)gl->GetStringi(OMK4_GL_EXTENSIONS, (OMK4_GLuint)i);
+        if (e && strcmp(e, ext_name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void query_gpu_info(const Omk4GL *gl, Omk4GpuInfo *info) {
+    memset(info, 0, sizeof(*info));
+    const char *v = (const char *)gl->GetString(OMK4_GL_VENDOR);
+    const char *rn = (const char *)gl->GetString(OMK4_GL_RENDERER);
+    const char *ver = (const char *)gl->GetString(OMK4_GL_VERSION);
+    copy_str_lim(info->vendor, sizeof(info->vendor), v ? v : "Unknown");
+    copy_str_lim(info->renderer, sizeof(info->renderer), rn ? rn : "OpenGL 3.3 GPU");
+    copy_str_lim(info->gl_version, sizeof(info->gl_version), ver ? ver : "3.3");
+
+    info->is_nvidia = contains_ci(info->vendor, "nvidia") ||
+                      contains_ci(info->renderer, "nvidia") ||
+                      contains_ci(info->renderer, "geforce") ||
+                      contains_ci(info->renderer, "rtx");
+
+    OMK4_GLint max_s = 0;
+    gl->GetIntegerv(OMK4_GL_MAX_SAMPLES, &max_s);
+    if (max_s < 0) max_s = 0;
+    if (max_s > 16) max_s = 16;
+    info->max_msaa_samples = (int)max_s;
+
+    OMK4_GLint max_tex = 2048;
+    gl->GetIntegerv(OMK4_GL_MAX_TEXTURE_SIZE, &max_tex);
+    info->max_texture_size = (max_tex >= 512) ? (int)max_tex : 2048;
+
+    info->max_anisotropy = 1;
+    if (has_gl_extension(gl, "GL_EXT_texture_filter_anisotropic") ||
+        has_gl_extension(gl, "GL_ARB_texture_filter_anisotropic")) {
+        OMK4_GLfloat max_af = 1.0f;
+        gl->GetFloatv(OMK4_GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &max_af);
+        if (max_af >= 2.0f) {
+            info->has_anisotropy = true;
+            info->max_anisotropy = (int)max_af;
+            if (info->max_anisotropy > 16) info->max_anisotropy = 16;
+        }
+    }
+
+    if (info->is_nvidia && has_gl_extension(gl, "GL_NVX_gpu_memory_info")) {
+        OMK4_GLint total_kb = 0, avail_kb = 0;
+        gl->GetIntegerv(OMK4_GL_GPU_MEMORY_INFO_TOTAL_AVAILABLE_MEMORY_NVX, &total_kb);
+        gl->GetIntegerv(OMK4_GL_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX, &avail_kb);
+        if (total_kb > 0 && total_kb < (256 * 1024 * 1024)) {
+            info->vram_total_mb = (uint32_t)(total_kb / 1024);
+            if (avail_kb > 0 && avail_kb <= total_kb) {
+                info->vram_avail_mb = (uint32_t)(avail_kb / 1024);
+            }
+        }
+    }
+
+    info->has_hdr_fbo = true;
+    info->has_gpu_sync = (gl->FenceSync != NULL && gl->ClientWaitSync != NULL && gl->DeleteSync != NULL);
+    /* Clear any benign driver probe error flags */
+    while (gl->GetError() != OMK4_GL_NO_ERROR) {}
+}
+
 /* ---------------------------------------------------------------------------
  * GL Shader & Framebuffer Helpers
  * --------------------------------------------------------------------------- */
-static OMK4_GLuint compile_shader(const Omk4GL *gl,
-                                  OMK4_GLenum type,
-                                  const char *src) {
+static OMK4_GLuint compile_shader_parts(const Omk4GL *gl,
+                                        OMK4_GLenum type,
+                                        const char *const *parts,
+                                        OMK4_GLsizei part_count) {
     OMK4_GLuint sh = gl->CreateShader(type);
     if (!sh) return 0;
-    gl->ShaderSource(sh, 1, &src, NULL);
+    gl->ShaderSource(sh, part_count, parts, NULL);
     gl->CompileShader(sh);
     OMK4_GLint status = 0;
     gl->GetShaderiv(sh, OMK4_GL_COMPILE_STATUS, &status);
@@ -652,12 +1120,13 @@ static OMK4_GLuint compile_shader(const Omk4GL *gl,
     return sh;
 }
 
-static OMK4_GLuint link_program(const Omk4GL *gl,
-                                const char *vs_src,
-                                const char *fs_src) {
-    OMK4_GLuint vs = compile_shader(gl, OMK4_GL_VERTEX_SHADER, vs_src);
+static OMK4_GLuint link_program_parts(const Omk4GL *gl,
+                                      const char *vs_src,
+                                      const char *const *fs_parts,
+                                      OMK4_GLsizei fs_count) {
+    OMK4_GLuint vs = compile_shader_parts(gl, OMK4_GL_VERTEX_SHADER, &vs_src, 1);
     if (!vs) return 0;
-    OMK4_GLuint fs = compile_shader(gl, OMK4_GL_FRAGMENT_SHADER, fs_src);
+    OMK4_GLuint fs = compile_shader_parts(gl, OMK4_GL_FRAGMENT_SHADER, fs_parts, fs_count);
     if (!fs) {
         gl->DeleteShader(vs);
         return 0;
@@ -683,6 +1152,12 @@ static OMK4_GLuint link_program(const Omk4GL *gl,
     return prog;
 }
 
+static OMK4_GLuint link_program(const Omk4GL *gl,
+                                const char *vs_src,
+                                const char *fs_src) {
+    return link_program_parts(gl, vs_src, &fs_src, 1);
+}
+
 static void destroy_fb(const Omk4GL *gl, FramebufferTarget *fb) {
     if (!fb) return;
     if (fb->depth_stencil_rbo) {
@@ -699,16 +1174,38 @@ static void destroy_fb(const Omk4GL *gl, FramebufferTarget *fb) {
     }
     fb->width  = 0;
     fb->height = 0;
+    fb->is_hdr = false;
 }
 
-static bool rebuild_fb(const Omk4GL *gl,
-                       FramebufferTarget *fb,
-                       int w,
-                       int h,
-                       bool with_depth_stencil) {
+static void destroy_msaa_fb(const Omk4GL *gl, MsaaTarget *fb) {
+    if (!fb) return;
+    if (fb->depth_stencil_rbo) {
+        gl->DeleteRenderbuffers(1, &fb->depth_stencil_rbo);
+        fb->depth_stencil_rbo = 0;
+    }
+    if (fb->color_rbo) {
+        gl->DeleteRenderbuffers(1, &fb->color_rbo);
+        fb->color_rbo = 0;
+    }
+    if (fb->fbo) {
+        gl->DeleteFramebuffers(1, &fb->fbo);
+        fb->fbo = 0;
+    }
+    fb->width   = 0;
+    fb->height  = 0;
+    fb->samples = 0;
+    fb->is_hdr  = false;
+}
+
+static bool rebuild_fb_ex(const Omk4GL *gl,
+                          FramebufferTarget *fb,
+                          int w,
+                          int h,
+                          bool with_depth_stencil,
+                          bool want_hdr) {
     if (w < 1) w = 1;
     if (h < 1) h = 1;
-    if (fb->fbo && fb->width == w && fb->height == h) {
+    if (fb->fbo && fb->width == w && fb->height == h && fb->is_hdr == want_hdr) {
         return true;
     }
     destroy_fb(gl, fb);
@@ -718,8 +1215,10 @@ static bool rebuild_fb(const Omk4GL *gl,
 
     gl->GenTextures(1, &fb->color_tex);
     gl->BindTexture(OMK4_GL_TEXTURE_2D, fb->color_tex);
-    gl->TexImage2D(OMK4_GL_TEXTURE_2D, 0, OMK4_GL_RGBA8, w, h, 0,
-                   OMK4_GL_RGBA, OMK4_GL_UNSIGNED_BYTE, NULL);
+    OMK4_GLint  ifmt = want_hdr ? (OMK4_GLint)OMK4_GL_RGBA16F : (OMK4_GLint)OMK4_GL_RGBA8;
+    OMK4_GLenum ptyp = want_hdr ? OMK4_GL_HALF_FLOAT : OMK4_GL_UNSIGNED_BYTE;
+    gl->TexImage2D(OMK4_GL_TEXTURE_2D, 0, ifmt, w, h, 0,
+                   OMK4_GL_RGBA, ptyp, NULL);
     gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MIN_FILTER, OMK4_GL_LINEAR);
     gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAG_FILTER, OMK4_GL_LINEAR);
     gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_WRAP_S, OMK4_GL_CLAMP_TO_EDGE);
@@ -740,14 +1239,76 @@ static bool rebuild_fb(const Omk4GL *gl,
     OMK4_GLenum st = gl->CheckFramebufferStatus(OMK4_GL_FRAMEBUFFER);
     gl->BindFramebuffer(OMK4_GL_FRAMEBUFFER, 0);
     if (st != OMK4_GL_FRAMEBUFFER_COMPLETE) {
-        fprintf(stderr, "[omk4_render] Incomplete FBO %dx%d (status 0x%x)\n", w, h, st);
         destroy_fb(gl, fb);
         return false;
     }
 
     fb->width  = w;
     fb->height = h;
+    fb->is_hdr = want_hdr;
     return true;
+}
+
+static bool rebuild_msaa_fb(const Omk4GL *gl,
+                            MsaaTarget *fb,
+                            int w,
+                            int h,
+                            int samples,
+                            bool want_hdr) {
+    if (samples < 2) {
+        destroy_msaa_fb(gl, fb);
+        return true;
+    }
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (fb->fbo && fb->width == w && fb->height == h &&
+        fb->samples == samples && fb->is_hdr == want_hdr) {
+        return true;
+    }
+    destroy_msaa_fb(gl, fb);
+
+    gl->GenFramebuffers(1, &fb->fbo);
+    gl->BindFramebuffer(OMK4_GL_FRAMEBUFFER, fb->fbo);
+
+    OMK4_GLenum cfmt = want_hdr ? OMK4_GL_RGBA16F : OMK4_GL_RGBA8;
+    gl->GenRenderbuffers(1, &fb->color_rbo);
+    gl->BindRenderbuffer(OMK4_GL_RENDERBUFFER, fb->color_rbo);
+    gl->RenderbufferStorageMultisample(OMK4_GL_RENDERBUFFER, samples, cfmt, w, h);
+    gl->FramebufferRenderbuffer(OMK4_GL_FRAMEBUFFER, OMK4_GL_COLOR_ATTACHMENT0,
+                                OMK4_GL_RENDERBUFFER, fb->color_rbo);
+
+    gl->GenRenderbuffers(1, &fb->depth_stencil_rbo);
+    gl->BindRenderbuffer(OMK4_GL_RENDERBUFFER, fb->depth_stencil_rbo);
+    gl->RenderbufferStorageMultisample(OMK4_GL_RENDERBUFFER, samples,
+                                       OMK4_GL_DEPTH24_STENCIL8, w, h);
+    gl->FramebufferRenderbuffer(OMK4_GL_FRAMEBUFFER,
+                                OMK4_GL_DEPTH_STENCIL_ATTACHMENT,
+                                OMK4_GL_RENDERBUFFER,
+                                fb->depth_stencil_rbo);
+
+    OMK4_GLenum st = gl->CheckFramebufferStatus(OMK4_GL_FRAMEBUFFER);
+    gl->BindFramebuffer(OMK4_GL_FRAMEBUFFER, 0);
+    if (st != OMK4_GL_FRAMEBUFFER_COMPLETE) {
+        destroy_msaa_fb(gl, fb);
+        return false;
+    }
+
+    fb->width   = w;
+    fb->height  = h;
+    fb->samples = samples;
+    fb->is_hdr  = want_hdr;
+    return true;
+}
+
+static int effective_msaa_samples(const Omk4Renderer *r) {
+    if (!r || r->mode != OMK4_RENDER_ENHANCED) return 0;
+    int s = r->msaa_samples;
+    if (s < 2) return 0;
+    if (r->gpu_info.max_msaa_samples < 2) return 0;
+    if (s > r->gpu_info.max_msaa_samples) s = r->gpu_info.max_msaa_samples;
+    if (s >= 8) return 8;
+    if (s >= 4) return 4;
+    return 2;
 }
 
 static void compute_internal_dims(const Omk4Renderer *r, int *out_w, int *out_h) {
@@ -761,11 +1322,72 @@ static void compute_internal_dims(const Omk4Renderer *r, int *out_w, int *out_h)
             *out_h = 480;
             break;
         case OMK4_RENDER_ENHANCED:
-        default:
-            *out_w = r->window_w > 0 ? r->window_w : 1280;
-            *out_h = r->window_h > 0 ? r->window_h : 720;
+        default: {
+            int bw = r->window_w > 0 ? r->window_w : 1280;
+            int bh = r->window_h > 0 ? r->window_h : 720;
+            int pct = r->render_scale_pct;
+            if (pct < 50) pct = 50;
+            if (pct > 200) pct = 200;
+            int sw = (bw * pct + 50) / 100;
+            int sh = (bh * pct + 50) / 100;
+            int max_dim = r->gpu_info.max_texture_size > 0 ? r->gpu_info.max_texture_size : 4096;
+            if (max_dim > 7680) max_dim = 7680;
+            if (sw > max_dim) {
+                sh = (int)((int64_t)sh * max_dim / sw);
+                sw = max_dim;
+            }
+            if (sh > max_dim) {
+                sw = (int)((int64_t)sw * max_dim / sh);
+                sh = max_dim;
+            }
+            if (sw < 160) sw = 160;
+            if (sh < 120) sh = 120;
+            *out_w = sw;
+            *out_h = sh;
             break;
+        }
     }
+}
+
+static bool rebuild_all_scene_targets(Omk4Renderer *r) {
+    int iw = 0, ih = 0;
+    compute_internal_dims(r, &iw, &ih);
+
+    bool want_hdr = (r->mode == OMK4_RENDER_ENHANCED) && r->gpu_info.has_hdr_fbo &&
+                    (r->bloom || r->enhanced_lighting);
+    if (!rebuild_fb_ex(&r->gl, &r->scene_fb, iw, ih, true, want_hdr)) {
+        if (want_hdr) {
+            r->gpu_info.has_hdr_fbo = false;
+            want_hdr = false;
+            if (!rebuild_fb_ex(&r->gl, &r->scene_fb, iw, ih, true, false)) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    }
+    r->scene_hdr_active = r->scene_fb.is_hdr;
+
+    int msaa = effective_msaa_samples(r);
+    if (msaa >= 2) {
+        if (!rebuild_msaa_fb(&r->gl, &r->scene_msaa_fb, iw, ih, msaa, r->scene_hdr_active)) {
+            /* Graceful fallback to single-sample if multisample FBO is unsupported. */
+            destroy_msaa_fb(&r->gl, &r->scene_msaa_fb);
+        }
+    } else {
+        destroy_msaa_fb(&r->gl, &r->scene_msaa_fb);
+    }
+
+    int bw = iw / 4;
+    int bh = ih / 4;
+    if (bw < 16) bw = 16;
+    if (bh < 16) bh = 16;
+    for (int i = 0; i < 2; ++i) {
+        if (!rebuild_fb_ex(&r->gl, &r->bloom_fb[i], bw, bh, false, r->scene_hdr_active)) {
+            (void)rebuild_fb_ex(&r->gl, &r->bloom_fb[i], bw, bh, false, false);
+        }
+    }
+    return true;
 }
 
 static OMK4_GLint resolve_gl_filter(const Omk4Renderer *r, Omk4TexFilter filter) {
@@ -774,13 +1396,35 @@ static OMK4_GLint resolve_gl_filter(const Omk4Renderer *r, Omk4TexFilter filter)
     return (r->mode == OMK4_RENDER_CLASSIC_SW) ? OMK4_GL_NEAREST : OMK4_GL_LINEAR;
 }
 
-static void refresh_default_texture_filters(Omk4Renderer *r) {
-    OMK4_GLint f = resolve_gl_filter(r, OMK4_TEX_FILTER_DEFAULT);
+static void apply_tex_sampling(Omk4Renderer *r, const TexSlot *slot) {
+    if (!r || !slot || !slot->used || !slot->gl_id) return;
+    r->gl.BindTexture(OMK4_GL_TEXTURE_2D, slot->gl_id);
+
+    OMK4_GLint mag_f = resolve_gl_filter(r, slot->filter);
+    OMK4_GLint min_f = mag_f;
+    if (!slot->is_dynamic && slot->has_mipmaps && mag_f == OMK4_GL_LINEAR) {
+        min_f = OMK4_GL_LINEAR_MIPMAP_LINEAR;
+    }
+
+    r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MIN_FILTER, min_f);
+    r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAG_FILTER, mag_f);
+
+    if (r->gpu_info.has_anisotropy) {
+        float af = 1.0f;
+        if (!slot->is_dynamic && slot->has_mipmaps && mag_f == OMK4_GL_LINEAR) {
+            int req = (r->mode == OMK4_RENDER_CLASSIC_SW) ? 1 : r->anisotropy;
+            if (req < 1) req = 1;
+            if (req > r->gpu_info.max_anisotropy) req = r->gpu_info.max_anisotropy;
+            af = (float)req;
+        }
+        r->gl.TexParameterf(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAX_ANISOTROPY_EXT, af);
+    }
+}
+
+static void refresh_all_texture_sampling(Omk4Renderer *r) {
     for (uint32_t i = 0; i < OMK4_MAX_TEXTURES; ++i) {
-        if (r->textures[i].used && r->textures[i].filter == OMK4_TEX_FILTER_DEFAULT) {
-            r->gl.BindTexture(OMK4_GL_TEXTURE_2D, r->textures[i].gl_id);
-            r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MIN_FILTER, f);
-            r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAG_FILTER, f);
+        if (r->textures[i].used) {
+            apply_tex_sampling(r, &r->textures[i]);
         }
     }
 }
@@ -838,7 +1482,6 @@ static void apply_blend_mode(const Omk4GL *gl, Omk4BlendMode blend) {
 }
 
 static Omk4TextureHandle build_builtin_font_texture(Omk4Renderer *r) {
-    /* 16 cols x 5 rows of 8x8 cells = 128 x 40 RGBA8888 bitmap atlas */
     const uint32_t W = 128u;
     const uint32_t H = 40u;
     uint8_t *rgba = (uint8_t *)calloc((size_t)W * H * 4u, 1u);
@@ -863,7 +1506,6 @@ static Omk4TextureHandle build_builtin_font_texture(Omk4Renderer *r) {
         }
     }
 
-    /* Upload as dynamic texture so built-in font is never dumped into texture packs */
     Omk4TextureHandle h =
         omk4_renderer_create_dynamic_texture(r, W, H, OMK4_TEX_FILTER_NEAREST);
     if (h != 0) {
@@ -871,6 +1513,117 @@ static Omk4TextureHandle build_builtin_font_texture(Omk4Renderer *r) {
     }
     free(rgba);
     return h;
+}
+
+/* ---------------------------------------------------------------------------
+ * Smooth Vertex Normal Utility (Eliminates Hard Polygon Facets on Fighters)
+ * --------------------------------------------------------------------------- */
+void omk4_renderer_smooth_mesh_normals(Omk4Vertex3D *vertices,
+                                       uint32_t vertex_count,
+                                       float crease_cos) {
+    if (!vertices || vertex_count < 3u || vertex_count > 4096u) {
+        return;
+    }
+    uint32_t tri_count = vertex_count / 3u;
+    float *face_n = (float *)malloc((size_t)tri_count * 3u * sizeof(float));
+    float *accum  = (float *)calloc((size_t)vertex_count * 3u, sizeof(float));
+    if (!face_n || !accum) {
+        free(face_n);
+        free(accum);
+        return;
+    }
+
+    float cx = 0.0f, cy = 0.0f, cz = 0.0f;
+    for (uint32_t i = 0u; i < vertex_count; ++i) {
+        cx += vertices[i].pos[0];
+        cy += vertices[i].pos[1];
+        cz += vertices[i].pos[2];
+    }
+    cx /= (float)vertex_count;
+    cy /= (float)vertex_count;
+    cz /= (float)vertex_count;
+
+    for (uint32_t t = 0u; t < tri_count; ++t) {
+        const float *p0 = vertices[t * 3u + 0u].pos;
+        const float *p1 = vertices[t * 3u + 1u].pos;
+        const float *p2 = vertices[t * 3u + 2u].pos;
+        float e1[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
+        float e2[3] = { p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] };
+        float nx = e1[1] * e2[2] - e1[2] * e2[1];
+        float ny = e1[2] * e2[0] - e1[0] * e2[2];
+        float nz = e1[0] * e2[1] - e1[1] * e2[0];
+        float len = sqrtf(nx * nx + ny * ny + nz * nz);
+        if (len > 1e-5f) {
+            /* Align face orientation with average authored MK4 normal (or outward from centroid) */
+            float ax = vertices[t * 3u + 0u].normal[0] + vertices[t * 3u + 1u].normal[0] + vertices[t * 3u + 2u].normal[0];
+            float ay = vertices[t * 3u + 0u].normal[1] + vertices[t * 3u + 1u].normal[1] + vertices[t * 3u + 2u].normal[1];
+            float az = vertices[t * 3u + 0u].normal[2] + vertices[t * 3u + 1u].normal[2] + vertices[t * 3u + 2u].normal[2];
+            float alen = ax * ax + ay * ay + az * az;
+            float ref_dot;
+            if (alen > 1e-4f) {
+                ref_dot = nx * ax + ny * ay + nz * az;
+            } else {
+                float mx = (p0[0] + p1[0] + p2[0]) * (1.0f / 3.0f) - cx;
+                float my = (p0[1] + p1[1] + p2[1]) * (1.0f / 3.0f) - cy;
+                float mz = (p0[2] + p1[2] + p2[2]) * (1.0f / 3.0f) - cz;
+                ref_dot = nx * mx + ny * my + nz * mz;
+            }
+            if (ref_dot < 0.0f) {
+                nx = -nx; ny = -ny; nz = -nz;
+            }
+            face_n[t * 3u + 0u] = nx / len;
+            face_n[t * 3u + 1u] = ny / len;
+            face_n[t * 3u + 2u] = nz / len;
+        } else {
+            face_n[t * 3u + 0u] = vertices[t * 3u].normal[0];
+            face_n[t * 3u + 1u] = vertices[t * 3u].normal[1];
+            face_n[t * 3u + 2u] = vertices[t * 3u].normal[2];
+        }
+    }
+
+    for (uint32_t i = 0u; i < tri_count * 3u; ++i) {
+        uint32_t ti = i / 3u;
+        const float *pi = vertices[i].pos;
+        const float *ni = &face_n[ti * 3u];
+        float sx = ni[0], sy = ni[1], sz = ni[2];
+
+        for (uint32_t j = 0u; j < tri_count * 3u; ++j) {
+            if (i == j) continue;
+            const float *pj = vertices[j].pos;
+            float dx = fabsf(pi[0] - pj[0]);
+            if (dx > 1.5f) continue;
+            float dy = fabsf(pi[1] - pj[1]);
+            if (dy > 1.5f) continue;
+            float dz = fabsf(pi[2] - pj[2]);
+            if (dz > 1.5f) continue;
+            const float *nj = &face_n[(j / 3u) * 3u];
+            float d = ni[0] * nj[0] + ni[1] * nj[1] + ni[2] * nj[2];
+            if (d >= crease_cos) {
+                sx += nj[0];
+                sy += nj[1];
+                sz += nj[2];
+            }
+        }
+        float sl = sqrtf(sx * sx + sy * sy + sz * sz);
+        if (sl > 1e-5f) {
+            accum[i * 3u + 0u] = sx / sl;
+            accum[i * 3u + 1u] = sy / sl;
+            accum[i * 3u + 2u] = sz / sl;
+        } else {
+            accum[i * 3u + 0u] = ni[0];
+            accum[i * 3u + 1u] = ni[1];
+            accum[i * 3u + 2u] = ni[2];
+        }
+    }
+
+    for (uint32_t i = 0u; i < tri_count * 3u; ++i) {
+        vertices[i].normal[0] = accum[i * 3u + 0u];
+        vertices[i].normal[1] = accum[i * 3u + 1u];
+        vertices[i].normal[2] = accum[i * 3u + 2u];
+    }
+
+    free(face_n);
+    free(accum);
 }
 
 /* ---------------------------------------------------------------------------
@@ -885,6 +1638,15 @@ Omk4RendererConfig omk4_renderer_default_config(void) {
     cfg.scanlines         = false;
     cfg.scanline_strength = 0.22f;
     cfg.integer_scale     = false;
+    cfg.msaa_samples      = 4;
+    cfg.fxaa              = true;
+    cfg.anisotropy        = 16;
+    cfg.render_scale_pct  = 100;
+    cfg.bloom             = true;
+    cfg.sharpen_strength  = 0.35f;
+    cfg.enhanced_lighting = true;
+    cfg.texture_upscale   = true;
+    cfg.low_latency_sync  = true;
     cfg.dump_textures_dir = NULL;
     cfg.texture_pack_dir  = NULL;
     return cfg;
@@ -895,10 +1657,20 @@ Omk4RendererConfig omk4_renderer_config_from_core(const Omk4Config *cfg) {
     if (!cfg) {
         return r;
     }
-    r.window_width  = cfg->video.width > 0 ? (int)cfg->video.width : 1280;
-    r.window_height = cfg->video.height > 0 ? (int)cfg->video.height : 720;
-    r.scanlines     = cfg->video.scanlines;
-    r.integer_scale = cfg->video.integer_scale;
+    r.window_width      = cfg->video.width > 0 ? (int)cfg->video.width : 1920;
+    r.window_height     = cfg->video.height > 0 ? (int)cfg->video.height : 1080;
+    r.scanlines         = cfg->video.scanlines;
+    r.integer_scale     = cfg->video.integer_scale;
+    r.msaa_samples      = (int)cfg->video.msaa_samples;
+    r.fxaa              = cfg->video.fxaa;
+    r.anisotropy        = cfg->video.anisotropy > 0 ? (int)cfg->video.anisotropy : 16;
+    r.render_scale_pct  = cfg->video.render_scale_pct >= 50u ? (int)cfg->video.render_scale_pct : 100;
+    r.bloom             = cfg->video.bloom;
+    r.sharpen_strength  = (float)cfg->video.sharpen_pct / 100.0f;
+    r.enhanced_lighting = cfg->video.enhanced_lighting;
+    r.texture_upscale   = cfg->video.texture_upscale;
+    r.low_latency_sync  = cfg->video.low_latency_sync;
+
     if (cfg->video.mode == OMK4_VIDEO_CLASSIC_4_3) {
         if (cfg->video.filter_mode == OMK4_FILTER_NEAREST &&
             cfg->video.classic_internal_width <= 320u) {
@@ -951,14 +1723,18 @@ Omk4DrawParams3D omk4_draw_params_default(void) {
     Omk4DrawParams3D p;
     memset(&p, 0, sizeof(p));
     omk4_mat4_identity(p.model);
-    p.texture      = 0;
-    p.tint_rgba    = OMK4_RGBA(255, 255, 255, 255);
-    p.blend        = OMK4_BLEND_OPAQUE;
-    p.alpha_cutoff = 0.0f;
-    p.lit          = true;
-    p.depth_test   = true;
-    p.depth_write  = true;
-    p.double_sided = true; /* MK4 .GEO strips vary winding across blocks */
+    p.texture        = 0;
+    p.tint_rgba      = OMK4_RGBA(255, 255, 255, 255);
+    p.blend          = OMK4_BLEND_OPAQUE;
+    p.alpha_cutoff   = 0.0f;
+    p.lit            = true;
+    p.depth_test     = true;
+    p.depth_write    = true;
+    p.double_sided   = true;
+    p.emissive_boost = 1.0f;
+    p.specular_power = 36.0f;
+    p.specular_scale = 0.24f;
+    p.rim_strength   = 0.20f;
     return p;
 }
 
@@ -988,6 +1764,38 @@ bool omk4_renderer_parse_cli_arg(Omk4RendererConfig *cfg,
     }
     if (strcmp(arg, "--integer-scale") == 0) {
         cfg->integer_scale = true;
+        return true;
+    }
+    if (strcmp(arg, "--msaa") == 0 && *index + 1 < argc) {
+        cfg->msaa_samples = atoi(argv[++(*index)]);
+        return true;
+    }
+    if (strcmp(arg, "--no-fxaa") == 0) {
+        cfg->fxaa = false;
+        return true;
+    }
+    if (strcmp(arg, "--fxaa") == 0) {
+        cfg->fxaa = true;
+        return true;
+    }
+    if (strcmp(arg, "--anisotropy") == 0 && *index + 1 < argc) {
+        cfg->anisotropy = atoi(argv[++(*index)]);
+        return true;
+    }
+    if (strcmp(arg, "--render-scale") == 0 && *index + 1 < argc) {
+        cfg->render_scale_pct = atoi(argv[++(*index)]);
+        return true;
+    }
+    if (strcmp(arg, "--no-bloom") == 0) {
+        cfg->bloom = false;
+        return true;
+    }
+    if (strcmp(arg, "--bloom") == 0) {
+        cfg->bloom = true;
+        return true;
+    }
+    if (strcmp(arg, "--sharpen") == 0 && *index + 1 < argc) {
+        cfg->sharpen_strength = (float)atoi(argv[++(*index)]) / 100.0f;
         return true;
     }
     if (strcmp(arg, "--dump-textures") == 0 && *index + 1 < argc) {
@@ -1020,6 +1828,7 @@ Omk4Renderer *omk4_renderer_create(const Omk4RendererConfig *cfg_in,
         free(r);
         return NULL;
     }
+    query_gpu_info(&r->gl, &r->gpu_info);
 
     r->mode              = cfg.mode;
     r->window_w          = cfg.window_width;
@@ -1027,49 +1836,90 @@ Omk4Renderer *omk4_renderer_create(const Omk4RendererConfig *cfg_in,
     r->scanlines         = cfg.scanlines;
     r->scanline_strength = cfg.scanline_strength > 0.0f ? cfg.scanline_strength : 0.22f;
     r->integer_scale     = cfg.integer_scale;
+    r->msaa_samples      = cfg.msaa_samples;
+    r->fxaa              = cfg.fxaa;
+    r->anisotropy        = cfg.anisotropy > 0 ? cfg.anisotropy : 16;
+    r->render_scale_pct  = cfg.render_scale_pct >= 50 ? cfg.render_scale_pct : 100;
+    r->bloom             = cfg.bloom;
+    r->sharpen_strength  = cfg.sharpen_strength;
+    if (r->sharpen_strength < 0.0f) r->sharpen_strength = 0.0f;
+    if (r->sharpen_strength > 1.0f) r->sharpen_strength = 1.0f;
+    r->enhanced_lighting = cfg.enhanced_lighting;
+    r->texture_upscale   = cfg.texture_upscale;
+    r->low_latency_sync  = cfg.low_latency_sync;
+
     if (cfg.dump_textures_dir && cfg.dump_textures_dir[0] != '\0') {
         snprintf(r->dump_dir, sizeof(r->dump_dir), "%s", cfg.dump_textures_dir);
         ensure_dir_exists(r->dump_dir);
     }
     if (cfg.texture_pack_dir && cfg.texture_pack_dir[0] != '\0') {
         snprintf(r->pack_dir, sizeof(r->pack_dir), "%s", cfg.texture_pack_dir);
+        reindex_texture_pack(r);
     }
 
     /* Compile shaders */
-    r->prog_3d      = link_program(&r->gl, k_vs_3d, k_fs_3d);
-    r->prog_2d      = link_program(&r->gl, k_vs_2d, k_fs_2d);
-    r->prog_present = link_program(&r->gl, k_vs_present, k_fs_present);
-    if (!r->prog_3d || !r->prog_2d || !r->prog_present) {
+    const char *fs3d_parts[2]   = { k_fs_3d_part1, k_fs_3d_part2 };
+    const char *fspres_parts[2] = { k_fs_present_part1, k_fs_present_part2 };
+    r->prog_3d            = link_program_parts(&r->gl, k_vs_3d, fs3d_parts, 2);
+    r->prog_2d            = link_program(&r->gl, k_vs_2d, k_fs_2d);
+    r->prog_bloom_extract = link_program(&r->gl, k_vs_present, k_fs_bloom_extract);
+    r->prog_bloom_blur    = link_program(&r->gl, k_vs_present, k_fs_bloom_blur);
+    r->prog_present       = link_program_parts(&r->gl, k_vs_present, fspres_parts, 2);
+    if (!r->prog_3d || !r->prog_2d || !r->prog_bloom_extract ||
+        !r->prog_bloom_blur || !r->prog_present) {
         omk4_renderer_destroy(r);
         return NULL;
     }
 
-    r->u3d_model         = r->gl.GetUniformLocation(r->prog_3d, "uModel");
-    r->u3d_view_proj     = r->gl.GetUniformLocation(r->prog_3d, "uViewProj");
-    r->u3d_cam_eye       = r->gl.GetUniformLocation(r->prog_3d, "uCamEye");
-    r->u3d_tex           = r->gl.GetUniformLocation(r->prog_3d, "uTex");
-    r->u3d_tint          = r->gl.GetUniformLocation(r->prog_3d, "uTint");
-    r->u3d_alpha_cutoff  = r->gl.GetUniformLocation(r->prog_3d, "uAlphaCutoff");
-    r->u3d_lit           = r->gl.GetUniformLocation(r->prog_3d, "uLit");
-    r->u3d_ambient       = r->gl.GetUniformLocation(r->prog_3d, "uAmbient");
-    r->u3d_dir_dir       = r->gl.GetUniformLocation(r->prog_3d, "uDirDir");
-    r->u3d_dir_color     = r->gl.GetUniformLocation(r->prog_3d, "uDirColor");
-    r->u3d_dir_intensity = r->gl.GetUniformLocation(r->prog_3d, "uDirIntensity");
-    r->u3d_fog_enabled   = r->gl.GetUniformLocation(r->prog_3d, "uFogEnabled");
-    r->u3d_fog_color     = r->gl.GetUniformLocation(r->prog_3d, "uFogColor");
-    r->u3d_fog_start     = r->gl.GetUniformLocation(r->prog_3d, "uFogStart");
-    r->u3d_fog_end       = r->gl.GetUniformLocation(r->prog_3d, "uFogEnd");
-    r->u3d_point_count   = r->gl.GetUniformLocation(r->prog_3d, "uPointCount");
-    r->u3d_point_pos_rad = r->gl.GetUniformLocation(r->prog_3d, "uPointPosRad");
-    r->u3d_point_col_int = r->gl.GetUniformLocation(r->prog_3d, "uPointColInt");
+    r->u3d_model             = r->gl.GetUniformLocation(r->prog_3d, "uModel");
+    r->u3d_view_proj         = r->gl.GetUniformLocation(r->prog_3d, "uViewProj");
+    r->u3d_cam_eye           = r->gl.GetUniformLocation(r->prog_3d, "uCamEye");
+    r->u3d_tex               = r->gl.GetUniformLocation(r->prog_3d, "uTex");
+    r->u3d_tex_size          = r->gl.GetUniformLocation(r->prog_3d, "uTexSize");
+    r->u3d_tex_upscale       = r->gl.GetUniformLocation(r->prog_3d, "uTexUpscale");
+    r->u3d_tint              = r->gl.GetUniformLocation(r->prog_3d, "uTint");
+    r->u3d_alpha_cutoff      = r->gl.GetUniformLocation(r->prog_3d, "uAlphaCutoff");
+    r->u3d_lit               = r->gl.GetUniformLocation(r->prog_3d, "uLit");
+    r->u3d_enhanced_lighting = r->gl.GetUniformLocation(r->prog_3d, "uEnhancedLighting");
+    r->u3d_emissive_boost    = r->gl.GetUniformLocation(r->prog_3d, "uEmissiveBoost");
+    r->u3d_spec_power        = r->gl.GetUniformLocation(r->prog_3d, "uSpecPower");
+    r->u3d_spec_scale        = r->gl.GetUniformLocation(r->prog_3d, "uSpecScale");
+    r->u3d_rim_strength      = r->gl.GetUniformLocation(r->prog_3d, "uRimStrength");
+    r->u3d_ambient           = r->gl.GetUniformLocation(r->prog_3d, "uAmbient");
+    r->u3d_dir_dir           = r->gl.GetUniformLocation(r->prog_3d, "uDirDir");
+    r->u3d_dir_color         = r->gl.GetUniformLocation(r->prog_3d, "uDirColor");
+    r->u3d_dir_intensity     = r->gl.GetUniformLocation(r->prog_3d, "uDirIntensity");
+    r->u3d_fog_enabled       = r->gl.GetUniformLocation(r->prog_3d, "uFogEnabled");
+    r->u3d_fog_color         = r->gl.GetUniformLocation(r->prog_3d, "uFogColor");
+    r->u3d_fog_start         = r->gl.GetUniformLocation(r->prog_3d, "uFogStart");
+    r->u3d_fog_end           = r->gl.GetUniformLocation(r->prog_3d, "uFogEnd");
+    r->u3d_point_count       = r->gl.GetUniformLocation(r->prog_3d, "uPointCount");
+    r->u3d_point_pos_rad     = r->gl.GetUniformLocation(r->prog_3d, "uPointPosRad");
+    r->u3d_point_col_int     = r->gl.GetUniformLocation(r->prog_3d, "uPointColInt");
 
     r->u2d_ortho = r->gl.GetUniformLocation(r->prog_2d, "uOrtho");
     r->u2d_tex   = r->gl.GetUniformLocation(r->prog_2d, "uTex");
 
-    r->upres_tex           = r->gl.GetUniformLocation(r->prog_present, "uSceneTex");
-    r->upres_scanlines     = r->gl.GetUniformLocation(r->prog_present, "uScanlines");
-    r->upres_scan_strength = r->gl.GetUniformLocation(r->prog_present, "uScanStrength");
-    r->upres_scene_h       = r->gl.GetUniformLocation(r->prog_present, "uSceneHeight");
+    r->ubext_tex       = r->gl.GetUniformLocation(r->prog_bloom_extract, "uSceneTex");
+    r->ubext_texel     = r->gl.GetUniformLocation(r->prog_bloom_extract, "uTexelSize");
+    r->ubext_threshold = r->gl.GetUniformLocation(r->prog_bloom_extract, "uThreshold");
+    r->ubext_knee      = r->gl.GetUniformLocation(r->prog_bloom_extract, "uKnee");
+
+    r->ubblur_tex = r->gl.GetUniformLocation(r->prog_bloom_blur, "uSrcTex");
+    r->ubblur_dir = r->gl.GetUniformLocation(r->prog_bloom_blur, "uDir");
+
+    r->upres_tex            = r->gl.GetUniformLocation(r->prog_present, "uSceneTex");
+    r->upres_bloom_tex      = r->gl.GetUniformLocation(r->prog_present, "uBloomTex");
+    r->upres_texel          = r->gl.GetUniformLocation(r->prog_present, "uTexelSize");
+    r->upres_fxaa           = r->gl.GetUniformLocation(r->prog_present, "uFxaa");
+    r->upres_bloom_enabled  = r->gl.GetUniformLocation(r->prog_present, "uBloomEnabled");
+    r->upres_bloom_strength = r->gl.GetUniformLocation(r->prog_present, "uBloomStrength");
+    r->upres_sharpen        = r->gl.GetUniformLocation(r->prog_present, "uSharpen");
+    r->upres_hdr_tonemap    = r->gl.GetUniformLocation(r->prog_present, "uHdrTonemap");
+    r->upres_vignette       = r->gl.GetUniformLocation(r->prog_present, "uVignette");
+    r->upres_scanlines      = r->gl.GetUniformLocation(r->prog_present, "uScanlines");
+    r->upres_scan_strength  = r->gl.GetUniformLocation(r->prog_present, "uScanStrength");
+    r->upres_scene_h        = r->gl.GetUniformLocation(r->prog_present, "uSceneHeight");
 
     /* Built-in 1x1 opaque white texture */
     static const uint8_t k_white[4] = {255u, 255u, 255u, 255u};
@@ -1140,11 +1990,9 @@ Omk4Renderer *omk4_renderer_create(const Omk4RendererConfig *cfg_in,
     r->gl.GenVertexArrays(1, &r->present_vao);
     r->gl.BindVertexArray(0);
 
-    /* Create internal scene & output FBOs */
-    int iw = 0, ih = 0;
-    compute_internal_dims(r, &iw, &ih);
-    if (!rebuild_fb(&r->gl, &r->scene_fb, iw, ih, true) ||
-        !rebuild_fb(&r->gl, &r->output_fb, r->window_w, r->window_h, false)) {
+    /* Create internal scene, MSAA, bloom & output FBOs */
+    if (!rebuild_all_scene_targets(r) ||
+        !rebuild_fb_ex(&r->gl, &r->output_fb, r->window_w, r->window_h, false, false)) {
         omk4_renderer_destroy(r);
         return NULL;
     }
@@ -1160,6 +2008,11 @@ Omk4Renderer *omk4_renderer_create(const Omk4RendererConfig *cfg_in,
 void omk4_renderer_destroy(Omk4Renderer *r) {
     if (!r) return;
 
+    if (r->frame_fence && r->gl.DeleteSync) {
+        r->gl.DeleteSync(r->frame_fence);
+        r->frame_fence = NULL;
+    }
+
     for (uint32_t i = 0; i < OMK4_MAX_TEXTURES; ++i) {
         if (r->textures[i].used && r->textures[i].gl_id) {
             r->gl.DeleteTextures(1, &r->textures[i].gl_id);
@@ -1173,7 +2026,10 @@ void omk4_renderer_destroy(Omk4Renderer *r) {
         }
     }
 
+    destroy_msaa_fb(&r->gl, &r->scene_msaa_fb);
     destroy_fb(&r->gl, &r->scene_fb);
+    destroy_fb(&r->gl, &r->bloom_fb[0]);
+    destroy_fb(&r->gl, &r->bloom_fb[1]);
     destroy_fb(&r->gl, &r->output_fb);
 
     if (r->white_gl_tex) r->gl.DeleteTextures(1, &r->white_gl_tex);
@@ -1185,14 +2041,17 @@ void omk4_renderer_destroy(Omk4Renderer *r) {
 
     if (r->prog_3d) r->gl.DeleteProgram(r->prog_3d);
     if (r->prog_2d) r->gl.DeleteProgram(r->prog_2d);
+    if (r->prog_bloom_extract) r->gl.DeleteProgram(r->prog_bloom_extract);
+    if (r->prog_bloom_blur) r->gl.DeleteProgram(r->prog_bloom_blur);
     if (r->prog_present) r->gl.DeleteProgram(r->prog_present);
 
+    free(r->pack_entries);
     free(r->batch2d_verts);
     free(r);
 }
 
 /* ---------------------------------------------------------------------------
- * Mode, Resize, and Texture Pack Configuration
+ * Mode, Resize, GPU Enhancements, and Texture Pack Configuration
  * --------------------------------------------------------------------------- */
 void omk4_renderer_resize(Omk4Renderer *r, int window_width, int window_height) {
     if (!r || window_width <= 0 || window_height <= 0) {
@@ -1200,19 +2059,15 @@ void omk4_renderer_resize(Omk4Renderer *r, int window_width, int window_height) 
     }
     r->window_w = window_width;
     r->window_h = window_height;
-    rebuild_fb(&r->gl, &r->output_fb, r->window_w, r->window_h, false);
-    int iw = 0, ih = 0;
-    compute_internal_dims(r, &iw, &ih);
-    rebuild_fb(&r->gl, &r->scene_fb, iw, ih, true);
+    (void)rebuild_fb_ex(&r->gl, &r->output_fb, r->window_w, r->window_h, false, false);
+    (void)rebuild_all_scene_targets(r);
 }
 
 void omk4_renderer_set_mode(Omk4Renderer *r, Omk4RenderMode mode) {
     if (!r) return;
     r->mode = mode;
-    int iw = 0, ih = 0;
-    compute_internal_dims(r, &iw, &ih);
-    rebuild_fb(&r->gl, &r->scene_fb, iw, ih, true);
-    refresh_default_texture_filters(r);
+    (void)rebuild_all_scene_targets(r);
+    refresh_all_texture_sampling(r);
 }
 
 Omk4RenderMode omk4_renderer_get_mode(const Omk4Renderer *r) {
@@ -1230,6 +2085,119 @@ void omk4_renderer_set_scanlines(Omk4Renderer *r, bool enabled, float strength) 
 void omk4_renderer_set_integer_scale(Omk4Renderer *r, bool enabled) {
     if (!r) return;
     r->integer_scale = enabled;
+}
+
+void omk4_renderer_set_msaa(Omk4Renderer *r, int samples) {
+    if (!r) return;
+    if (samples >= 8) samples = 8;
+    else if (samples >= 4) samples = 4;
+    else if (samples >= 2) samples = 2;
+    else samples = 0;
+    if (r->msaa_samples != samples) {
+        r->msaa_samples = samples;
+        (void)rebuild_all_scene_targets(r);
+    }
+}
+
+int omk4_renderer_get_msaa(const Omk4Renderer *r) {
+    return r ? r->msaa_samples : 0;
+}
+
+void omk4_renderer_set_fxaa(Omk4Renderer *r, bool enabled) {
+    if (r) r->fxaa = enabled;
+}
+
+bool omk4_renderer_get_fxaa(const Omk4Renderer *r) {
+    return r ? r->fxaa : false;
+}
+
+void omk4_renderer_set_anisotropy(Omk4Renderer *r, int level) {
+    if (!r) return;
+    if (level >= 16) level = 16;
+    else if (level >= 8) level = 8;
+    else if (level >= 4) level = 4;
+    else if (level >= 2) level = 2;
+    else level = 1;
+    r->anisotropy = level;
+    refresh_all_texture_sampling(r);
+}
+
+int omk4_renderer_get_anisotropy(const Omk4Renderer *r) {
+    return r ? r->anisotropy : 1;
+}
+
+void omk4_renderer_set_render_scale(Omk4Renderer *r, int scale_pct) {
+    if (!r) return;
+    if (scale_pct < 50) scale_pct = 50;
+    if (scale_pct > 200) scale_pct = 200;
+    if (r->render_scale_pct != scale_pct) {
+        r->render_scale_pct = scale_pct;
+        (void)rebuild_all_scene_targets(r);
+    }
+}
+
+int omk4_renderer_get_render_scale(const Omk4Renderer *r) {
+    return r ? r->render_scale_pct : 100;
+}
+
+void omk4_renderer_set_bloom(Omk4Renderer *r, bool enabled) {
+    if (!r) return;
+    if (r->bloom != enabled) {
+        r->bloom = enabled;
+        (void)rebuild_all_scene_targets(r);
+    }
+}
+
+bool omk4_renderer_get_bloom(const Omk4Renderer *r) {
+    return r ? r->bloom : false;
+}
+
+void omk4_renderer_set_sharpen(Omk4Renderer *r, float strength) {
+    if (!r) return;
+    if (strength < 0.0f) strength = 0.0f;
+    if (strength > 1.0f) strength = 1.0f;
+    r->sharpen_strength = strength;
+}
+
+float omk4_renderer_get_sharpen(const Omk4Renderer *r) {
+    return r ? r->sharpen_strength : 0.0f;
+}
+
+void omk4_renderer_set_enhanced_lighting(Omk4Renderer *r, bool enabled) {
+    if (!r) return;
+    if (r->enhanced_lighting != enabled) {
+        r->enhanced_lighting = enabled;
+        (void)rebuild_all_scene_targets(r);
+    }
+}
+
+bool omk4_renderer_get_enhanced_lighting(const Omk4Renderer *r) {
+    return r ? r->enhanced_lighting : false;
+}
+
+void omk4_renderer_set_texture_upscale(Omk4Renderer *r, bool enabled) {
+    if (r) r->texture_upscale = enabled;
+}
+
+bool omk4_renderer_get_texture_upscale(const Omk4Renderer *r) {
+    return r ? r->texture_upscale : false;
+}
+
+void omk4_renderer_set_low_latency_sync(Omk4Renderer *r, bool enabled) {
+    if (r) r->low_latency_sync = enabled;
+}
+
+bool omk4_renderer_get_low_latency_sync(const Omk4Renderer *r) {
+    return r ? r->low_latency_sync : false;
+}
+
+void omk4_renderer_get_gpu_info(const Omk4Renderer *r, Omk4GpuInfo *out_info) {
+    if (!out_info) return;
+    if (!r) {
+        memset(out_info, 0, sizeof(*out_info));
+        return;
+    }
+    *out_info = r->gpu_info;
 }
 
 void omk4_renderer_get_internal_size(const Omk4Renderer *r,
@@ -1271,13 +2239,15 @@ void omk4_renderer_set_texture_pack_dir(Omk4Renderer *r, const char *dir) {
     if (!r) return;
     if (dir && dir[0] != '\0') {
         snprintf(r->pack_dir, sizeof(r->pack_dir), "%s", dir);
+        reindex_texture_pack(r);
     } else {
         r->pack_dir[0] = '\0';
+        r->pack_entry_count = 0u;
     }
 }
 
 /* ---------------------------------------------------------------------------
- * Texture Management (64-bit Hash Dump & Arbitrary-Resolution Pack Override)
+ * Texture Management (64-bit Hash Dump & Flexible HD Pack Override + Mipmaps/AF)
  * --------------------------------------------------------------------------- */
 static TexSlot *alloc_tex_slot(Omk4Renderer *r, Omk4TextureHandle *out_handle) {
     for (uint32_t i = 0; i < OMK4_MAX_TEXTURES; ++i) {
@@ -1337,16 +2307,35 @@ Omk4TextureHandle omk4_renderer_create_texture(Omk4Renderer *r,
     bool           overridden    = false;
 
     if (r->pack_dir[0] != '\0') {
-        char pack_path[OMK4_MAX_PATH + 32];
-        snprintf(pack_path, sizeof(pack_path), "%s/%s.png", r->pack_dir, hex);
+        /* 1. Try indexed pack entry (handles uppercase hex, prefixes/suffixes, subdirs) */
+        const char *matched_path = find_pack_file(r, hash);
+        char direct_path[OMK4_MAX_PATH + 32];
+        if (!matched_path) {
+            snprintf(direct_path, sizeof(direct_path), "%s/%s.png", r->pack_dir, hex);
+            matched_path = direct_path;
+        }
         uint32_t ow = 0, oh = 0;
-        if (omk4_png_read_rgba(pack_path, &override_buf, &ow, &oh) &&
+        if (omk4_png_read_rgba(matched_path, &override_buf, &ow, &oh) &&
             override_buf && ow > 0 && oh > 0) {
             upload_pixels = override_buf;
             upload_w      = ow;
             upload_h      = oh;
             overridden    = true;
             r->override_count++;
+        } else if (matched_path == direct_path) {
+            /* Also try uppercase hex fallback if pack dir was populated after startup */
+            char hex_up[17];
+            for (int k = 0; k < 16; ++k) hex_up[k] = (char)toupper((unsigned char)hex[k]);
+            hex_up[16] = '\0';
+            snprintf(direct_path, sizeof(direct_path), "%s/%s.png", r->pack_dir, hex_up);
+            if (omk4_png_read_rgba(direct_path, &override_buf, &ow, &oh) &&
+                override_buf && ow > 0 && oh > 0) {
+                upload_pixels = override_buf;
+                upload_w      = ow;
+                upload_h      = oh;
+                overridden    = true;
+                r->override_count++;
+            }
         }
     }
 
@@ -1358,10 +2347,12 @@ Omk4TextureHandle omk4_renderer_create_texture(Omk4Renderer *r,
                      (OMK4_GLsizei)upload_w, (OMK4_GLsizei)upload_h, 0,
                      OMK4_GL_RGBA, OMK4_GL_UNSIGNED_BYTE, upload_pixels);
 
-    OMK4_GLint gl_f = resolve_gl_filter(r, filter);
+    bool gen_mips = (upload_w >= 8u && upload_h >= 8u);
+    if (gen_mips) {
+        r->gl.GenerateMipmap(OMK4_GL_TEXTURE_2D);
+    }
+
     OMK4_GLint wrap = wrap_repeat ? OMK4_GL_REPEAT : OMK4_GL_CLAMP_TO_EDGE;
-    r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MIN_FILTER, gl_f);
-    r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAG_FILTER, gl_f);
     r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_WRAP_S, wrap);
     r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_WRAP_T, wrap);
 
@@ -1371,6 +2362,7 @@ Omk4TextureHandle omk4_renderer_create_texture(Omk4Renderer *r,
     slot->filter           = filter;
     slot->wrap_repeat      = wrap_repeat;
     slot->is_dynamic       = false;
+    slot->has_mipmaps      = gen_mips;
     slot->info.hash        = hash;
     slot->info.orig_width  = width;
     slot->info.orig_height = height;
@@ -1378,6 +2370,9 @@ Omk4TextureHandle omk4_renderer_create_texture(Omk4Renderer *r,
     slot->info.height      = upload_h;
     slot->info.overridden  = overridden;
     slot->info.dumped      = dumped;
+    apply_tex_sampling(r, slot);
+
+    r->total_hash_textures_loaded++;
     return handle;
 }
 
@@ -1418,9 +2413,6 @@ Omk4TextureHandle omk4_renderer_create_dynamic_texture(Omk4Renderer *r,
                      (OMK4_GLsizei)width, (OMK4_GLsizei)height, 0,
                      OMK4_GL_RGBA, OMK4_GL_UNSIGNED_BYTE, NULL);
 
-    OMK4_GLint gl_f = resolve_gl_filter(r, filter);
-    r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MIN_FILTER, gl_f);
-    r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAG_FILTER, gl_f);
     r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_WRAP_S, OMK4_GL_CLAMP_TO_EDGE);
     r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_WRAP_T, OMK4_GL_CLAMP_TO_EDGE);
 
@@ -1428,6 +2420,7 @@ Omk4TextureHandle omk4_renderer_create_dynamic_texture(Omk4Renderer *r,
     slot->filter           = filter;
     slot->wrap_repeat      = false;
     slot->is_dynamic       = true;
+    slot->has_mipmaps      = false;
     slot->info.hash        = 0;
     slot->info.orig_width  = width;
     slot->info.orig_height = height;
@@ -1435,6 +2428,7 @@ Omk4TextureHandle omk4_renderer_create_dynamic_texture(Omk4Renderer *r,
     slot->info.height      = height;
     slot->info.overridden  = false;
     slot->info.dumped      = false;
+    apply_tex_sampling(r, slot);
     return handle;
 }
 
@@ -1551,6 +2545,15 @@ uint32_t omk4_renderer_override_count(const Omk4Renderer *r) {
     return r ? r->override_count : 0u;
 }
 
+void omk4_renderer_get_pack_stats(const Omk4Renderer *r,
+                                  uint32_t *out_total_loaded,
+                                  uint32_t *out_overridden,
+                                  uint32_t *out_pack_files_indexed) {
+    if (out_total_loaded) *out_total_loaded = r ? r->total_hash_textures_loaded : 0u;
+    if (out_overridden) *out_overridden = r ? r->override_count : 0u;
+    if (out_pack_files_indexed) *out_pack_files_indexed = r ? r->pack_entry_count : 0u;
+}
+
 /* ---------------------------------------------------------------------------
  * 3D Mesh Management
  * --------------------------------------------------------------------------- */
@@ -1642,6 +2645,9 @@ Omk4MeshHandle omk4_renderer_upload_geo_submesh(Omk4Renderer *r,
         verts[i].uv[1]     = gv->v;
         verts[i].color     = OMK4_RGBA(gv->r, gv->g, gv->b, gv->a);
     }
+    if (sub->block_type == 1u) {
+        omk4_renderer_smooth_mesh_normals(verts, sub->vertex_count, 0.45f);
+    }
     Omk4MeshHandle h =
         omk4_renderer_create_mesh(r, verts, sub->vertex_count, NULL, 0);
     free(verts);
@@ -1660,17 +2666,38 @@ void omk4_renderer_destroy_mesh(Omk4Renderer *r, Omk4MeshHandle mesh) {
 /* ---------------------------------------------------------------------------
  * Frame Lifecycle & 3D Rendering
  * --------------------------------------------------------------------------- */
+static OMK4_GLuint active_scene_fbo(const Omk4Renderer *r) {
+    return r->scene_msaa_fb.fbo ? r->scene_msaa_fb.fbo : r->scene_fb.fbo;
+}
+
 void omk4_renderer_begin_frame(Omk4Renderer *r,
                                float clear_r,
                                float clear_g,
                                float clear_b,
                                float clear_a) {
     if (!r) return;
+
+    /* Low-latency 1-frame GPU fence: wait for previous frame to finish before
+     * queueing new GPU work so RTX 5070 Ti / G-Sync never builds a multi-frame queue. */
+    if (r->low_latency_sync && r->frame_fence && r->gl.ClientWaitSync && r->gl.DeleteSync) {
+        (void)r->gl.ClientWaitSync(r->frame_fence,
+                                   OMK4_GL_SYNC_FLUSH_COMMANDS_BIT,
+                                   50000000ULL); /* 50 ms safety cap */
+        r->gl.DeleteSync(r->frame_fence);
+        r->frame_fence = NULL;
+    }
+
     r->in_2d              = false;
     r->batch2d_vert_count = 0;
+    r->drew_3d_this_frame = false;
 
-    r->gl.BindFramebuffer(OMK4_GL_FRAMEBUFFER, r->scene_fb.fbo);
+    r->gl.BindFramebuffer(OMK4_GL_FRAMEBUFFER, active_scene_fbo(r));
     r->gl.Viewport(0, 0, r->scene_fb.width, r->scene_fb.height);
+    if (r->scene_msaa_fb.fbo) {
+        r->gl.Enable(OMK4_GL_MULTISAMPLE);
+    } else {
+        r->gl.Disable(OMK4_GL_MULTISAMPLE);
+    }
     r->gl.Disable(OMK4_GL_SCISSOR_TEST);
     r->gl.DepthMask(OMK4_GL_TRUE);
     r->gl.StencilMask(0xFFu);
@@ -1700,6 +2727,8 @@ void omk4_renderer_set_lighting(Omk4Renderer *r, const Omk4LightEnv *env) {
 
 static void bind_3d_state(Omk4Renderer *r, const Omk4DrawParams3D *p) {
     const Omk4GL *gl = &r->gl;
+    r->drew_3d_this_frame = true;
+
     gl->UseProgram(r->prog_3d);
 
     gl->UniformMatrix4fv(r->u3d_model, 1, OMK4_GL_FALSE, p->model);
@@ -1714,6 +2743,15 @@ static void bind_3d_state(Omk4Renderer *r, const Omk4DrawParams3D *p) {
     gl->Uniform4f(r->u3d_tint, tr, tg, tb, ta);
     gl->Uniform1f(r->u3d_alpha_cutoff, p->alpha_cutoff);
     gl->Uniform1i(r->u3d_lit, p->lit ? 1 : 0);
+
+    bool enh_lit = (r->mode == OMK4_RENDER_ENHANCED) && r->enhanced_lighting;
+    gl->Uniform1i(r->u3d_enhanced_lighting, enh_lit ? 1 : 0);
+    float em = (p->emissive_boost > 0.0f) ? p->emissive_boost : 1.0f;
+    if (!r->scene_hdr_active && em > 1.25f) em = 1.25f;
+    gl->Uniform1f(r->u3d_emissive_boost, em);
+    gl->Uniform1f(r->u3d_spec_power, p->specular_power > 0.0f ? p->specular_power : 36.0f);
+    gl->Uniform1f(r->u3d_spec_scale, p->specular_scale > 0.0f ? p->specular_scale : 0.24f);
+    gl->Uniform1f(r->u3d_rim_strength, p->rim_strength >= 0.0f ? p->rim_strength : 0.20f);
 
     const Omk4LightEnv *env = &r->light_env;
     gl->Uniform3f(r->u3d_ambient, env->ambient[0], env->ambient[1], env->ambient[2]);
@@ -1746,9 +2784,19 @@ static void bind_3d_state(Omk4Renderer *r, const Omk4DrawParams3D *p) {
         gl->Uniform4fv(r->u3d_point_col_int, env->point_light_count, col_int);
     }
 
+    const TexSlot *ts = resolve_tex_slot_const(r, p->texture);
     gl->ActiveTexture(OMK4_GL_TEXTURE0);
-    gl->BindTexture(OMK4_GL_TEXTURE_2D, resolve_gl_tex(r, p->texture));
+    gl->BindTexture(OMK4_GL_TEXTURE_2D, ts ? ts->gl_id : r->white_gl_tex);
     gl->Uniform1i(r->u3d_tex, 0);
+
+    float tw = ts ? (float)ts->info.width : 1.0f;
+    float th = ts ? (float)ts->info.height : 1.0f;
+    gl->Uniform2f(r->u3d_tex_size, tw, th);
+    /* Enable real-time GPU micro-sharpen only on non-overridden 1998 textures <= 256px */
+    bool do_up = (r->mode == OMK4_RENDER_ENHANCED) && r->texture_upscale &&
+                 ts != NULL && !ts->info.overridden && !ts->is_dynamic &&
+                 ts->info.width <= 256u && ts->info.height <= 256u;
+    gl->Uniform1i(r->u3d_tex_upscale, do_up ? 1 : 0);
 
     if (p->depth_test) {
         gl->Enable(OMK4_GL_DEPTH_TEST);
@@ -1764,6 +2812,12 @@ static void bind_3d_state(Omk4Renderer *r, const Omk4DrawParams3D *p) {
         gl->Enable(OMK4_GL_CULL_FACE);
         gl->CullFace(OMK4_GL_BACK);
         gl->FrontFace(OMK4_GL_CCW);
+    }
+
+    if (r->scene_msaa_fb.fbo && p->alpha_cutoff > 0.0f && p->blend == OMK4_BLEND_OPAQUE) {
+        gl->Enable(OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE);
+    } else {
+        gl->Disable(OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE);
     }
 
     apply_blend_mode(gl, p->blend);
@@ -1886,9 +2940,8 @@ void omk4_renderer_draw_shadow_mesh(Omk4Renderer *r,
 
     float sx = -lx / ly;
     float sz = -lz / ly;
-    float gy = ground_y + 0.015f;
+    float gy = ground_y + 0.018f;
 
-    /* Column-major planar shadow projection onto y = ground_y + 0.015 */
     float proj[16];
     omk4_mat4_identity(proj);
     proj[4]  = sx;
@@ -1910,12 +2963,11 @@ void omk4_renderer_draw_shadow_mesh(Omk4Renderer *r,
     p.depth_write  = false;
     p.double_sided = true;
 
-    /* Use stencil guard so self-overlapping shadow triangles never double-darken */
     r->gl.Enable(OMK4_GL_STENCIL_TEST);
     r->gl.StencilFunc(OMK4_GL_NOTEQUAL, 1, 0xFFu);
     r->gl.StencilOp(OMK4_GL_KEEP, OMK4_GL_KEEP, OMK4_GL_REPLACE);
     r->gl.Enable(OMK4_GL_POLYGON_OFFSET_FILL);
-    r->gl.PolygonOffset(-1.0f, -1.0f);
+    r->gl.PolygonOffset(-1.5f, -1.5f);
 
     omk4_renderer_draw_mesh(r, mesh, &p);
 
@@ -1933,7 +2985,6 @@ void omk4_renderer_draw_billboard(Omk4Renderer *r,
                                   Omk4BlendMode blend) {
     if (!r || !world_pos) return;
 
-    /* Camera right & up vectors directly from row 0 and row 1 of view_mat */
     float rx = r->view_mat[0], ry = r->view_mat[4], rz = r->view_mat[8];
     float ux = r->view_mat[1], uy = r->view_mat[5], uz = r->view_mat[9];
 
@@ -1953,7 +3004,6 @@ void omk4_renderer_draw_billboard(Omk4Renderer *r,
     memset(q, 0, sizeof(q));
     float cx = world_pos[0], cy = world_pos[1], cz = world_pos[2];
 
-    /* BL, BR, TR, BL, TR, TL */
     const float sx_t[6] = {-1.0f,  1.0f,  1.0f, -1.0f,  1.0f, -1.0f};
     const float sy_t[6] = {-1.0f, -1.0f,  1.0f, -1.0f,  1.0f,  1.0f};
     const float u_t[6]  = { 0.0f,  1.0f,  1.0f,  0.0f,  1.0f,  0.0f};
@@ -1970,13 +3020,14 @@ void omk4_renderer_draw_billboard(Omk4Renderer *r,
     }
 
     Omk4DrawParams3D p = omk4_draw_params_default();
-    p.texture      = tex;
-    p.tint_rgba    = OMK4_RGBA(255, 255, 255, 255);
-    p.blend        = blend;
-    p.lit          = false;
-    p.depth_test   = true;
-    p.depth_write  = false;
-    p.double_sided = true;
+    p.texture        = tex;
+    p.tint_rgba      = OMK4_RGBA(255, 255, 255, 255);
+    p.blend          = blend;
+    p.lit            = false;
+    p.depth_test     = true;
+    p.depth_write    = false;
+    p.double_sided   = true;
+    p.emissive_boost = (blend == OMK4_BLEND_ADDITIVE) ? 1.85f : 1.0f;
 
     omk4_renderer_draw_triangles_3d(r, q, 6u, &p);
 }
@@ -1988,6 +3039,7 @@ static void flush_2d_batch(Omk4Renderer *r) {
     if (!r || r->batch2d_vert_count == 0) return;
     const Omk4GL *gl = &r->gl;
 
+    gl->Disable(OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE);
     gl->UseProgram(r->prog_2d);
     gl->UniformMatrix4fv(r->u2d_ortho, 1, OMK4_GL_FALSE, r->ortho_2d);
     gl->ActiveTexture(OMK4_GL_TEXTURE0);
@@ -2143,10 +3195,12 @@ void omk4_renderer_draw_text_2d(Omk4Renderer *r,
             }
             idx = (uint32_t)(c - 32u);
         }
-        float    u0  = (float)((idx % 16u) * 8u) / 128.0f;
-        float    v0  = (float)((idx / 16u) * 8u) / 40.0f;
-        float    u1  = u0 + 8.0f / 128.0f;
-        float    v1  = v0 + 8.0f / 40.0f;
+        /* Inset cell UVs cleanly inside each 5x7 glyph so MSAA subpixel samples
+         * never bleed into the top row of the glyph directly below in the atlas. */
+        float    u0  = ((float)((idx % 16u) * 8u) + 0.25f) / 128.0f;
+        float    v0  = ((float)((idx / 16u) * 8u) + 0.15f) / 40.0f;
+        float    u1  = ((float)((idx % 16u) * 8u) + 7.75f) / 128.0f;
+        float    v1  = ((float)((idx / 16u) * 8u) + 7.15f) / 40.0f;
 
         push_2d_quad(r, gl_tex, OMK4_BLEND_ALPHA,
                      cx, cy, cx + gw, cy + gh,
@@ -2162,7 +3216,7 @@ void omk4_renderer_end_2d(Omk4Renderer *r) {
 }
 
 /* ---------------------------------------------------------------------------
- * Present Composite & Framebuffer Readback
+ * MSAA Resolve, HDR Bloom, FXAA/CAS Present Composite & Framebuffer Readback
  * --------------------------------------------------------------------------- */
 static void compute_present_rect(const Omk4Renderer *r,
                                  int *out_x,
@@ -2207,6 +3261,59 @@ static void compute_present_rect(const Omk4Renderer *r,
     }
 }
 
+static bool run_hdr_bloom_pass(Omk4Renderer *r) {
+    if (r->mode != OMK4_RENDER_ENHANCED || !r->bloom || !r->drew_3d_this_frame ||
+        !r->bloom_fb[0].fbo || !r->bloom_fb[1].fbo) {
+        return false;
+    }
+    const Omk4GL *gl = &r->gl;
+    int bw = r->bloom_fb[0].width;
+    int bh = r->bloom_fb[0].height;
+
+    gl->Disable(OMK4_GL_DEPTH_TEST);
+    gl->Disable(OMK4_GL_BLEND);
+    gl->Disable(OMK4_GL_CULL_FACE);
+    gl->Disable(OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE);
+
+    /* Pass 1: Bright-extract HDR highlights into quarter-res bloom_fb[0] */
+    gl->BindFramebuffer(OMK4_GL_FRAMEBUFFER, r->bloom_fb[0].fbo);
+    gl->Viewport(0, 0, bw, bh);
+    gl->UseProgram(r->prog_bloom_extract);
+    gl->ActiveTexture(OMK4_GL_TEXTURE0);
+    gl->BindTexture(OMK4_GL_TEXTURE_2D, r->scene_fb.color_tex);
+    gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MIN_FILTER, OMK4_GL_LINEAR);
+    gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAG_FILTER, OMK4_GL_LINEAR);
+    gl->Uniform1i(r->ubext_tex, 0);
+    gl->Uniform2f(r->ubext_texel,
+                  1.0f / (float)r->scene_fb.width,
+                  1.0f / (float)r->scene_fb.height);
+    /* In RGBA16F HDR, UI stays <= 1.0 while additive flames/fireballs hit 1.5..3.0 */
+    gl->Uniform1f(r->ubext_threshold, r->scene_hdr_active ? 1.04f : 0.88f);
+    gl->Uniform1f(r->ubext_knee, 0.25f);
+    gl->BindVertexArray(r->present_vao);
+    gl->DrawArrays(OMK4_GL_TRIANGLES, 0, 3);
+
+    /* Pass 2 & 3: 2x Separable 9-tap Gaussian blur H -> V */
+    gl->UseProgram(r->prog_bloom_blur);
+    gl->Uniform1i(r->ubblur_tex, 0);
+    for (int iter = 0; iter < 2; ++iter) {
+        /* Horizontal: bloom_fb[0] -> bloom_fb[1] */
+        gl->BindFramebuffer(OMK4_GL_FRAMEBUFFER, r->bloom_fb[1].fbo);
+        gl->BindTexture(OMK4_GL_TEXTURE_2D, r->bloom_fb[0].color_tex);
+        gl->Uniform2f(r->ubblur_dir, 1.0f / (float)bw, 0.0f);
+        gl->DrawArrays(OMK4_GL_TRIANGLES, 0, 3);
+
+        /* Vertical: bloom_fb[1] -> bloom_fb[0] */
+        gl->BindFramebuffer(OMK4_GL_FRAMEBUFFER, r->bloom_fb[0].fbo);
+        gl->BindTexture(OMK4_GL_TEXTURE_2D, r->bloom_fb[1].color_tex);
+        gl->Uniform2f(r->ubblur_dir, 0.0f, 1.0f / (float)bh);
+        gl->DrawArrays(OMK4_GL_TRIANGLES, 0, 3);
+    }
+
+    gl->BindVertexArray(0);
+    return true;
+}
+
 static void draw_present_pass(Omk4Renderer *r,
                               OMK4_GLuint target_fbo,
                               int target_w,
@@ -2214,26 +3321,43 @@ static void draw_present_pass(Omk4Renderer *r,
                               int vx,
                               int vy,
                               int vw,
-                              int vh) {
+                              int vh,
+                              bool bloom_ready) {
     const Omk4GL *gl = &r->gl;
     gl->BindFramebuffer(OMK4_GL_FRAMEBUFFER, target_fbo);
     gl->Viewport(0, 0, target_w, target_h);
     gl->Disable(OMK4_GL_DEPTH_TEST);
     gl->Disable(OMK4_GL_BLEND);
     gl->Disable(OMK4_GL_CULL_FACE);
+    gl->Disable(OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE);
     gl->ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     gl->Clear(OMK4_GL_COLOR_BUFFER_BIT);
 
     gl->Viewport(vx, vy, vw, vh);
     gl->UseProgram(r->prog_present);
+
     gl->ActiveTexture(OMK4_GL_TEXTURE0);
     gl->BindTexture(OMK4_GL_TEXTURE_2D, r->scene_fb.color_tex);
-
     OMK4_GLint f = (r->mode == OMK4_RENDER_CLASSIC_SW) ? OMK4_GL_NEAREST : OMK4_GL_LINEAR;
     gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MIN_FILTER, f);
     gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAG_FILTER, f);
 
+    gl->ActiveTexture(OMK4_GL_TEXTURE1);
+    gl->BindTexture(OMK4_GL_TEXTURE_2D,
+                    bloom_ready ? r->bloom_fb[0].color_tex : r->white_gl_tex);
+
+    bool is_enh = (r->mode == OMK4_RENDER_ENHANCED);
     gl->Uniform1i(r->upres_tex, 0);
+    gl->Uniform1i(r->upres_bloom_tex, 1);
+    gl->Uniform2f(r->upres_texel,
+                  1.0f / (float)(r->scene_fb.width > 0 ? r->scene_fb.width : 1),
+                  1.0f / (float)(r->scene_fb.height > 0 ? r->scene_fb.height : 1));
+    gl->Uniform1i(r->upres_fxaa, (is_enh && r->fxaa) ? 1 : 0);
+    gl->Uniform1i(r->upres_bloom_enabled, bloom_ready ? 1 : 0);
+    gl->Uniform1f(r->upres_bloom_strength, r->scene_hdr_active ? 0.52f : 0.24f);
+    gl->Uniform1f(r->upres_sharpen, is_enh ? r->sharpen_strength : 0.0f);
+    gl->Uniform1i(r->upres_hdr_tonemap, (is_enh && r->scene_hdr_active) ? 1 : 0);
+    gl->Uniform1f(r->upres_vignette, (is_enh && r->enhanced_lighting && r->drew_3d_this_frame) ? 0.16f : 0.0f);
     gl->Uniform1i(r->upres_scanlines, r->scanlines ? 1 : 0);
     gl->Uniform1f(r->upres_scan_strength, r->scanline_strength);
     gl->Uniform1f(r->upres_scene_h, (float)r->scene_fb.height);
@@ -2241,6 +3365,7 @@ static void draw_present_pass(Omk4Renderer *r,
     gl->BindVertexArray(r->present_vao);
     gl->DrawArrays(OMK4_GL_TRIANGLES, 0, 3);
     gl->BindVertexArray(0);
+    gl->ActiveTexture(OMK4_GL_TEXTURE0);
 }
 
 void omk4_renderer_end_frame(Omk4Renderer *r) {
@@ -2249,14 +3374,34 @@ void omk4_renderer_end_frame(Omk4Renderer *r) {
         omk4_renderer_end_2d(r);
     }
 
+    /* 1. Hardware MSAA resolve (scene_msaa_fb -> scene_fb) */
+    if (r->scene_msaa_fb.fbo) {
+        r->gl.BindFramebuffer(OMK4_GL_READ_FRAMEBUFFER, r->scene_msaa_fb.fbo);
+        r->gl.BindFramebuffer(OMK4_GL_DRAW_FRAMEBUFFER, r->scene_fb.fbo);
+        r->gl.BlitFramebuffer(0, 0, r->scene_msaa_fb.width, r->scene_msaa_fb.height,
+                              0, 0, r->scene_fb.width, r->scene_fb.height,
+                              OMK4_GL_COLOR_BUFFER_BIT, OMK4_GL_NEAREST);
+        r->gl.BindFramebuffer(OMK4_GL_FRAMEBUFFER, 0);
+    }
+
+    /* 2. Optional multi-pass HDR bloom */
+    bool bloom_ready = run_hdr_bloom_pass(r);
+
+    /* 3. Post-process composite (FXAA + CAS + Bloom + Filmic + Vignette + Scanlines) */
     int vx = 0, vy = 0, vw = 0, vh = 0;
     compute_present_rect(r, &vx, &vy, &vw, &vh);
 
-    /* Composite into output_fb (authoritative capture target, immune to hidden
-     * window occlusion in headless Xvfb) AND into default backbuffer 0. */
     draw_present_pass(r, r->output_fb.fbo, r->output_fb.width, r->output_fb.height,
-                      vx, vy, vw, vh);
-    draw_present_pass(r, 0, r->window_w, r->window_h, vx, vy, vw, vh);
+                      vx, vy, vw, vh, bloom_ready);
+    draw_present_pass(r, 0, r->window_w, r->window_h, vx, vy, vw, vh, bloom_ready);
+
+    /* 4. Insert 1-frame low-latency sync fence if enabled */
+    if (r->low_latency_sync && r->gl.FenceSync && r->gl.DeleteSync) {
+        if (r->frame_fence) {
+            r->gl.DeleteSync(r->frame_fence);
+        }
+        r->frame_fence = r->gl.FenceSync(OMK4_GL_SYNC_GPU_COMMANDS_COMPLETE, 0u);
+    }
 }
 
 bool omk4_renderer_capture_rgba(Omk4Renderer *r,

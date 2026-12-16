@@ -58,9 +58,33 @@ typedef struct Omk4RendererConfig {
     bool           scanlines;
     float          scanline_strength; /* 0.0 .. 1.0 (default 0.22) */
     bool           integer_scale;     /* Classic mode integer scaling if possible */
+    int            msaa_samples;      /* 0 (OFF), 2, 4, or 8 (clamped to GPU max) */
+    bool           fxaa;              /* Post-process FXAA 3.11 High Quality */
+    int            anisotropy;        /* 1, 2, 4, 8, or 16 */
+    int            render_scale_pct;  /* 100, 125, 150, or 200 (SSAA supersampling) */
+    bool           bloom;             /* Multi-pass HDR bloom on fireballs/flames */
+    float          sharpen_strength;  /* Contrast Adaptive Sharpening 0.0 .. 1.0 */
+    bool           enhanced_lighting; /* Smooth normals + Blinn-Phong + rim + ACES */
+    bool           texture_upscale;   /* Real-time GPU edge-aware sharpen on 1998 tex */
+    bool           low_latency_sync;  /* 1-frame GPU fence sync for G-Sync / RTX */
     const char    *dump_textures_dir; /* NULL/empty disables texture dumping */
     const char    *texture_pack_dir;  /* NULL/empty disables pack overrides */
 } Omk4RendererConfig;
+
+typedef struct Omk4GpuInfo {
+    char     vendor[128];
+    char     renderer[128];
+    char     gl_version[64];
+    int      max_msaa_samples;
+    int      max_anisotropy;
+    int      max_texture_size;
+    bool     is_nvidia;
+    bool     has_anisotropy;
+    bool     has_hdr_fbo;
+    bool     has_gpu_sync;
+    uint32_t vram_total_mb; /* Non-zero on NVIDIA (GL_NVX_gpu_memory_info) */
+    uint32_t vram_avail_mb;
+} Omk4GpuInfo;
 
 typedef struct Omk4Vertex3D {
     float    pos[3];
@@ -110,7 +134,11 @@ typedef struct Omk4DrawParams3D {
     bool              lit;          /* Apply directional + point + ambient light */
     bool              depth_test;
     bool              depth_write;
-    bool              double_sided; /* Disable backface culling when true */
+    bool              double_sided;   /* Disable backface culling when true */
+    float             emissive_boost; /* HDR intensity multiplier (0 = default 1.0) */
+    float             specular_power; /* Override specular shininess (0 = default 36) */
+    float             specular_scale; /* Specular highlight weight (0 = default 0.26) */
+    float             rim_strength;   /* Fresnel rim light weight (0 = default 0.20) */
 } Omk4DrawParams3D;
 
 typedef struct Omk4Rect {
@@ -159,6 +187,32 @@ void           omk4_renderer_set_scanlines(Omk4Renderer *renderer,
                                            bool enabled,
                                            float strength);
 void           omk4_renderer_set_integer_scale(Omk4Renderer *renderer, bool enabled);
+
+/* Modern GPU / RTX 5070 Ti graphics enhancements runtime controls. */
+void           omk4_renderer_set_msaa(Omk4Renderer *renderer, int samples);
+int            omk4_renderer_get_msaa(const Omk4Renderer *renderer);
+void           omk4_renderer_set_fxaa(Omk4Renderer *renderer, bool enabled);
+bool           omk4_renderer_get_fxaa(const Omk4Renderer *renderer);
+void           omk4_renderer_set_anisotropy(Omk4Renderer *renderer, int level);
+int            omk4_renderer_get_anisotropy(const Omk4Renderer *renderer);
+void           omk4_renderer_set_render_scale(Omk4Renderer *renderer, int scale_pct);
+int            omk4_renderer_get_render_scale(const Omk4Renderer *renderer);
+void           omk4_renderer_set_bloom(Omk4Renderer *renderer, bool enabled);
+bool           omk4_renderer_get_bloom(const Omk4Renderer *renderer);
+void           omk4_renderer_set_sharpen(Omk4Renderer *renderer, float strength);
+float          omk4_renderer_get_sharpen(const Omk4Renderer *renderer);
+void           omk4_renderer_set_enhanced_lighting(Omk4Renderer *renderer, bool enabled);
+bool           omk4_renderer_get_enhanced_lighting(const Omk4Renderer *renderer);
+void           omk4_renderer_set_texture_upscale(Omk4Renderer *renderer, bool enabled);
+bool           omk4_renderer_get_texture_upscale(const Omk4Renderer *renderer);
+void           omk4_renderer_set_low_latency_sync(Omk4Renderer *renderer, bool enabled);
+bool           omk4_renderer_get_low_latency_sync(const Omk4Renderer *renderer);
+void           omk4_renderer_get_gpu_info(const Omk4Renderer *renderer, Omk4GpuInfo *out_info);
+
+/* Smooth shared vertex normals in-place across triangles within crease angle (cos threshold). */
+void           omk4_renderer_smooth_mesh_normals(Omk4Vertex3D *vertices,
+                                                 uint32_t vertex_count,
+                                                 float crease_cos);
 void           omk4_renderer_get_internal_size(const Omk4Renderer *renderer,
                                                int *out_w,
                                                int *out_h);
@@ -233,6 +287,10 @@ bool omk4_renderer_get_texture_info(const Omk4Renderer *renderer,
                                     Omk4TextureHandle tex,
                                     Omk4TextureInfo *out_info);
 uint32_t omk4_renderer_override_count(const Omk4Renderer *renderer);
+void     omk4_renderer_get_pack_stats(const Omk4Renderer *renderer,
+                                      uint32_t *out_total_loaded,
+                                      uint32_t *out_overridden,
+                                      uint32_t *out_pack_files_indexed);
 
 /* Static 3D mesh GPU upload/destroy (indices optional; NULL uses vertex order). */
 Omk4MeshHandle omk4_renderer_create_mesh(Omk4Renderer *renderer,

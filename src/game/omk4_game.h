@@ -65,7 +65,15 @@ typedef struct Omk4GameLaunchOpts {
     bool        scanlines;
     bool        fullscreen;
     bool        no_vsync;
+    int         msaa_samples;     /* -1 = config default, else 0/2/4/8 */
+    int         fxaa;             /* -1 = config default, 0=off, 1=on */
+    int         anisotropy;       /* -1 = config default, else 1..16 */
+    int         render_scale_pct; /* 0 = config default, else 50..200 */
+    int         bloom;            /* -1 = config default, 0=off, 1=on */
+    int         sharpen_pct;      /* -1 = config default, else 0..100 */
+    int         enhanced_lighting;/* -1 = config default, 0=off, 1=on */
     bool        open_asset_setup; /* Launch directly into Asset Setup GUI */
+    bool        open_graphics_menu; /* Launch directly into Graphics & RTX Settings */
 } Omk4GameLaunchOpts;
 
 typedef struct Omk4Game Omk4Game;
