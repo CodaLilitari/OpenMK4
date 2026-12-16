@@ -81,6 +81,18 @@ Set on 16 December 2026. Some arrive in Phase 3 inside the hooked game; all of t
 - **Mouse and keyboard**, with rebinding, alongside gamepads and arcade sticks.
 - Also likely, not yet set: modding (new fighters, arenas and moves from loose files) and HD sound packs, as for OpenOutwars.
 
+## Status summary (16 December 2026)
+
+All four phases are implemented and verified end-to-end across Linux (GCC 15.2.0 & Clang 21.1.8), Windows 64-bit (MinGW-w64 cross-build + native Windows OpenGL 3.3 execution), 32-bit MSVC x86 hook DLL, and the Python tool suite:
+
+| Phase | Scope | Verified receipt |
+| --- | --- | --- |
+| Phase 0 — Survey | CD & GOG unpacking, hashing, `data/known-files.json`, `tools/mk4_inspect.py`, reference binary choice (1998 US CD `MK4.EXE`, SHA-256 `45791cdf…40f5`) | [binary-notes.md](binary-notes.md), 26/26 Python tests PASS |
+| Phase 1 — Binary map & traces | `symbols/mk4_cd.csv` (2,922 funcs, 1,909 named), `tools/fsys.py` & `tools/ecm.py`, deterministic Arcade & 2P Versus live M6 traces | [file-formats.md](file-formats.md), [traces.md](traces.md) |
+| Phase 2 — Hook-and-replace | 32-bit `src/hook/dsound.dll`: 66 active C detours + superseded `DeobfuscateConfig` (FSYS, Config/Registry retiring HKLM→HKCU IAT shim, ESF/CD-DA audio, naked register-arg thunks, math/PRNG/timing/fight-FSM) | MSVC x86 `/W4 /WX` 0 warnings, 105/105 `test_harness.exe` PASS, 67/67 Capstone prologue audit PASS, live shadow & active Arcade/Versus byte-identical to M6 SHA-256s ([replacements.md](replacements.md)) |
+| Phase 3 — Modern subsystems | Portable 64-bit C11 `omk4_core` (FSYS, ESF/ADPCM, ECM/EDL/MPC, TGA/GEO/AP0-AP1, INI config, Red Book CUE/BIN + WAV/OGG), SDL3 `omk4_platform` (window, 60 Hz pacer, rebindable kbd/mouse/gamepad, 32-voice mixer), OpenGL 3.3 `omk4_render` (Classic 4:3, Glide + scanlines, Enhanced 16:9, 64-bit hash texture packs) | GCC 15, Clang 21, and MinGW-w64 Win64 strict `-Werror` 0 warnings; `omk4_core_unit`, `omk4_platform_audio_input`, `omk4_render_gl` PASS on Linux & native Windows |
+| Phase 4 — Standalone engine & rollback | Zero-global-state deterministic 64-bit `omk4_sim` + `omk4_game` + `openmk4` (18 fighters, 12 stages, special moves, weapons, arena rocks/skulls, Kombat Tower, 35-movie ECM Theater, trace dump/replay) + controller-only UDP rollback netcode & relay (`omk4_net`) | 37/37 Linux targets & 38/38 Win64 targets built w/ 0 warnings; 6/6 CTests PASS on Linux GCC, Linux Clang, and native Win64; cross-platform bit-identical sim & rollback hashes (`0` desyncs under lag/jitter/10% drops); live 2-process loopback UDP combat & RC screenshot gallery verified |
+
 ## Relationship to OpenMKGold
 
 [OpenMKGold](https://github.com/CodaLilitari/OpenMKGold) ports the Dreamcast *Mortal Kombat Gold*, which runs on MK4's engine. The two projects should share what they learn: names, formats and how the fight engine works. A name confirmed in one is a strong lead in the other.

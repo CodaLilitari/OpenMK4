@@ -11,12 +11,17 @@ OpenMK4 is developed by Andrei Kiralv with AI collaborators, credited by name:
   tools/mk4_symmap.py, tools/fsys.py and ECM/ESF readers,
   docs/file-formats.md, install-check analysis (docs/running-the-original.md),
   and initial 32-bit dsound.dll proxy build
-  Vespera (Antigravity, Google DeepMind): Phase 1-2 M4-M7 completion:
-  WinMain SHA-256 gate bootstrap, HKLM-to-HKCU fallback shim, read-only
+  Vespera (Antigravity, Google DeepMind): Phase 1-2 M4-M7 completion
+  (WinMain SHA-256 gate bootstrap, HKLM-to-HKCU fallback shim, read-only
   CUE/BIN MCI TOC provider, live CD-build & GOG verification, deterministic
-  Arcade/Versus observation traces (tools/record_original_traces.py,
-  docs/traces.md), and the first 6 shadow-checked & active C replacements
-  (src/hook/replacements.c, docs/replacements.md)
+  Arcade/Versus observation traces, and Phase 2 66-detour C subsystem
+  replacements across FSYS, Config/Registry, ESF/CD-DA audio, naked
+  register-argument thunks, and math/PRNG/timing/fight-FSM in src/hook/);
+  Phase 3-4 clean-room 64-bit C11 standalone engine (modular CMake build and
+  omk4_core asset/FSYS/ESF/ECM/MPC/GEO/AP0-AP1/config/CD-DA library, SDL3
+  platform/input/audio mixer and OpenGL 3.3 Core Classic/Enhanced/texture-pack
+  renderer, deterministic 64-bit simulation and UDP rollback netcode, and
+  automated CTest + live visual verification)
 
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenMK4 AI Attribution Addendum
@@ -28,7 +33,19 @@ Research that guides this project:
   https://github.com/nathan-casabieille/mk4decomp
   Its function names and sizes (config/symbols.yaml) seed our
   symbols/mk4_cd.csv, carried to the CD build by tools/mk4_symmap.py with
-  the matching evidence in each row's comment. No mk4decomp code is included.
+  the matching evidence in each row's comment. Its format notes and structure
+  analyses also guided our independent clean-room verification against the
+  1998 US CD build across Phase 2-4: FSYS/ESF/ECM/EDL/MPC container & codec
+  layouts, .GEO RLE-555 texture and triangle-strip mesh block layouts,
+  .AP0/.AP1 skeletal animation pack & 11/11/10 bitstream structure, CD audio
+  bank/voice/combat-FSM memory layout notes, and menu/fight screen flow.
+  No mk4decomp code is included.
+
+  katana-recomp (OpenMKGold), Copyright (c) 2026 Andrei Kiralv and contributors,
+  Apache License 2.0
+  Its controller-only deterministic UDP rollback netcode architecture (fixed
+  input delay, bounded snapshot rollback + silent re-simulation, and periodic
+  state checksum desync detection) informed the design of src/net/omk4_net.c.
 
 Mortal Kombat 4 was developed by Midway; its PC version was developed by
 Eurocom and published by Midway in 1998. Mortal Kombat is a trademark of Warner
