@@ -20,10 +20,10 @@ No executables or DLLs from the game or from GOG, no data files (`FILESYS.DAT`, 
 
 ## Addresses
 
-Settled once the reference executable is chosen ([handoff](docs/handoff.md)). Until then, and after:
+Settled on 16 December 2026: Andrei chose the **1998 CD build** as the reference ([binary notes](docs/binary-notes.md)).
 
-- Plain addresses will be virtual addresses in the reference `MK4.EXE` (image base `0x400000`), named with its SHA-256 the first time a document uses them.
-- Prefix addresses in any other build with the build's short name (`gog:0x00401000`).
+- Plain addresses are virtual addresses in the CD's `MK4.EXE` (SHA-256 `45791cdf120f825d422b51be96ce856395808dca43c5f983aed33541fa9140f5`, MD5 `a2559924cb8d704907c9517818bb850d`, image base `0x400000`). Name the hash the first time a document uses them.
+- Prefix addresses in any other build with the build's short name: `gog:0x00401000` for GOG's `mk4.exe` (SHA-256 `ee349a25…`), `mk4decomp:0x00401000` for the build mk4decomp rebuilt (MD5 `a3d2bf7f…`), which we do not have.
 - Give file offsets only when they are needed, and label them as file offsets.
 
 ## Symbols

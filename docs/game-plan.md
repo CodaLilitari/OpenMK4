@@ -35,7 +35,7 @@ Andrei has both builds (16 December 2026), kept outside any checkout in `E:\Open
 - **The 1998 CD**, as a Redump-style image: one MODE1 data track and 14 CD audio tracks.
 - **GOG**, version `2.1 GOG v2` (offline installer, 413,788,392 bytes). GOG releases often patch the executable or ship wrappers; what this one does is not known yet.
 
-**Proposed:** if the CD's `MK4.EXE` has mk4decomp's MD5, make it the reference. Every one of mk4decomp's 2,914 function addresses and names then applies to our map directly. The GOG build becomes the second target, compared with the first the way OpenOutwars compares its trial and retail builds. If the CD's executable does not match, choose between the two by which one players can get (GOG) and which one has fewer patches (probably the CD).
+**Decided, 16 December 2026: the CD build.** Phase 0 found that neither executable is the one mk4decomp rebuilt, and that the two are separate links of the same game a day apart, not one binary patched ([binary notes](binary-notes.md)). The CD build is the untouched original; GOG's runs beside GOG's own wrappers. GOG's is the second target, compared with the first the way OpenOutwars compares its trial and retail builds. mk4decomp's names still help, but each one has to be matched to its function in the CD build, not copied by address.
 
 ## Phase 0: survey
 

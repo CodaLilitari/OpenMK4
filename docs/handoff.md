@@ -22,16 +22,18 @@ While planning [OpenMKGold](https://github.com/CodaLilitari/OpenMKGold), Andrei 
 
 ## Open questions for Andrei
 
-1. **The reference executable.** Both are now hashed ([binary notes](binary-notes.md#reference-executable-recommendation-not-a-decision)), and the proposed shortcut does not apply: neither matches mk4decomp's `a3d2bf7f1222e5fcf8df93c7d8d8b5cf` (CD `a2559924…`, GOG `fe9c5c48…`), so mk4decomp's 2,914 addresses apply to neither verbatim. Phase 0 recommends (and does not choose): CD as primary reference, GOG as comparison target — or, if a copy with mk4decomp's exact MD5 turns up, that one immediately.
+1. **The reference executable: decided.** Andrei chose the 1998 CD build on 16 December 2026, as Phase 0 recommended; GOG's is the second target ([AGENTS.md](../AGENTS.md#addresses)).
 2. **Goals: set.** Andrei set them on 16 December 2026: SDL3, modern netcode for online play, higher resolutions and widescreen, custom textures, mouse and keyboard ([game plan](game-plan.md#andreis-goals)). Modding and HD sound packs are likely but not yet set.
 3. **Contact.** Whether to send Nathan Casabieille and mariuszk911 a direct message about OpenMK4 (Andrei prefers a direct message to an unsolicited GitHub issue).
 
 ## Next, in order
 
+**Now handed to Muse Code: [handoff-muse-2026-12-16-phase1.md](handoff-muse-2026-12-16-phase1.md)**, from the symbol map to the first replacements checked inside the running game (items 4 to 6 below, and more).
+
 Steps 1 to 3 were handed to Muse Code in [handoff-muse-2026-12-16.md](handoff-muse-2026-12-16.md) and are done (Phase 0, above), except the choice itself in step 2, which the assignment reserves to Andrei.
 
 1. ~~**Hash both executables** and inventory both copies~~ — done: `data/known-files.json` + [binary notes](binary-notes.md) (GOG wrappers: nGlide, `_inmm.dll` + OGG music, `dinput.dll`; no `ddraw.dll`/`dsound.dll` occupation).
-2. **Choose the reference** (question 1 — recommendation is in binary notes) and write it into [AGENTS.md](../AGENTS.md#addresses). **Andrei's step; everything below waits for it.**
+2. ~~**Choose the reference**~~ — done: the CD build, in [AGENTS.md](../AGENTS.md#addresses).
 3. ~~**`tools/mk4_inspect.py`**~~ — done: read-only report of an install folder or CD cue/bin image against `data/known-files.json`, with tests.
 4. **Seed `symbols/mk4.csv`** from mk4decomp's names for the chosen executable, each marked as theirs. Note the Phase 0 finding: mk4decomp's addresses belong to a third build, so each migrated name needs address re-derivation, not copying.
 5. **Record the first traces** from the unmodified game: a scripted arcade fight and a two-player fight.
