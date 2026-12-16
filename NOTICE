@@ -12,10 +12,13 @@ These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenMK4 AI Attribution Addendum
 (LICENSE-ADDENDUM.md).
 
-Research that guides this project (no code taken from it yet):
+Research that guides this project:
 
   mk4decomp, Copyright (c) 2026 Nathan Casabieille, MIT License
   https://github.com/nathan-casabieille/mk4decomp
+  Its function names and sizes (config/symbols.yaml) seed our
+  symbols/mk4_cd.csv, carried to the CD build by tools/mk4_symmap.py with
+  the matching evidence in each row's comment. No mk4decomp code is included.
 
 Mortal Kombat 4 was developed by Midway; its PC version was developed by
 Eurocom and published by Midway in 1998. Mortal Kombat is a trademark of Warner
