@@ -58,6 +58,16 @@ typedef struct Omk4GpuGeo {
     Omk4Vec3           hip_l_pos;
 } Omk4GpuGeo;
 
+typedef struct Omk4VfxTrail {
+    float    l_hand[12][3];
+    float    r_hand[12][3];
+    float    waist[12][3];
+    uint32_t count;
+    uint32_t head;
+    uint32_t last_frame;
+    int32_t  last_fighter_id;
+} Omk4VfxTrail;
+
 struct Omk4Game {
     Omk4GameLaunchOpts opts;
     Omk4Config         cfg;
@@ -143,7 +153,9 @@ struct Omk4Game {
     /* Cached GPU assets decoded from real FILESYS.DAT */
     Omk4TextureHandle  menu_bg_tex;
     Omk4GpuGeo         skbgnd_geo;
+    Omk4GpuGeo         shared_geo;
     Omk4GpuGeo         share2_geo;
+    Omk4GpuGeo         mk4font_geo;
     Omk4GpuGeo         cliff_geo;
     Omk4GpuGeo         logo_geo;
     Omk4GpuGeo         select_geo;
@@ -152,6 +164,10 @@ struct Omk4Game {
     Omk4GpuGeo         stage_geos[OMK4_STAGE_COUNT];
     Omk4GpuGeo         fighter_geos[OMK4_FIGHTER_COUNT][3];
     Omk4GpuGeo         portrait_geos[OMK4_FIGHTER_COUNT];
+
+    /* Purely visual renderer-side fighter motion trails (Sub-Zero frost vapor, etc.;
+     * never read by Omk4SimState so determinism hashes stay bit-identical). */
+    Omk4VfxTrail       vfx_trails[2];
 
     /* Shared primitive GPU meshes & procedural soft VFX sprite textures */
     Omk4MeshHandle     floor_mesh;
@@ -370,11 +386,13 @@ static bool gpu_geo_load_ex(Omk4Game *game, const char *geo_filename, Omk4GpuGeo
     if (geo.tex_count > 0u) {
         out->textures = (Omk4TextureHandle *)calloc(geo.tex_count, sizeof(Omk4TextureHandle));
         if (out->textures) {
+            bool clamp_atlas = (strcmp(geo_filename, "mk4font_.geo") == 0 ||
+                                strcmp(geo_filename, "shared_g.geo") == 0);
             out->tex_count = geo.tex_count;
             for (uint32_t t = 0u; t < geo.tex_count; t++) {
                 if (geo.textures[t].rgba && geo.textures[t].width > 0u && geo.textures[t].height > 0u) {
                     out->textures[t] = omk4_renderer_upload_core_texture(
-                        game->renderer, &geo.textures[t], OMK4_TEX_FILTER_DEFAULT, true);
+                        game->renderer, &geo.textures[t], OMK4_TEX_FILTER_DEFAULT, !clamp_atlas);
                 }
             }
         }
@@ -1078,7 +1096,9 @@ static void clear_loaded_gpu_and_audio_caches(Omk4Game *game)
             omk4_renderer_destroy_texture(game->renderer, game->menu_bg_tex);
             game->menu_bg_tex = 0u;
         }
+        gpu_geo_destroy(game->renderer, &game->shared_geo);
         gpu_geo_destroy(game->renderer, &game->share2_geo);
+        gpu_geo_destroy(game->renderer, &game->mk4font_geo);
         gpu_geo_destroy(game->renderer, &game->cliff_geo);
         gpu_geo_destroy(game->renderer, &game->skbgnd_geo);
         gpu_geo_destroy(game->renderer, &game->logo_geo);
@@ -1111,7 +1131,9 @@ static void upload_core_ui_assets(Omk4Game *game)
     }
     if (ui && ui->mk_logo_geo) (void)gpu_geo_load(game, ui->mk_logo_geo, &game->logo_geo);
     (void)gpu_geo_load(game, "skbgnd_g.geo", &game->skbgnd_geo);
+    (void)gpu_geo_load(game, "shared_g.geo", &game->shared_geo);
     (void)gpu_geo_load(game, "share2_g.geo", &game->share2_geo);
+    (void)gpu_geo_load(game, "mk4font_.geo", &game->mk4font_geo);
     (void)gpu_geo_load(game, "cliff_ge.geo", &game->cliff_geo);
 }
 
@@ -2936,6 +2958,168 @@ static void render_fighter_3d(Omk4Game *game,
                 }
             }
         }
+
+        /* Signature MK4 fighter ambient & trail VFX (Sub-Zero icy frost vapor mist,
+         * Raiden crackling blue lightning arcs, Reptile acid vapor, Scorpion hellfire glow). */
+        if (limb_count >= 9u && (!f || f->invisible_frames == 0)) {
+            const float lh_pos[3] = { bone_world[5][12], bone_world[5][13], bone_world[5][14] };
+            const float rh_pos[3] = { bone_world[8][12], bone_world[8][13], bone_world[8][14] };
+            const float lf_pos[3] = { bone_world[4][12], bone_world[4][13], bone_world[4][14] };
+            const float rf_pos[3] = { bone_world[7][12], bone_world[7][13], bone_world[7][14] };
+            const float wa_pos[3] = { bone_world[0][12], bone_world[0][13], bone_world[0][14] };
+
+            /* Update renderer-side motion trail ring buffer for active fight slots */
+            int trail_slot = -1;
+            if (f == &game->sim.fighters[0]) trail_slot = 0;
+            else if (f == &game->sim.fighters[1]) trail_slot = 1;
+            if (trail_slot >= 0) {
+                Omk4VfxTrail *tr = &game->vfx_trails[trail_slot];
+                if (tr->last_fighter_id != fighter_id || game->sim.frame < tr->last_frame ||
+                    (game->sim.frame - tr->last_frame) > 8u) {
+                    tr->count = 0u;
+                    tr->head = 0u;
+                    tr->last_fighter_id = fighter_id;
+                }
+                if (tr->count == 0u || game->sim.frame != tr->last_frame) {
+                    uint32_t idx = tr->head % 12u;
+                    memcpy(tr->l_hand[idx], lh_pos, sizeof(lh_pos));
+                    memcpy(tr->r_hand[idx], rh_pos, sizeof(rh_pos));
+                    memcpy(tr->waist[idx],  wa_pos, sizeof(wa_pos));
+                    tr->head = (idx + 1u) % 12u;
+                    if (tr->count < 12u) tr->count++;
+                    tr->last_frame = game->sim.frame;
+                }
+            }
+
+            if (fighter_id == (int32_t)OMK4_FIGHTER_SUB_ZERO) {
+                /* Authentic MK4 Sub-Zero billowing frost mist & vapor trail around hands,
+                 * forearms, waist, and upper thighs using shared_g.geo#2's 21 blue mist frames! */
+                static const uint16_t k_frost_xy[21][2] = {
+                    {105,131},{129,131},{153,131},{177,131},{201,131},{225,131},
+                    {  1,157},{ 25,157},{ 49,157},{ 73,157},{ 97,157},{121,157},
+                    {145,157},{169,157},{193,157},{217,157},
+                    {  1,183},{ 25,183},{ 49,183},{ 73,183},{ 97,183}
+                };
+                Omk4TextureHandle mist_tex = (game->shared_geo.loaded && game->shared_geo.tex_count >= 3u)
+                                                 ? game->shared_geo.textures[2]
+                                                 : 0u;
+                float t_now = (float)game->sim.frame * 0.026f;
+
+                /* 1. Continuous translucent icy frost plumes around forearms, hands, and outer flanks
+                 *    (matches retail MK4's wispy cyan mist without blowing out his belt/tabard) */
+                for (int k = 0; k < 10; k++) {
+                    float phase = fmodf(t_now + (float)k * 0.1f, 1.0f);
+                    float env = sinf(phase * OMK4_PI);
+                    const float *anc;
+                    float ox = 0.0f, oy = 0.0f, oz = 0.0f;
+                    switch (k % 5) {
+                    case 0: anc = lh_pos; ox =  0.04f; oy = -0.03f; oz =  0.06f; break;
+                    case 1: anc = rh_pos; ox = -0.05f; oy = -0.02f; oz =  0.06f; break;
+                    case 2: anc = wa_pos; ox =  0.28f * facing_sign; oy = -0.06f; oz =  0.02f; break;
+                    case 3: anc = wa_pos; ox = -0.28f * facing_sign; oy = -0.08f; oz =  0.02f; break;
+                    default: anc = (k & 1) ? lf_pos : rf_pos; ox = ((k & 1) ? 0.08f : -0.08f); oy = -0.06f; oz = 0.04f; break;
+                    }
+                    float drift_x = sinf((float)k * 2.13f + phase * 3.1f) * 0.14f;
+                    float drift_y = -0.18f * phase + cosf((float)k * 1.47f) * 0.05f;
+                    float ppos[3] = {
+                        anc[0] + ox + drift_x,
+                        anc[1] + oy + drift_y,
+                        anc[2] + oz + sinf((float)k * 1.7f) * 0.04f
+                    };
+                    float sz = (0.30f + 0.30f * phase) * scale_mult;
+                    float rot = sinf((float)k * 1.3f + phase * 1.8f) * 0.35f;
+
+                    /* Subtle cool cyan vapor haze */
+                    if (game->vfx_glow_tex) {
+                        uint8_t ga = (uint8_t)(env * 38.0f);
+                        omk4_renderer_draw_billboard(r, ppos, sz * 1.15f, sz * 1.25f, rot,
+                                                     game->vfx_glow_tex,
+                                                     OMK4_RGBA(80, 185, 240, ga),
+                                                     OMK4_BLEND_ALPHA);
+                    }
+                    /* Authentic billowing MK4 blue mist cloud sprite from shared_g.geo#2 */
+                    if (mist_tex) {
+                        uint32_t fi = (uint32_t)(phase * 20.99f) % 21u;
+                        Omk4Rect uv = {
+                            ((float)k_frost_xy[fi][0] + 0.5f) / 256.0f,
+                            ((float)k_frost_xy[fi][1] + 0.5f) / 256.0f,
+                            21.0f / 256.0f,
+                            23.0f / 256.0f
+                        };
+                        uint8_t ma = (uint8_t)(env * 96.0f);
+                        omk4_renderer_draw_billboard_uv(r, ppos, sz, sz * 1.15f, rot,
+                                                        mist_tex, &uv,
+                                                        OMK4_RGBA(120, 212, 255, ma),
+                                                        OMK4_BLEND_ADDITIVE);
+                    }
+                }
+
+                /* 2. Motion-lagging frost vapor trail behind moving hands & torso */
+                if (trail_slot >= 0 && game->vfx_trails[trail_slot].count >= 3u) {
+                    const Omk4VfxTrail *tr = &game->vfx_trails[trail_slot];
+                    for (uint32_t age = 2u; age < tr->count && age < 10u; age += 2u) {
+                        uint32_t idx = (tr->head + 12u - 1u - age) % 12u;
+                        float fade = 1.0f - (float)age / 10.0f;
+                        float dx = tr->waist[idx][0] - wa_pos[0];
+                        float dy = tr->waist[idx][1] - wa_pos[1];
+                        float moving = sqrtf(dx * dx + dy * dy);
+                        if (moving > 0.03f && game->vfx_glow_tex) {
+                            float tpos[3] = {
+                                tr->l_hand[idx][0], tr->l_hand[idx][1] - 0.04f * (float)age,
+                                tr->l_hand[idx][2] + 0.10f
+                            };
+                            uint8_t ta = (uint8_t)(fade * 105.0f);
+                            omk4_renderer_draw_billboard(r, tpos, 0.42f * scale_mult, 0.48f * scale_mult,
+                                                         (float)age * 0.4f, game->vfx_glow_tex,
+                                                         OMK4_RGBA(115, 220, 255, ta),
+                                                         OMK4_BLEND_ADDITIVE);
+                        }
+                    }
+                }
+            } else if (fighter_id == (int32_t)OMK4_FIGHTER_RAIDEN) {
+                /* Raiden's intermittent electric blue lightning crackle around hands/forearms */
+                uint32_t pulse = (game->sim.frame + (facing_sign < 0.0f ? 29u : 0u)) % 46u;
+                if (pulse < 14u && game->shared_geo.loaded && game->shared_geo.tex_count >= 1u) {
+                    static const uint16_t k_bolt_x[3] = { 1u, 26u, 51u };
+                    uint32_t bi_f = (game->sim.frame / 2u) % 3u;
+                    Omk4Rect uv = {
+                        ((float)k_bolt_x[bi_f] + 0.5f) / 256.0f,
+                        69.5f / 256.0f,
+                        22.0f / 256.0f,
+                        50.0f / 256.0f
+                    };
+                    float env = sinf(((float)pulse / 14.0f) * OMK4_PI);
+                    const float *hand = ((game->sim.frame / 7u) & 1u) ? lh_pos : rh_pos;
+                    float bpos[3] = { hand[0], hand[1] + 0.06f, hand[2] + 0.14f };
+                    omk4_renderer_draw_billboard_uv(r, bpos, 0.28f * scale_mult, 0.52f * scale_mult,
+                                                    ((float)pulse - 7.0f) * 0.18f,
+                                                    game->shared_geo.textures[0], &uv,
+                                                    OMK4_RGBA(140, 215, 255, (uint8_t)(env * 220.0f)),
+                                                    OMK4_BLEND_ADDITIVE);
+                }
+            } else if (fighter_id == (int32_t)OMK4_FIGHTER_REPTILE &&
+                       game->shared_geo.loaded && game->shared_geo.tex_count >= 3u) {
+                /* Reptile's subtle toxic acid vapor mist off his hands (shared_g.geo#2 green row) */
+                float t_now = (float)game->sim.frame * 0.022f;
+                for (int k = 0; k < 4; k++) {
+                    float phase = fmodf(t_now + (float)k * 0.25f, 1.0f);
+                    float env = sinf(phase * OMK4_PI);
+                    const float *hand = (k & 1) ? lh_pos : rh_pos;
+                    float gpos[3] = { hand[0], hand[1] - 0.10f * phase, hand[2] + 0.12f };
+                    uint32_t fi = (uint32_t)(phase * 9.99f) % 10u;
+                    Omk4Rect uv = {
+                        ((float)(1u + fi * 24u) + 0.5f) / 256.0f,
+                        209.5f / 256.0f,
+                        21.0f / 256.0f,
+                        23.0f / 256.0f
+                    };
+                    omk4_renderer_draw_billboard_uv(r, gpos, 0.26f * scale_mult, 0.30f * scale_mult,
+                                                    phase * 0.6f, game->shared_geo.textures[2], &uv,
+                                                    OMK4_RGBA(115, 240, 95, (uint8_t)(env * 135.0f)),
+                                                    OMK4_BLEND_ADDITIVE);
+                }
+            }
+        }
     } else if (game->box_mesh) {
         /* Fallback stylized 3D fighter silhouette (only if FILESYS.DAT absent in unit tests) */
         Omk4DrawParams3D dp = omk4_draw_params_default();
@@ -3270,6 +3454,183 @@ static void draw_beveled_panel(Omk4Renderer *r, float x, float y, float w, float
     omk4_renderer_draw_rect_2d(r, x + w + 1.0f, y - 1.0f, 1.0f, h + 2.0f, sh);
 }
 
+/* Helper: draw a sprite from a 256x256 MK4 atlas using exact pixel rects (inset 0.25px). */
+static void draw_atlas_px(Omk4Renderer *r, Omk4TextureHandle tex,
+                          float px, float py, float pw, float ph,
+                          float dst_x, float dst_y, float dst_w, float dst_h,
+                          uint32_t tint, bool flip_x)
+{
+    Omk4Rect uv = {
+        (px + 0.25f) / 256.0f,
+        (py + 0.25f) / 256.0f,
+        (pw - 0.50f) / 256.0f,
+        (ph - 0.50f) / 256.0f
+    };
+    Omk4Rect dst = { dst_x, dst_y, dst_w, dst_h };
+    omk4_renderer_draw_sprite_2d(r, tex, &uv, dst, tint, flip_x, false, OMK4_BLEND_ALPHA);
+}
+
+/* Draw authentic angled MK4 health bar (royal blue full -> crimson red drained, straight
+ * vertical cut between red and blue, sloped parallelogram inner tip, crisp white/gold rim). */
+static void draw_mk4_health_bar(Omk4Renderer *r,
+                                float x_outer, float y_top,
+                                float top_w, float bot_w, float h,
+                                float hp_frac, float dhp_frac,
+                                bool is_p2)
+{
+    float dir = is_p2 ? -1.0f : 1.0f;
+    float x_top_in = x_outer + dir * top_w;
+    float x_bot_in = x_outer + dir * bot_w;
+    float y_bot    = y_top + h;
+    float slope    = top_w - bot_w; /* > 0; inner edge slopes inward from top to bottom */
+
+    /* Helper lambda-style macro: fill fractional [0..f] clipped cleanly to the sloped trapezoid */
+    #define FILL_BAR_TRAPEZOID(frac, col_top, col_bot) do { \
+        float _f = (frac); \
+        if (_f > 0.001f) { \
+            float _fw = top_w * _f; \
+            if (_fw <= bot_w) { \
+                float _xe = x_outer + dir * _fw; \
+                float _xl = is_p2 ? _xe : x_outer; \
+                float _xr = is_p2 ? x_outer : _xe; \
+                omk4_renderer_draw_quad_2d(r, _xl, y_top, _xr, y_top, _xr, y_top + h * 0.45f, _xl, y_top + h * 0.45f, (col_top)); \
+                omk4_renderer_draw_quad_2d(r, _xl, y_top + h * 0.45f, _xr, y_top + h * 0.45f, _xr, y_bot, _xl, y_bot, (col_bot)); \
+            } else { \
+                /* Straight rectangular portion up to bot_w */ \
+                float _xm = x_outer + dir * bot_w; \
+                float _xe = x_outer + dir * _fw; \
+                float _y_cut = y_top + ((top_w - _fw) / (slope > 0.01f ? slope : 1.0f)) * h; \
+                if (_y_cut < y_top) _y_cut = y_top; \
+                if (_y_cut > y_bot) _y_cut = y_bot; \
+                float _xl = is_p2 ? _xm : x_outer; \
+                float _xr = is_p2 ? x_outer : _xm; \
+                omk4_renderer_draw_quad_2d(r, _xl, y_top, _xr, y_top, _xr, y_top + h * 0.45f, _xl, y_top + h * 0.45f, (col_top)); \
+                omk4_renderer_draw_quad_2d(r, _xl, y_top + h * 0.45f, _xr, y_top + h * 0.45f, _xr, y_bot, _xl, y_bot, (col_bot)); \
+                /* Sloped inner tip trapezoid [_xm .. _xe] */ \
+                if (!is_p2) { \
+                    omk4_renderer_draw_quad_2d(r, _xm, y_top, _xe, y_top, _xe, _y_cut, _xm, y_bot, (col_bot)); \
+                } else { \
+                    omk4_renderer_draw_quad_2d(r, _xe, y_top, _xm, y_top, _xm, y_bot, _xe, _y_cut, (col_bot)); \
+                } \
+            } \
+        } \
+    } while (0)
+
+    /* 1. Outer black drop shadow */
+    if (!is_p2) {
+        omk4_renderer_draw_quad_2d(r, x_outer - 2.0f, y_top - 2.0f, x_top_in + 4.0f, y_top - 2.0f,
+                                   x_bot_in + 2.0f, y_bot + 2.5f, x_outer - 2.0f, y_bot + 2.5f,
+                                   OMK4_RGBA(4, 2, 8, 225));
+        /* White-to-gold crisp angled outer frame */
+        omk4_renderer_draw_quad_2d(r, x_outer - 1.5f, y_top - 1.5f, x_top_in + 2.5f, y_top - 1.5f,
+                                   x_bot_in + 1.0f, y_bot + 1.5f, x_outer - 1.5f, y_bot + 1.5f,
+                                   OMK4_RGBA(248, 238, 176, 255));
+        /* Bright white upper/outer highlight edge */
+        omk4_renderer_draw_quad_2d(r, x_outer - 1.5f, y_top - 1.5f, x_top_in + 2.5f, y_top - 1.5f,
+                                   x_top_in + 1.0f, y_top + 0.5f, x_outer - 1.5f, y_top + 0.5f,
+                                   OMK4_RGBA(255, 255, 255, 255));
+    } else {
+        omk4_renderer_draw_quad_2d(r, x_top_in - 4.0f, y_top - 2.0f, x_outer + 2.0f, y_top - 2.0f,
+                                   x_outer + 2.0f, y_bot + 2.5f, x_bot_in - 2.0f, y_bot + 2.5f,
+                                   OMK4_RGBA(4, 2, 8, 225));
+        omk4_renderer_draw_quad_2d(r, x_top_in - 2.5f, y_top - 1.5f, x_outer + 1.5f, y_top - 1.5f,
+                                   x_outer + 1.5f, y_bot + 1.5f, x_bot_in - 1.0f, y_bot + 1.5f,
+                                   OMK4_RGBA(248, 238, 176, 255));
+        omk4_renderer_draw_quad_2d(r, x_top_in - 2.5f, y_top - 1.5f, x_outer + 1.5f, y_top - 1.5f,
+                                   x_outer + 1.5f, y_top + 0.5f, x_top_in - 1.0f, y_top + 0.5f,
+                                   OMK4_RGBA(255, 255, 255, 255));
+    }
+
+    /* 2. Full crimson-red empty/damaged background (authentic MK4 red behind blue!) */
+    FILL_BAR_TRAPEZOID(1.0f, OMK4_RGBA(168, 12, 18, 255), OMK4_RGBA(206, 18, 24, 255));
+
+    /* 3. Delayed damage trail (bright blazing crimson-scarlet) */
+    if (dhp_frac > hp_frac + 0.002f) {
+        FILL_BAR_TRAPEZOID(dhp_frac, OMK4_RGBA(245, 58, 38, 255), OMK4_RGBA(225, 24, 24, 255));
+    }
+
+    /* 4. Active remaining health: vivid MK4 royal blue! */
+    FILL_BAR_TRAPEZOID(hp_frac, OMK4_RGBA(36, 64, 255, 255), OMK4_RGBA(18, 30, 235, 255));
+
+    #undef FILL_BAR_TRAPEZOID
+}
+
+/* Draw authentic MK4 metallic arcade digits/letters from mk4font_.geo#0 for timer, WINS, combos */
+static void draw_mk4_blue_timer(Omk4Renderer *r, Omk4TextureHandle font_tex,
+                                float cx, float y, const char *str)
+{
+    static const uint16_t k_blue_dig[10][4] = {
+        {210, 108, 11, 16}, {225, 108,  8, 16}, {237, 108, 12, 16}, {127, 110, 12, 16},
+        {141, 110, 12, 16}, {  1, 111, 12, 16}, { 15, 111, 12, 16}, { 29, 111, 11, 16},
+        { 43, 111, 12, 16}, { 57, 111, 12, 16}
+    };
+    if (!font_tex || !str || !str[0]) {
+        draw_centered_text(r, cx, y + 4.0f, 2.5f, OMK4_RGBA(36, 68, 255, 255), str ? str : "99");
+        return;
+    }
+    const float sc = 1.68f;
+    float total_w = 0.0f;
+    size_t len = strlen(str);
+    for (size_t i = 0; i < len; i++) {
+        char c = str[i];
+        if (c >= '0' && c <= '9') {
+            total_w += (float)k_blue_dig[c - '0'][2] * sc + 1.5f;
+        } else {
+            draw_centered_text(r, cx, y + 6.0f, 2.2f, OMK4_RGBA(44, 82, 255, 255), str);
+            return;
+        }
+    }
+    float x = cx - total_w * 0.5f;
+    for (size_t i = 0; i < len; i++) {
+        const uint16_t *g = k_blue_dig[str[i] - '0'];
+        float dw = (float)g[2] * sc;
+        float dh = (float)g[3] * sc;
+        /* Crisp dark drop shadow + authentic royal-blue timer digit */
+        draw_atlas_px(r, font_tex, (float)g[0], (float)g[1], (float)g[2], (float)g[3],
+                      x + 1.5f, y + 1.5f, dw, dh, OMK4_RGBA(0, 0, 0, 200), false);
+        draw_atlas_px(r, font_tex, (float)g[0], (float)g[1], (float)g[2], (float)g[3],
+                      x, y, dw, dh, OMK4_RGBA(255, 255, 255, 255), false);
+        x += dw + 1.5f;
+    }
+}
+
+static void draw_mk4_wins_counter(Omk4Renderer *r, Omk4TextureHandle font_tex,
+                                  float x, float y, int32_t wins)
+{
+    static const uint16_t k_sil_dig[10][4] = {
+        {235, 143, 11, 12}, { 88, 162,  7, 11}, { 60, 162, 11, 11}, {192, 144, 10, 11},
+        {222, 159, 10, 11}, {206, 173, 10, 11}, {235, 158, 10, 12}, { 74, 162, 11, 11},
+        {193, 159, 10, 12}, {219, 173, 10, 11}
+    };
+    if (wins < 0) wins = 0;
+    if (wins > 99) wins = 99;
+    if (!font_tex) {
+        char buf[24];
+        snprintf(buf, sizeof(buf), "WINS: %02d", wins);
+        omk4_renderer_draw_text_2d(r, x + 1.5f, y + 1.5f, 1.35f, OMK4_RGBA(0, 0, 0, 225), buf);
+        omk4_renderer_draw_text_2d(r, x, y, 1.35f, OMK4_RGBA(240, 244, 255, 255), buf);
+        return;
+    }
+    const float sc = 1.45f;
+    /* Metallic italic "WINS:" sprite from mk4font_.geo#0 */
+    draw_atlas_px(r, font_tex, 1.0f, 162.0f, 42.0f, 11.0f,
+                  x + 1.5f, y + 1.5f, 42.0f * sc, 11.0f * sc, OMK4_RGBA(0, 0, 0, 200), false);
+    draw_atlas_px(r, font_tex, 1.0f, 162.0f, 42.0f, 11.0f,
+                  x, y, 42.0f * sc, 11.0f * sc, OMK4_RGBA(255, 255, 255, 255), false);
+    float dx = x + 42.0f * sc + 5.0f;
+    int digs[2] = { (wins / 10) % 10, wins % 10 };
+    for (int i = 0; i < 2; i++) {
+        const uint16_t *g = k_sil_dig[digs[i]];
+        float dw = (float)g[2] * sc;
+        float dh = (float)g[3] * sc;
+        draw_atlas_px(r, font_tex, (float)g[0], (float)g[1], (float)g[2], (float)g[3],
+                      dx + 1.5f, y + 1.5f, dw, dh, OMK4_RGBA(0, 0, 0, 200), false);
+        draw_atlas_px(r, font_tex, (float)g[0], (float)g[1], (float)g[2], (float)g[3],
+                      dx, y, dw, dh, OMK4_RGBA(255, 255, 255, 255), false);
+        dx += dw + 2.0f;
+    }
+}
+
 static void render_fight_hud_2d(Omk4Game *game)
 {
     const Omk4SimState *sim = &game->sim;
@@ -3279,160 +3640,199 @@ static void render_fight_hud_2d(Omk4Game *game)
     const char *n1 = (fi1 && fi1->display_name) ? fi1->display_name : "PLAYER 1";
     const char *n2 = (fi2 && fi2->display_name) ? fi2->display_name : "PLAYER 2";
 
-    /* Authentic MK4 beveled metallic health bars (top-left P1, top-right P2, timer crest center) */
-    const float bar_w = 240.0f;
-    const float bar_h = 22.0f;
-    const float bar_y = 22.0f;
-    const float name_scale = (omk4_renderer_get_mode(r) == OMK4_RENDER_CLASSIC_SW) ? 2.0f : 1.50f;
-    const float name_y_off = (omk4_renderer_get_mode(r) == OMK4_RENDER_CLASSIC_SW) ? 3.0f : 5.0f;
+    Omk4TextureHandle font_tex = (game->mk4font_geo.loaded && game->mk4font_geo.tex_count > 0u)
+                                     ? game->mk4font_geo.textures[0] : 0u;
+    Omk4TextureHandle shared0_tex = (game->shared_geo.loaded && game->shared_geo.tex_count > 0u)
+                                        ? game->shared_geo.textures[0] : 0u;
+
+    /* Exact MK4 italic arcade fighter name rects in mk4font_.geo#0 (256x256) */
+    static const uint16_t k_name_uv[OMK4_FIGHTER_COUNT][4] = {
+        { 93, 217, 23,  8}, /*  0: KAI */
+        {134, 197, 53,  8}, /*  1: RAIDEN */
+        {150, 187, 66,  8}, /*  2: SHINNOK */
+        {  1, 186, 67,  8}, /*  3: LIU KANG */
+        {  1, 196, 58,  8}, /*  4: REPTILE */
+        {  1, 176, 74,  8}, /*  5: SCORPION */
+        {218, 187, 27,  8}, /*  6: JAX */
+        {110, 207, 44,  8}, /*  7: REIKO */
+        {  1, 216, 39,  8}, /*  8: CAGE */
+        {  1, 206, 47,  8}, /*  9: JAREK */
+        {156, 207, 43,  8}, /* 10: TANYA */
+        {201, 207, 41,  8}, /* 11: FUJIN */
+        { 77, 184, 71,  8}, /* 12: SUB-ZERO */
+        { 98, 146, 65, 10}, /* 13: QUAN CHI */
+        { 61, 204, 47,  8}, /* 14: SONYA */
+        { 50, 214, 41,  8}, /* 15: GORO */
+        { 98, 174, 98,  8}, /* 16: NOOB SAIBOT */
+        {  0,   0,  0,  0}, /* 17: MEAT (text fallback) */
+    };
+
+    /* Authentic 1998 MK4 HUD proportions (640x480 virtual space):
+     *   - Angled royal-blue health bars draining to crimson red, white/gold bevel rim
+     *   - Bright neon-lime Run/Stamina bar tucked flush under each outer bar edge
+     *   - Floating royal-blue timer digits centered between the sloped tips (NO red box)
+     *   - Italic fighter name sprites inside the outer end of each bar
+     *   - Gold Dragon Medallion round-win coins tucked under the outer edges */
+    const float bar_top_w = 272.0f;
+    const float bar_bot_w = 252.0f;
+    const float bar_h     = 17.0f;
+    const float bar_y     = 28.0f;
+    const float p1_outer  = 16.0f;
+    const float p2_outer  = 624.0f;
+    const float run_w     = 84.0f;
+    const float run_h     = 7.0f;
+    const float run_y     = bar_y + bar_h + 1.5f;
+
+    /* WINS counter above P1 bar (shown whenever P1 has wins or in active arcade/VS play) */
+    if (sim->fighters[0].rounds_won > 0 || sim->mode == OMK4_MODE_ARCADE || sim->mode == OMK4_MODE_VERSUS) {
+        draw_mk4_wins_counter(r, font_tex, p1_outer + 6.0f, 8.0f, sim->fighters[0].rounds_won);
+    }
 
     /* P1 Health Bar */
-    float hp1 = (float)sim->fighters[0].health / (float)OMK4_MAX_HEALTH;
+    float hp1  = (float)sim->fighters[0].health / (float)OMK4_MAX_HEALTH;
     float dhp1 = (float)sim->fighters[0].display_health / (float)OMK4_MAX_HEALTH;
     if (hp1 < 0.0f) hp1 = 0.0f; else if (hp1 > 1.0f) hp1 = 1.0f;
     if (dhp1 < 0.0f) dhp1 = 0.0f; else if (dhp1 > 1.0f) dhp1 = 1.0f;
+    draw_mk4_health_bar(r, p1_outer, bar_y, bar_top_w, bar_bot_w, bar_h, hp1, dhp1, false);
 
-    omk4_renderer_draw_rect_2d(r, 17.0f, bar_y - 3.0f, bar_w + 6.0f, bar_h + 6.0f, OMK4_RGBA(8, 5, 10, 225));
-    omk4_renderer_draw_rect_2d(r, 18.0f, bar_y - 2.0f, bar_w + 4.0f, bar_h + 4.0f, OMK4_RGBA(198, 162, 56, 255));
-    omk4_renderer_draw_rect_2d(r, 18.0f, bar_y - 2.0f, bar_w + 4.0f, 2.0f, OMK4_RGBA(250, 224, 128, 255));
-    omk4_renderer_draw_rect_2d(r, 18.0f, bar_y + bar_h + 1.0f, bar_w + 4.0f, 1.0f, OMK4_RGBA(108, 78, 24, 255));
-    omk4_renderer_draw_rect_2d(r, 20.0f, bar_y, bar_w, bar_h, OMK4_RGBA(64, 10, 14, 242));
-    if (dhp1 > 0.0f) {
-        omk4_renderer_draw_rect_2d(r, 20.0f, bar_y, bar_w * dhp1, bar_h, OMK4_RGBA(218, 36, 28, 255));
-        omk4_renderer_draw_rect_2d(r, 20.0f, bar_y, bar_w * dhp1, 6.0f, OMK4_RGBA(250, 92, 68, 220));
+    /* P1 Fighter Name inside outer-left end of bar */
+    int32_t f1_id = sim->fighters[0].fighter_id;
+    if (font_tex && f1_id >= 0 && f1_id < (int32_t)OMK4_FIGHTER_COUNT && k_name_uv[f1_id][2] > 0u) {
+        const uint16_t *nu = k_name_uv[f1_id];
+        float nh = (nu[3] > 8u) ? 14.5f : 12.5f;
+        float nw = (float)nu[2] * (nh / (float)nu[3]);
+        float ny = bar_y + (bar_h - nh) * 0.5f;
+        draw_atlas_px(r, font_tex, (float)nu[0], (float)nu[1], (float)nu[2], (float)nu[3],
+                      p1_outer + 5.5f, ny + 1.0f, nw, nh, OMK4_RGBA(0, 0, 0, 210), false);
+        draw_atlas_px(r, font_tex, (float)nu[0], (float)nu[1], (float)nu[2], (float)nu[3],
+                      p1_outer + 4.5f, ny, nw, nh, OMK4_RGBA(255, 255, 255, 255), false);
+    } else {
+        omk4_renderer_draw_text_2d(r, p1_outer + 6.5f, bar_y + 4.5f, 1.35f, OMK4_RGBA(0, 0, 0, 235), n1);
+        omk4_renderer_draw_text_2d(r, p1_outer + 5.5f, bar_y + 3.5f, 1.35f, OMK4_RGBA(250, 252, 255, 255), n1);
     }
-    if (hp1 > 0.0f) {
-        float hw1 = bar_w * hp1;
-        omk4_renderer_draw_rect_2d(r, 20.0f, bar_y, hw1, bar_h, OMK4_RGBA(22, 148, 52, 255));
-        omk4_renderer_draw_rect_2d(r, 20.0f, bar_y, hw1, 9.0f, OMK4_RGBA(54, 212, 86, 255));
-        omk4_renderer_draw_rect_2d(r, 20.0f, bar_y, hw1, 2.0f, OMK4_RGBA(168, 252, 178, 185));
-    }
-    omk4_renderer_draw_text_2d(r, 27.0f, bar_y + name_y_off + 1.5f, name_scale, OMK4_RGBA(0, 0, 0, 235), n1);
-    omk4_renderer_draw_text_2d(r, 26.0f, bar_y + name_y_off, name_scale, OMK4_RGBA(255, 246, 210, 255), n1);
 
-    /* P1 Run / Stamina Bar */
+    /* P1 Flush Neon-Lime Run / Stamina Bar */
     float st1 = (float)sim->fighters[0].stamina / (float)OMK4_MAX_STAMINA;
     if (st1 < 0.0f) st1 = 0.0f; else if (st1 > 1.0f) st1 = 1.0f;
-    omk4_renderer_draw_rect_2d(r, 19.0f, bar_y + bar_h + 4.0f, 142.0f, 8.0f, OMK4_RGBA(140, 114, 48, 220));
-    omk4_renderer_draw_rect_2d(r, 20.0f, bar_y + bar_h + 5.0f, 140.0f, 6.0f, OMK4_RGBA(18, 16, 24, 235));
+    omk4_renderer_draw_rect_2d(r, p1_outer - 1.5f, run_y - 0.5f, run_w + 3.0f, run_h + 2.0f, OMK4_RGBA(12, 8, 12, 230));
+    omk4_renderer_draw_rect_2d(r, p1_outer - 0.5f, run_y, run_w + 1.0f, run_h + 1.0f, OMK4_RGBA(235, 224, 152, 240));
+    omk4_renderer_draw_rect_2d(r, p1_outer, run_y, run_w, run_h, OMK4_RGBA(116, 12, 16, 245));
     if (st1 > 0.0f) {
-        omk4_renderer_draw_rect_2d(r, 21.0f, bar_y + bar_h + 6.0f, 138.0f * st1, 4.0f, OMK4_RGBA(238, 194, 42, 255));
-        omk4_renderer_draw_rect_2d(r, 21.0f, bar_y + bar_h + 6.0f, 138.0f * st1, 1.5f, OMK4_RGBA(255, 238, 138, 230));
+        omk4_renderer_draw_rect_2d(r, p1_outer, run_y, run_w * st1, run_h, OMK4_RGBA(116, 244, 34, 255));
+        omk4_renderer_draw_rect_2d(r, p1_outer, run_y, run_w * st1, 2.5f, OMK4_RGBA(186, 255, 118, 235));
     }
 
-    /* P1 Layered Dragon-Orb Round Win Markers */
-    for (int32_t w = 0; w < sim->options.rounds_to_win; w++) {
-        bool won = (w < sim->fighters[0].rounds_won);
-        float ox = 170.0f + (float)w * 16.0f;
-        float oy = bar_y + bar_h + 3.0f;
-        omk4_renderer_draw_rect_2d(r, ox, oy, 12.0f, 12.0f, OMK4_RGBA(14, 10, 16, 235));
-        omk4_renderer_draw_rect_2d(r, ox + 1.0f, oy + 1.0f, 10.0f, 10.0f,
-                                   won ? OMK4_RGBA(218, 164, 38, 255) : OMK4_RGBA(85, 78, 72, 210));
-        omk4_renderer_draw_rect_2d(r, ox + 3.0f, oy + 3.0f, 6.0f, 6.0f,
-                                   won ? OMK4_RGBA(255, 230, 88, 255) : OMK4_RGBA(38, 34, 40, 225));
-        if (won) {
-            omk4_renderer_draw_rect_2d(r, ox + 4.0f, oy + 3.0f, 2.5f, 2.5f, OMK4_RGBA(255, 252, 210, 255));
+    /* P1 Gold Dragon Medallion Round-Win Coins (shown only when earned, matching retail MK4) */
+    for (int32_t w = 0; w < sim->fighters[0].rounds_won && w < sim->options.rounds_to_win; w++) {
+        float ox = p1_outer + (float)w * 24.0f;
+        float oy = run_y + run_h + 4.5f;
+        if (font_tex) {
+            draw_atlas_px(r, font_tex, 206.0f, 159.0f, 14.0f, 12.0f,
+                          ox + 1.5f, oy + 1.5f, 21.0f, 19.0f, OMK4_RGBA(0, 0, 0, 200), false);
+            draw_atlas_px(r, font_tex, 206.0f, 159.0f, 14.0f, 12.0f,
+                          ox, oy, 21.0f, 19.0f, OMK4_RGBA(255, 255, 255, 255), false);
+        } else {
+            omk4_renderer_draw_rect_2d(r, ox, oy, 14.0f, 14.0f, OMK4_RGBA(238, 184, 42, 255));
         }
     }
 
-    /* P2 Health Bar (mirrored right-to-left drain) */
-    float hp2 = (float)sim->fighters[1].health / (float)OMK4_MAX_HEALTH;
+    /* P2 Health Bar (mirrored left-to-right drain) */
+    float hp2  = (float)sim->fighters[1].health / (float)OMK4_MAX_HEALTH;
     float dhp2 = (float)sim->fighters[1].display_health / (float)OMK4_MAX_HEALTH;
     if (hp2 < 0.0f) hp2 = 0.0f; else if (hp2 > 1.0f) hp2 = 1.0f;
     if (dhp2 < 0.0f) dhp2 = 0.0f; else if (dhp2 > 1.0f) dhp2 = 1.0f;
-    float p2_x = 640.0f - 20.0f - bar_w;
+    draw_mk4_health_bar(r, p2_outer, bar_y, bar_top_w, bar_bot_w, bar_h, hp2, dhp2, true);
 
-    omk4_renderer_draw_rect_2d(r, p2_x - 3.0f, bar_y - 3.0f, bar_w + 6.0f, bar_h + 6.0f, OMK4_RGBA(8, 5, 10, 225));
-    omk4_renderer_draw_rect_2d(r, p2_x - 2.0f, bar_y - 2.0f, bar_w + 4.0f, bar_h + 4.0f, OMK4_RGBA(198, 162, 56, 255));
-    omk4_renderer_draw_rect_2d(r, p2_x - 2.0f, bar_y - 2.0f, bar_w + 4.0f, 2.0f, OMK4_RGBA(250, 224, 128, 255));
-    omk4_renderer_draw_rect_2d(r, p2_x - 2.0f, bar_y + bar_h + 1.0f, bar_w + 4.0f, 1.0f, OMK4_RGBA(108, 78, 24, 255));
-    omk4_renderer_draw_rect_2d(r, p2_x, bar_y, bar_w, bar_h, OMK4_RGBA(64, 10, 14, 242));
-    if (dhp2 > 0.0f) {
-        float dw = bar_w * dhp2;
-        omk4_renderer_draw_rect_2d(r, p2_x + (bar_w - dw), bar_y, dw, bar_h, OMK4_RGBA(218, 36, 28, 255));
-        omk4_renderer_draw_rect_2d(r, p2_x + (bar_w - dw), bar_y, dw, 6.0f, OMK4_RGBA(250, 92, 68, 220));
+    /* P2 Fighter Name right-aligned inside outer-right end of bar */
+    int32_t f2_id = sim->fighters[1].fighter_id;
+    if (font_tex && f2_id >= 0 && f2_id < (int32_t)OMK4_FIGHTER_COUNT && k_name_uv[f2_id][2] > 0u) {
+        const uint16_t *nu = k_name_uv[f2_id];
+        float nh = (nu[3] > 8u) ? 14.5f : 12.5f;
+        float nw = (float)nu[2] * (nh / (float)nu[3]);
+        float ny = bar_y + (bar_h - nh) * 0.5f;
+        draw_atlas_px(r, font_tex, (float)nu[0], (float)nu[1], (float)nu[2], (float)nu[3],
+                      p2_outer - nw - 3.5f, ny + 1.0f, nw, nh, OMK4_RGBA(0, 0, 0, 210), false);
+        draw_atlas_px(r, font_tex, (float)nu[0], (float)nu[1], (float)nu[2], (float)nu[3],
+                      p2_outer - nw - 4.5f, ny, nw, nh, OMK4_RGBA(255, 255, 255, 255), false);
+    } else {
+        float n2_w = (float)strlen(n2) * 6.5f * 1.35f;
+        omk4_renderer_draw_text_2d(r, p2_outer - n2_w - 4.5f, bar_y + 4.5f, 1.35f, OMK4_RGBA(0, 0, 0, 235), n2);
+        omk4_renderer_draw_text_2d(r, p2_outer - n2_w - 5.5f, bar_y + 3.5f, 1.35f, OMK4_RGBA(250, 252, 255, 255), n2);
     }
-    if (hp2 > 0.0f) {
-        float hw2 = bar_w * hp2;
-        omk4_renderer_draw_rect_2d(r, p2_x + (bar_w - hw2), bar_y, hw2, bar_h, OMK4_RGBA(22, 148, 52, 255));
-        omk4_renderer_draw_rect_2d(r, p2_x + (bar_w - hw2), bar_y, hw2, 9.0f, OMK4_RGBA(54, 212, 86, 255));
-        omk4_renderer_draw_rect_2d(r, p2_x + (bar_w - hw2), bar_y, hw2, 2.0f, OMK4_RGBA(168, 252, 178, 185));
-    }
-    float n2_w = (float)strlen(n2) * 6.5f * name_scale;
-    omk4_renderer_draw_text_2d(r, p2_x + bar_w - n2_w - 5.0f, bar_y + name_y_off + 1.5f, name_scale,
-                               OMK4_RGBA(0, 0, 0, 235), n2);
-    omk4_renderer_draw_text_2d(r, p2_x + bar_w - n2_w - 6.0f, bar_y + name_y_off, name_scale,
-                               OMK4_RGBA(255, 246, 210, 255), n2);
 
-    /* P2 Run / Stamina Bar */
+    /* P2 Flush Neon-Lime Run / Stamina Bar */
     float st2 = (float)sim->fighters[1].stamina / (float)OMK4_MAX_STAMINA;
     if (st2 < 0.0f) st2 = 0.0f; else if (st2 > 1.0f) st2 = 1.0f;
-    float st2_w = 138.0f * st2;
-    omk4_renderer_draw_rect_2d(r, 640.0f - 20.0f - 141.0f, bar_y + bar_h + 4.0f, 142.0f, 8.0f, OMK4_RGBA(140, 114, 48, 220));
-    omk4_renderer_draw_rect_2d(r, 640.0f - 20.0f - 140.0f, bar_y + bar_h + 5.0f, 140.0f, 6.0f, OMK4_RGBA(18, 16, 24, 235));
+    float st2_w = run_w * st2;
+    omk4_renderer_draw_rect_2d(r, p2_outer - run_w - 1.5f, run_y - 0.5f, run_w + 3.0f, run_h + 2.0f, OMK4_RGBA(12, 8, 12, 230));
+    omk4_renderer_draw_rect_2d(r, p2_outer - run_w - 0.5f, run_y, run_w + 1.0f, run_h + 1.0f, OMK4_RGBA(235, 224, 152, 240));
+    omk4_renderer_draw_rect_2d(r, p2_outer - run_w, run_y, run_w, run_h, OMK4_RGBA(116, 12, 16, 245));
     if (st2 > 0.0f) {
-        omk4_renderer_draw_rect_2d(r, 640.0f - 21.0f - st2_w, bar_y + bar_h + 6.0f, st2_w, 4.0f, OMK4_RGBA(238, 194, 42, 255));
-        omk4_renderer_draw_rect_2d(r, 640.0f - 21.0f - st2_w, bar_y + bar_h + 6.0f, st2_w, 1.5f, OMK4_RGBA(255, 238, 138, 230));
+        omk4_renderer_draw_rect_2d(r, p2_outer - st2_w, run_y, st2_w, run_h, OMK4_RGBA(116, 244, 34, 255));
+        omk4_renderer_draw_rect_2d(r, p2_outer - st2_w, run_y, st2_w, 2.5f, OMK4_RGBA(186, 255, 118, 235));
     }
 
-    /* P2 Layered Dragon-Orb Round Win Markers */
-    for (int32_t w = 0; w < sim->options.rounds_to_win; w++) {
-        bool won = (w < sim->fighters[1].rounds_won);
-        float ox = 640.0f - 182.0f - (float)w * 16.0f;
-        float oy = bar_y + bar_h + 3.0f;
-        omk4_renderer_draw_rect_2d(r, ox, oy, 12.0f, 12.0f, OMK4_RGBA(14, 10, 16, 235));
-        omk4_renderer_draw_rect_2d(r, ox + 1.0f, oy + 1.0f, 10.0f, 10.0f,
-                                   won ? OMK4_RGBA(218, 164, 38, 255) : OMK4_RGBA(85, 78, 72, 210));
-        omk4_renderer_draw_rect_2d(r, ox + 3.0f, oy + 3.0f, 6.0f, 6.0f,
-                                   won ? OMK4_RGBA(255, 230, 88, 255) : OMK4_RGBA(38, 34, 40, 225));
-        if (won) {
-            omk4_renderer_draw_rect_2d(r, ox + 4.0f, oy + 3.0f, 2.5f, 2.5f, OMK4_RGBA(255, 252, 210, 255));
+    /* P2 Gold Dragon Medallion Round-Win Coins (shown only when earned, matching retail MK4) */
+    for (int32_t w = 0; w < sim->fighters[1].rounds_won && w < sim->options.rounds_to_win; w++) {
+        float ox = p2_outer - 21.0f - (float)w * 24.0f;
+        float oy = run_y + run_h + 4.5f;
+        if (font_tex) {
+            draw_atlas_px(r, font_tex, 206.0f, 159.0f, 14.0f, 12.0f,
+                          ox + 1.5f, oy + 1.5f, 21.0f, 19.0f, OMK4_RGBA(0, 0, 0, 200), false);
+            draw_atlas_px(r, font_tex, 206.0f, 159.0f, 14.0f, 12.0f,
+                          ox, oy, 21.0f, 19.0f, OMK4_RGBA(255, 255, 255, 255), false);
+        } else {
+            omk4_renderer_draw_rect_2d(r, ox, oy, 14.0f, 14.0f, OMK4_RGBA(238, 184, 42, 255));
         }
     }
 
-    /* Beveled Center 99s Timer Crest */
-    omk4_renderer_draw_rect_2d(r, 287.0f, 13.0f, 66.0f, 38.0f, OMK4_RGBA(10, 6, 14, 240));
-    omk4_renderer_draw_rect_2d(r, 289.0f, 15.0f, 62.0f, 34.0f, OMK4_RGBA(198, 162, 56, 255));
-    omk4_renderer_draw_rect_2d(r, 291.0f, 17.0f, 58.0f, 30.0f, OMK4_RGBA(126, 20, 22, 242));
-    omk4_renderer_draw_rect_2d(r, 291.0f, 17.0f, 58.0f, 9.0f, OMK4_RGBA(176, 38, 34, 215));
+    /* Floating Authentic Royal-Blue Center Round Timer (NO red rectangle box!) */
     char tbuf[16];
     if (sim->mode == OMK4_MODE_PRACTICE || sim->options.round_time_sec == 0) {
         snprintf(tbuf, sizeof(tbuf), "INF");
     } else {
         snprintf(tbuf, sizeof(tbuf), "%02d", sim->round_timer_sec);
     }
-    draw_centered_text(r, 320.0f, 23.0f, 2.35f, OMK4_RGBA(255, 232, 92, 255), tbuf);
+    draw_mk4_blue_timer(r, font_tex, 320.0f, 12.0f, tbuf);
 
-    /* Combo Callouts (left for P1's combo, right for P2's combo) */
-    for (int32_t s = 0; s < 2; s++) {
-        const Omk4FighterSim *f = &sim->fighters[s];
-        if (f->combo_banner_timer > 0 && f->combo_hits >= 2) {
-            char cbuf[64];
-            int pct = (int)((f->combo_damage * 100) / OMK4_MAX_HEALTH);
-            snprintf(cbuf, sizeof(cbuf), "%d HITS  %d%% DMG", f->combo_hits, pct);
-            float cx = (s == 0) ? 114.0f : 526.0f;
-            draw_beveled_panel(r, cx - 86.0f, 72.0f, 172.0f, 24.0f,
-                               OMK4_RGBA(18, 10, 20, 215), OMK4_RGBA(215, 168, 48, 220));
-            draw_centered_text(r, cx, 78.0f, 1.35f, OMK4_RGBA(255, 218, 52, 255), cbuf);
-        }
-        if (f->weapon_drawn) {
-            const Omk4FighterCombatProfile *wp = omk4_fighter_combat_profile((Omk4FighterId)f->fighter_id);
-            float wx = (s == 0) ? 22.0f : 504.0f;
-            omk4_renderer_draw_text_2d(r, wx + 1.0f, 60.0f, 1.05f, OMK4_RGBA(0, 0, 0, 220), wp->weapon_name);
-            omk4_renderer_draw_text_2d(r, wx, 59.0f, 1.05f, wp->weapon_color_rgba, wp->weapon_name);
+    /* Authentic flashing DANGER banner when a fighter drops below 20% health */
+    if (font_tex && (sim->frame & 16u) != 0u) {
+        for (int s = 0; s < 2; s++) {
+            int32_t hp = sim->fighters[s].health;
+            if (hp > 0 && hp < (OMK4_MAX_HEALTH / 5)) {
+                float dx = (s == 0) ? (p1_outer + 98.0f) : (p2_outer - 98.0f - 86.0f);
+                float sx = ((sim->frame & 8u) != 0u) ? 67.0f : 1.0f;
+                draw_atlas_px(r, font_tex, sx, 53.0f, 64.0f, 18.0f,
+                              dx, run_y + 1.0f, 86.0f, 24.0f, OMK4_RGBA(255, 255, 255, 255), false);
+            }
         }
     }
 
-    /* Framed Stage Name Footer Pill */
+    /* Authentic Clean Arcade Combo Callouts ("3 HITS" / "XX% DAMAGE", no clunky box) */
+    for (int32_t s = 0; s < 2; s++) {
+        const Omk4FighterSim *f = &sim->fighters[s];
+        if (f->combo_banner_timer > 0 && f->combo_hits >= 2) {
+            char hbuf[32], dbuf[32];
+            int pct = (int)((f->combo_damage * 100) / OMK4_MAX_HEALTH);
+            snprintf(hbuf, sizeof(hbuf), "%d HITS", f->combo_hits);
+            snprintf(dbuf, sizeof(dbuf), "%d%% DAMAGE", pct);
+            float cx = (s == 0) ? 104.0f : 536.0f;
+            draw_centered_text(r, cx, 78.0f, 1.55f, OMK4_RGBA(252, 252, 255, 255), hbuf);
+            draw_centered_text(r, cx, 98.0f, 1.45f, OMK4_RGBA(252, 252, 255, 255), dbuf);
+        }
+        if (f->weapon_drawn) {
+            const Omk4FighterCombatProfile *wp = omk4_fighter_combat_profile((Omk4FighterId)f->fighter_id);
+            float wx = (s == 0) ? (p1_outer + 94.0f) : (p2_outer - 196.0f);
+            omk4_renderer_draw_text_2d(r, wx + 1.0f, run_y + 1.0f, 1.05f, OMK4_RGBA(0, 0, 0, 220), wp->weapon_name);
+            omk4_renderer_draw_text_2d(r, wx, run_y, 1.05f, wp->weapon_color_rgba, wp->weapon_name);
+        }
+    }
+
+    /* Subtle Stage Name Footer */
     const Omk4StageInfo *si = omk4_stage_by_id((Omk4StageId)sim->selected_stage);
     if (si && si->display_name) {
-        float st_scale = (omk4_renderer_get_mode(r) == OMK4_RENDER_CLASSIC_SW) ? 1.85f : 1.25f;
-        float tw = (float)strlen(si->display_name) * 6.5f * st_scale + 28.0f;
-        if (tw < 140.0f) tw = 140.0f;
-        omk4_renderer_draw_rect_2d(r, 320.0f - tw * 0.5f, 450.0f, tw, 20.0f, OMK4_RGBA(12, 8, 16, 185));
-        omk4_renderer_draw_rect_2d(r, 320.0f - tw * 0.5f, 450.0f, tw, 1.0f, OMK4_RGBA(192, 154, 58, 185));
-        omk4_renderer_draw_rect_2d(r, 320.0f - tw * 0.5f, 469.0f, tw, 1.0f, OMK4_RGBA(192, 154, 58, 140));
-        draw_centered_text(r, 320.0f, 454.5f, st_scale, OMK4_RGBA(236, 222, 188, 240), si->display_name);
+        float st_scale = (omk4_renderer_get_mode(r) == OMK4_RENDER_CLASSIC_SW) ? 1.75f : 1.15f;
+        draw_centered_text(r, 320.0f, 456.0f, st_scale, OMK4_RGBA(230, 226, 212, 210), si->display_name);
     }
     if (sim->mode == OMK4_MODE_ATTRACT) {
         draw_centered_text(r, 320.0f, 430.0f, 1.55f, OMK4_RGBA(255, 215, 60, 255),
@@ -3447,19 +3847,37 @@ static void render_fight_hud_2d(Omk4Game *game)
         draw_centered_text(r, 320.0f, 432.0f, 1.05f, OMK4_RGBA(140, 235, 255, 230), pbuf);
     }
 
-    /* Dramatic Center Announcer Banner (elevated cleanly above fighters' heads!) */
+    /* Authentic MK4 Center Announcer Sprites (FIGHT!, FINISH HIM!, FATALITY from shared_g.geo#0) */
     char announce[96];
     omk4_sim_announce_text(sim, announce, sizeof(announce));
     if (announce[0]) {
-        uint32_t col = (sim->announce_banner_id == 4 || sim->announce_banner_id == 3)
-                           ? OMK4_RGBA(248, 42, 32, 255)
-                           : OMK4_RGBA(255, 220, 62, 255);
-        float bw = (float)strlen(announce) * 16.5f + 54.0f;
-        if (bw < 240.0f) bw = 240.0f;
-        if (bw > 440.0f) bw = 440.0f;
-        draw_beveled_panel(r, 320.0f - bw * 0.5f, 88.0f, bw, 44.0f,
-                           OMK4_RGBA(10, 6, 14, 198), OMK4_RGBA(218, 174, 56, 230));
-        draw_centered_text(r, 320.0f, 100.0f, 2.40f, col, announce);
+        if (shared0_tex && sim->announce_banner_id == 2) {
+            /* Real 3D beveled red "FIGHT!" sprite */
+            float bw = 224.0f, bh = 81.0f;
+            draw_atlas_px(r, shared0_tex, 1.0f, 1.0f, 182.0f, 66.0f,
+                          320.0f - bw * 0.5f + 3.0f, 84.0f + 3.0f, bw, bh, OMK4_RGBA(0, 0, 0, 185), false);
+            draw_atlas_px(r, shared0_tex, 1.0f, 1.0f, 182.0f, 66.0f,
+                          320.0f - bw * 0.5f, 84.0f, bw, bh, OMK4_RGBA(255, 255, 255, 255), false);
+        } else if (shared0_tex && sim->announce_banner_id == 3) {
+            /* Real bloody "FINISH HIM!" sprite */
+            float bw = 324.0f, bh = 47.0f;
+            draw_atlas_px(r, shared0_tex, 1.0f, 196.0f, 249.0f, 36.0f,
+                          320.0f - bw * 0.5f + 3.0f, 92.0f + 3.0f, bw, bh, OMK4_RGBA(0, 0, 0, 195), false);
+            draw_atlas_px(r, shared0_tex, 1.0f, 196.0f, 249.0f, 36.0f,
+                          320.0f - bw * 0.5f, 92.0f, bw, bh, OMK4_RGBA(255, 255, 255, 255), false);
+        } else if (shared0_tex && sim->announce_banner_id == 4) {
+            /* Real bloody "FATALITY" sprite */
+            float bw = 280.0f, bh = 54.0f;
+            draw_atlas_px(r, shared0_tex, 1.0f, 156.0f, 192.0f, 37.0f,
+                          320.0f - bw * 0.5f + 3.0f, 90.0f + 3.0f, bw, bh, OMK4_RGBA(0, 0, 0, 200), false);
+            draw_atlas_px(r, shared0_tex, 1.0f, 156.0f, 192.0f, 37.0f,
+                          320.0f - bw * 0.5f, 90.0f, bw, bh, OMK4_RGBA(255, 255, 255, 255), false);
+        } else {
+            uint32_t col = (sim->announce_banner_id == 4 || sim->announce_banner_id == 3)
+                               ? OMK4_RGBA(248, 42, 32, 255)
+                               : OMK4_RGBA(255, 232, 128, 255);
+            draw_centered_text(r, 320.0f, 102.0f, 2.55f, col, announce);
+        }
     }
 }
 
@@ -5088,7 +5506,9 @@ void omk4_game_destroy(Omk4Game *game)
         if (game->floor_mesh) omk4_renderer_destroy_mesh(game->renderer, game->floor_mesh);
         if (game->box_mesh) omk4_renderer_destroy_mesh(game->renderer, game->box_mesh);
         if (game->rock_mesh) omk4_renderer_destroy_mesh(game->renderer, game->rock_mesh);
+        gpu_geo_destroy(game->renderer, &game->shared_geo);
         gpu_geo_destroy(game->renderer, &game->share2_geo);
+        gpu_geo_destroy(game->renderer, &game->mk4font_geo);
         gpu_geo_destroy(game->renderer, &game->cliff_geo);
         gpu_geo_destroy(game->renderer, &game->skbgnd_geo);
         gpu_geo_destroy(game->renderer, &game->logo_geo);

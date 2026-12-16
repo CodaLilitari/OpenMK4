@@ -338,7 +338,16 @@ void omk4_renderer_draw_shadow_mesh(Omk4Renderer *renderer,
                                     const float light_dir[3],
                                     float shadow_alpha);
 
-/* Camera-facing 3D billboard quad (hit sparks, blood, fireballs, lightning). */
+/* Camera-facing 3D billboard quad (hit sparks, blood, fireballs, lightning, frost mist). */
+void omk4_renderer_draw_billboard_uv(Omk4Renderer *renderer,
+                                     const float world_pos[3],
+                                     float width,
+                                     float height,
+                                     float rotation_rad,
+                                     Omk4TextureHandle tex,
+                                     const Omk4Rect *src_uv, /* NULL = full 0..1 */
+                                     uint32_t color_rgba,
+                                     Omk4BlendMode blend);
 void omk4_renderer_draw_billboard(Omk4Renderer *renderer,
                                   const float world_pos[3],
                                   float width,
@@ -361,6 +370,13 @@ void omk4_renderer_draw_rect_2d(Omk4Renderer *renderer,
                                 float y,
                                 float w,
                                 float h,
+                                uint32_t color_rgba);
+/* Draw an arbitrary 4-corner solid 2D quad (TL, TR, BR, BL) — e.g. angled MK4 health bars. */
+void omk4_renderer_draw_quad_2d(Omk4Renderer *renderer,
+                                float x0, float y0,
+                                float x1, float y1,
+                                float x2, float y2,
+                                float x3, float y3,
                                 uint32_t color_rgba);
 void omk4_renderer_draw_sprite_2d(Omk4Renderer *renderer,
                                   Omk4TextureHandle tex,

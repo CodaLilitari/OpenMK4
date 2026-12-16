@@ -2980,14 +2980,15 @@ void omk4_renderer_draw_shadow_mesh(Omk4Renderer *r,
     r->gl.Disable(OMK4_GL_STENCIL_TEST);
 }
 
-void omk4_renderer_draw_billboard(Omk4Renderer *r,
-                                  const float world_pos[3],
-                                  float width,
-                                  float height,
-                                  float rotation_rad,
-                                  Omk4TextureHandle tex,
-                                  uint32_t color_rgba,
-                                  Omk4BlendMode blend) {
+void omk4_renderer_draw_billboard_uv(Omk4Renderer *r,
+                                     const float world_pos[3],
+                                     float width,
+                                     float height,
+                                     float rotation_rad,
+                                     Omk4TextureHandle tex,
+                                     const Omk4Rect *src_uv,
+                                     uint32_t color_rgba,
+                                     Omk4BlendMode blend) {
     if (!r || !world_pos) return;
 
     float rx = r->view_mat[0], ry = r->view_mat[4], rz = r->view_mat[8];
@@ -3005,14 +3006,19 @@ void omk4_renderer_draw_billboard(Omk4Renderer *r,
     float uuy = (-ry * s + uy * c) * hh;
     float uuz = (-rz * s + uz * c) * hh;
 
+    float u0 = src_uv ? src_uv->x : 0.0f;
+    float v0 = src_uv ? src_uv->y : 0.0f;
+    float u1 = src_uv ? (src_uv->x + src_uv->w) : 1.0f;
+    float v1 = src_uv ? (src_uv->y + src_uv->h) : 1.0f;
+
     Omk4Vertex3D q[6];
     memset(q, 0, sizeof(q));
     float cx = world_pos[0], cy = world_pos[1], cz = world_pos[2];
 
     const float sx_t[6] = {-1.0f,  1.0f,  1.0f, -1.0f,  1.0f, -1.0f};
     const float sy_t[6] = {-1.0f, -1.0f,  1.0f, -1.0f,  1.0f,  1.0f};
-    const float u_t[6]  = { 0.0f,  1.0f,  1.0f,  0.0f,  1.0f,  0.0f};
-    const float v_t[6]  = { 1.0f,  1.0f,  0.0f,  1.0f,  0.0f,  0.0f};
+    const float u_t[6]  = { u0, u1, u1, u0, u1, u0 };
+    const float v_t[6]  = { v1, v1, v0, v1, v0, v0 };
 
     for (int i = 0; i < 6; ++i) {
         q[i].pos[0]    = cx + rrx * sx_t[i] + uux * sy_t[i];
@@ -3032,9 +3038,21 @@ void omk4_renderer_draw_billboard(Omk4Renderer *r,
     p.depth_test     = true;
     p.depth_write    = false;
     p.double_sided   = true;
-    p.emissive_boost = (blend == OMK4_BLEND_ADDITIVE) ? 1.85f : 1.0f;
+    p.emissive_boost = (blend == OMK4_BLEND_ADDITIVE) ? 1.55f : 1.0f;
 
     omk4_renderer_draw_triangles_3d(r, q, 6u, &p);
+}
+
+void omk4_renderer_draw_billboard(Omk4Renderer *r,
+                                  const float world_pos[3],
+                                  float width,
+                                  float height,
+                                  float rotation_rad,
+                                  Omk4TextureHandle tex,
+                                  uint32_t color_rgba,
+                                  Omk4BlendMode blend) {
+    omk4_renderer_draw_billboard_uv(r, world_pos, width, height, rotation_rad,
+                                    tex, NULL, color_rgba, blend);
 }
 
 /* ---------------------------------------------------------------------------
@@ -3135,6 +3153,33 @@ void omk4_renderer_draw_rect_2d(Omk4Renderer *r,
     push_2d_quad(r, r->white_gl_tex, OMK4_BLEND_ALPHA,
                  x, y, x + w, y + h,
                  0.0f, 0.0f, 1.0f, 1.0f, color_rgba);
+}
+
+void omk4_renderer_draw_quad_2d(Omk4Renderer *r,
+                                float x0, float y0,
+                                float x1, float y1,
+                                float x2, float y2,
+                                float x3, float y3,
+                                uint32_t color_rgba) {
+    if (!r || !r->in_2d) return;
+    OMK4_GLuint gl_tex = r->white_gl_tex;
+    Omk4BlendMode blend = OMK4_BLEND_ALPHA;
+    if (r->batch2d_vert_count > 0 &&
+        (r->batch2d_gl_tex != gl_tex || r->batch2d_blend != blend ||
+         r->batch2d_vert_count + 6u > OMK4_BATCH_2D_QUADS * 6u)) {
+        flush_2d_batch(r);
+    }
+    r->batch2d_gl_tex = gl_tex;
+    r->batch2d_blend  = blend;
+
+    Vertex2D *v = &r->batch2d_verts[r->batch2d_vert_count];
+    v[0].x = x0; v[0].y = y0; v[0].u = 0.0f; v[0].v = 0.0f; v[0].color = color_rgba;
+    v[1].x = x1; v[1].y = y1; v[1].u = 1.0f; v[1].v = 0.0f; v[1].color = color_rgba;
+    v[2].x = x2; v[2].y = y2; v[2].u = 1.0f; v[2].v = 1.0f; v[2].color = color_rgba;
+    v[3].x = x0; v[3].y = y0; v[3].u = 0.0f; v[3].v = 0.0f; v[3].color = color_rgba;
+    v[4].x = x2; v[4].y = y2; v[4].u = 1.0f; v[4].v = 1.0f; v[4].color = color_rgba;
+    v[5].x = x3; v[5].y = y3; v[5].u = 0.0f; v[5].v = 1.0f; v[5].color = color_rgba;
+    r->batch2d_vert_count += 6u;
 }
 
 void omk4_renderer_draw_sprite_2d(Omk4Renderer *r,
