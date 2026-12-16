@@ -30,7 +30,7 @@ jobs:
             libxi-dev libxfixes-dev libxss-dev libxtst-dev libxinerama-dev \
             libwayland-dev libxkbcommon-dev libdecor-0-dev \
             libdbus-1-dev libudev-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
-            python3
+            python3 python3-numpy
 
       - name: Cache SDL3 ${{ env.SDL3_VERSION }}
         id: cache-sdl3
@@ -80,15 +80,15 @@ jobs:
 
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-pkgconf
-            mingw-w64-x86_64-sdl3
-            mingw-w64-x86_64-libvorbis
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-libvorbis
 
       - name: Build & test standalone 64-bit OpenMK4 (MinGW-w64)
         shell: msys2 {0}

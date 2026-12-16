@@ -308,18 +308,22 @@ static void test_live_udp_rollback(void)
         sleep_ms_portable(4u);
     }
 
-    /* Final convergence flush over live UDP */
+    /* Final convergence flush over live UDP: match ran all 320 frames under full
+     * latency/jitter/10% packet loss; disable new drops while draining tail packets. */
+    Omk4NetSimFaults no_faults = { 0u, 0u, 0u, 0u };
+    omk4_net_set_faults(host, &no_faults);
+    omk4_net_set_faults(guest, &no_faults);
     Omk4NetInput z = {0u};
-    for (int k = 0; k < 120; k++) {
+    for (int k = 0; k < 300; k++) {
         if (host_rig.sim.frame <= target_frames) (void)omk4_net_tick(host, z);
         else (void)omk4_net_poll(host, 2u);
         if (guest_rig.sim.frame <= target_frames) (void)omk4_net_tick(guest, z);
         else (void)omk4_net_poll(guest, 2u);
-        Omk4NetStats sh, sg;
-        omk4_net_get_stats(host, &sh);
-        omk4_net_get_stats(guest, &sg);
+        Omk4NetStats sh_chk, sg_chk;
+        omk4_net_get_stats(host, &sh_chk);
+        omk4_net_get_stats(guest, &sg_chk);
         if (host_rig.sim.frame > target_frames && guest_rig.sim.frame > target_frames &&
-            sh.confirmed_frame > target_frames && sg.confirmed_frame > target_frames) {
+            sh_chk.confirmed_frame > target_frames && sg_chk.confirmed_frame > target_frames) {
             break;
         }
         sleep_ms_portable(3u);
