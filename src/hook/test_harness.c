@@ -12,6 +12,7 @@
 #include "hook.h"
 #include "mci_cue.h"
 #include "sha256.h"
+#include "trace.h"
 
 static int failures;
 
@@ -153,6 +154,19 @@ int main(int argc, char **argv)
         check(toc.tracks[1].is_audio == 1 && toc.tracks[1].seconds == 2,
               "cue track 2 audio 2s");
         DeleteFileA(cuep); DeleteFileA(bin1); DeleteFileA(bin2);
+    }
+
+    /* Input script parser checks. */
+    {
+        struct omk4_input_script sc;
+        check(omk4_parse_input_script("10-20:0D, 30-35:53", &sc) == 2,
+              "input script parses 2 events");
+        check(omk4_script_key_down(&sc, 10, 0x0D) == TRUE &&
+              omk4_script_key_down(&sc, 21, 0x0D) == FALSE &&
+              omk4_script_key_down(&sc, 32, 0x53) == TRUE,
+              "input script frame bounds");
+        check(omk4_parse_input_script("bad-range", &sc) == -1,
+              "input script rejects malformed spec");
     }
 
     printf(failures ? "%d CHECK(S) FAILED\n" : "ALL CHECKS PASSED\n", failures);
