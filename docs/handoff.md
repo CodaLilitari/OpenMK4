@@ -37,7 +37,7 @@ While planning [OpenMKGold](https://github.com/CodaLilitari/OpenMKGold), Andrei 
 
 ## Publishing
 
-Not published yet. The repository exists as one commit. To publish: create `CodaLilitari/OpenMK4` on GitHub, public and empty (no README or licence from GitHub), add it as `origin` and push `main`.
+Published on 16 December 2026: [CodaLilitari/OpenMK4](https://github.com/CodaLilitari/OpenMK4), public. Red created the repository through Andrei's browser and pushed from the cloud workspace. No GitLab mirror yet.
 
 ## Setting up
 
