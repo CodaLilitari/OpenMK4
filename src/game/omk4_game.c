@@ -1,0 +1,2635 @@
+/*
+ * OpenMK4 — Standalone Game Application
+ *
+ * Ties together:
+ *   - omk4_core     (FILESYS.DAT, ESF, ECM, GEO/TGA/AP0+AP1 assets, config, CD-DA)
+ *   - omk4_platform (SDL3 window/GL3.3/headless, 60 Hz pacer, rebindable input, 32-voice audio)
+ *   - omk4_render   (OpenGL 3.3 Core Classic/Glide/Enhanced renderer + hash texture packs)
+ *   - omk4_sim      (100% deterministic 64-bit MK4 simulation + trace replay/dumper)
+ *   - omk4_net      (Deterministic controller-only UDP rollback netcode)
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include "omk4_game.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define OMK4_BUILD_IDENTITY  UINT64_C(0x4F4D4B3450483401) /* "OMK4PH4\x01" */
+#define OMK4_ESF_CACHE_SIZE  2200u
+#define OMK4_GEO_MAX_BATCHES 64u
+#define OMK4_FP_TO_F(v)      ((float)(v) / 65536.0f)
+
+typedef struct Omk4GpuBatch {
+    Omk4MeshHandle mesh;
+    uint16_t       tex_page;
+    uint16_t       submesh_idx;
+    uint16_t       block_type;
+    uint32_t       tri_count;
+    Omk4Vec3       bbox_min;
+    Omk4Vec3       bbox_max;
+} Omk4GpuBatch;
+
+typedef struct Omk4GpuGeo {
+    bool               loaded;
+    bool               attempted;
+    char               filename[64];
+    uint32_t           tex_count;
+    Omk4TextureHandle *textures;
+    Omk4TextureHandle  floor_tex;
+    uint32_t           batch_count;
+    Omk4GpuBatch      *batches;
+    uint32_t           submesh_count;
+    uint32_t           primary_submesh_count;
+    Omk4Vec3           bbox_min;
+    Omk4Vec3           bbox_max;
+} Omk4GpuGeo;
+
+struct Omk4Game {
+    Omk4GameLaunchOpts opts;
+    Omk4Config         cfg;
+    char               cfg_path[OMK4_MAX_PATH];
+
+    /* Core data sources */
+    Omk4FsysArchive    fsys;
+    bool               has_fsys;
+    Omk4AnimPack       anim_pack;
+    bool               has_anim_pack;
+    Omk4CdMusic        cd_music;
+    bool               has_cd_music;
+
+    /* Platform & Renderer */
+    Omk4Platform      *platform;
+    Omk4Input         *input;
+    Omk4Audio         *audio;
+    Omk4Renderer      *renderer;
+
+    /* Deterministic simulation */
+    Omk4SimState       sim;
+    uint64_t           last_hash;
+
+    /* Rollback netcode */
+    Omk4NetSession    *net;
+    bool               rollback_in_progress;
+
+    /* Trace replay & dumper */
+    Omk4TraceReplay    replay;
+    bool               has_replay;
+    uint32_t           trace_mismatches;
+    Omk4TraceDumper    dumper;
+    bool               has_dumper;
+
+    /* Audio state */
+    Omk4SoundHandle    esf_cache[OMK4_ESF_CACHE_SIZE];
+    uint8_t            esf_tried[OMK4_ESF_CACHE_SIZE];
+    int32_t            playing_cd_track;
+
+    /* ECM movie streaming state */
+    Omk4EcmMovie       ecm;
+    bool               ecm_open;
+    char               ecm_loaded_name[32];
+    int32_t            ecm_last_decoded_frame;
+    int32_t            ecm_last_audio_group;
+    Omk4TextureHandle  movie_tex;
+    uint8_t           *movie_rgba_buf;
+
+    /* Cached GPU assets decoded from real FILESYS.DAT */
+    Omk4TextureHandle  menu_bg_tex;
+    Omk4GpuGeo         skbgnd_geo;
+    Omk4GpuGeo         share2_geo;
+    Omk4GpuGeo         logo_geo;
+    Omk4GpuGeo         select_geo;
+    Omk4GpuGeo         vs_geo;
+    Omk4GpuGeo         ladder_geo;
+    Omk4GpuGeo         stage_geos[OMK4_STAGE_COUNT];
+    Omk4GpuGeo         fighter_geos[OMK4_FIGHTER_COUNT][3];
+    Omk4GpuGeo         portrait_geos[OMK4_FIGHTER_COUNT];
+
+    /* Shared primitive GPU meshes (arena floor quad, sculpted stone boulder, fallback box) */
+    Omk4MeshHandle     floor_mesh;
+    Omk4MeshHandle     box_mesh;
+    Omk4MeshHandle     rock_mesh;
+
+    /* Runtime UI toggles */
+    bool               show_debug_hud;
+    bool               screenshot_saved;
+    uint64_t           frames_rendered;
+};
+
+/* ---- GPU .GEO Upload & Free ---- */
+
+static void gpu_geo_destroy(Omk4Renderer *r, Omk4GpuGeo *g)
+{
+    if (!g) return;
+    if (r) {
+        for (uint32_t i = 0u; i < g->tex_count; i++) {
+            if (g->textures[i]) omk4_renderer_destroy_texture(r, g->textures[i]);
+        }
+        if (g->floor_tex) omk4_renderer_destroy_texture(r, g->floor_tex);
+        for (uint32_t i = 0u; i < g->batch_count; i++) {
+            if (g->batches[i].mesh) omk4_renderer_destroy_mesh(r, g->batches[i].mesh);
+        }
+    }
+    free(g->textures);
+    free(g->batches);
+    memset(g, 0, sizeof(*g));
+}
+
+/* Extract a clean tileable 64x64 stone/ground floor sub-texture from a stage .GEO atlas so
+ * the arena ground plane never tiles atlas window panes, torches, or transparent padding. */
+static Omk4TextureHandle extract_stage_floor_tex(Omk4Renderer *r,
+                                                 const Omk4GeoAsset *geo,
+                                                 const char *geo_filename)
+{
+    if (!r || !geo || geo->tex_count == 0u || !geo->textures) return 0u;
+
+    uint32_t best_page = 0u;
+    uint32_t best_x = 0u;
+    uint32_t best_y = 0u;
+    bool found = false;
+
+    /* Exact Tomb cracked-stone floor slab verified in tomb_geo.geo page #2 (x=136..200, y=10..74). */
+    if (strcmp(geo_filename, "tomb_geo.geo") == 0 && geo->tex_count > 2u &&
+        geo->textures[2].rgba && geo->textures[2].width >= 204u && geo->textures[2].height >= 76u) {
+        best_page = 2u;
+        best_x = 136u;
+        best_y = 10u;
+        found = true;
+    } else {
+        double best_score = -1e18;
+        for (uint32_t p = 0u; p < geo->tex_count; p++) {
+            const Omk4Texture *tx = &geo->textures[p];
+            if (!tx->rgba || tx->width < 64u || tx->height < 64u) continue;
+            for (uint32_t y0 = 0u; y0 + 64u <= tx->height; y0 += 32u) {
+                for (uint32_t x0 = 0u; x0 + 64u <= tx->width; x0 += 32u) {
+                    uint32_t transp = 0u;
+                    uint32_t magenta = 0u;
+                    uint32_t bright_fx = 0u;
+                    double sum_l = 0.0;
+                    double sum_l2 = 0.0;
+                    double sum_sat = 0.0;
+                    for (uint32_t dy = 0u; dy < 64u; dy += 2u) {
+                        for (uint32_t dx = 0u; dx < 64u; dx += 2u) {
+                            const uint8_t *px = &tx->rgba[((size_t)(y0 + dy) * tx->width + (size_t)(x0 + dx)) * 4u];
+                            if (px[3] < 128u || (px[0] < 6u && px[1] < 6u && px[2] < 6u)) {
+                                transp++;
+                                continue;
+                            }
+                            double lum = 0.299 * px[0] + 0.587 * px[1] + 0.114 * px[2];
+                            int mx = px[0] > px[1] ? (px[0] > px[2] ? px[0] : px[2])
+                                                   : (px[1] > px[2] ? px[1] : px[2]);
+                            int mn = px[0] < px[1] ? (px[0] < px[2] ? px[0] : px[2])
+                                                   : (px[1] < px[2] ? px[1] : px[2]);
+                            sum_l += lum;
+                            sum_l2 += lum * lum;
+                            sum_sat += (double)(mx - mn);
+                            if (px[0] > 75u && px[2] > 75u && px[1] + 40u < px[0] && px[1] + 40u < px[2]) {
+                                magenta++;
+                            }
+                            if (lum > 205.0) {
+                                bright_fx++;
+                            }
+                        }
+                    }
+                    uint32_t samples = 32u * 32u;
+                    uint32_t valid = samples - transp;
+                    if (valid < (samples * 9u) / 10u) continue;
+                    double mean_l = sum_l / (double)valid;
+                    double var_l = (sum_l2 / (double)valid) - (mean_l * mean_l);
+                    double std_l = (var_l > 0.0) ? sqrt(var_l) : 0.0;
+                    double mean_sat = sum_sat / (double)valid;
+                    /* Prefer textured, medium-dark stone/earth tiles with zero magenta or flame sprites. */
+                    double score = 100.0
+                                 - fabs(mean_l - 85.0) * 0.7
+                                 + (std_l > 35.0 ? 35.0 : std_l) * 1.1
+                                 - mean_sat * 0.9
+                                 - (double)transp * 4.0
+                                 - (double)magenta * 8.0
+                                 - (double)bright_fx * 3.0;
+                    if (score > best_score) {
+                        best_score = score;
+                        best_page = p;
+                        best_x = x0;
+                        best_y = y0;
+                        found = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!found) return 0u;
+    const Omk4Texture *src = &geo->textures[best_page];
+    uint8_t tile[64u * 64u * 4u];
+    for (uint32_t dy = 0u; dy < 64u; dy++) {
+        memcpy(&tile[(size_t)dy * 64u * 4u],
+               &src->rgba[((size_t)(best_y + dy) * src->width + (size_t)best_x) * 4u],
+               64u * 4u);
+    }
+    char hint[96];
+    snprintf(hint, sizeof(hint), "%s_floor_tile", geo_filename);
+    return omk4_renderer_create_texture(r, tile, 64u, 64u, hint, OMK4_TEX_FILTER_DEFAULT, true);
+}
+
+static bool gpu_geo_load_ex(Omk4Game *game, const char *geo_filename, Omk4GpuGeo *out, bool want_floor_tex)
+{
+    if (!game || !game->renderer || !game->has_fsys || !geo_filename || !geo_filename[0]) {
+        return false;
+    }
+    if (out->loaded && strcmp(out->filename, geo_filename) == 0) {
+        return true;
+    }
+    if (out->attempted && strcmp(out->filename, geo_filename) == 0) {
+        return out->loaded;
+    }
+
+    gpu_geo_destroy(game->renderer, out);
+    out->attempted = true;
+    snprintf(out->filename, sizeof(out->filename), "%s", geo_filename);
+
+    Omk4GeoAsset geo;
+    memset(&geo, 0, sizeof(geo));
+    if (omk4_geo_load_from_fsys(&game->fsys, geo_filename, &geo) != OMK4_OK) {
+        return false;
+    }
+
+    if (geo.tex_count > 0u) {
+        out->textures = (Omk4TextureHandle *)calloc(geo.tex_count, sizeof(Omk4TextureHandle));
+        if (out->textures) {
+            out->tex_count = geo.tex_count;
+            for (uint32_t t = 0u; t < geo.tex_count; t++) {
+                if (geo.textures[t].rgba && geo.textures[t].width > 0u && geo.textures[t].height > 0u) {
+                    out->textures[t] = omk4_renderer_upload_core_texture(
+                        game->renderer, &geo.textures[t], OMK4_TEX_FILTER_DEFAULT, true);
+                }
+            }
+        }
+    }
+
+    /* Count submesh/tex_page batches cleanly so each triangle uses its exact texture page. */
+    uint32_t batch_cap = (geo.submesh_count > 0u ? geo.submesh_count * 4u : 8u);
+    if (batch_cap < 16u) batch_cap = 16u;
+    out->batches = (Omk4GpuBatch *)calloc(batch_cap, sizeof(Omk4GpuBatch));
+    out->submesh_count = geo.submesh_count;
+    out->primary_submesh_count = geo.primary_submesh_count;
+    out->bbox_min = geo.bbox_min;
+    out->bbox_max = geo.bbox_max;
+
+    if (out->batches) {
+        for (uint32_t s = 0u; s < geo.submesh_count; s++) {
+            const Omk4GeoSubmesh *sm = &geo.submeshes[s];
+            if (sm->vertex_count < 3u || !sm->vertices) continue;
+
+            /* Collect distinct tex_pages referenced inside this submesh (max 32). */
+            uint16_t pages[32];
+            uint32_t page_count = 0u;
+            for (uint32_t v = 0u; v < sm->vertex_count; v += 3u) {
+                uint16_t tp = sm->vertices[v].tex_page;
+                bool seen = false;
+                for (uint32_t p = 0u; p < page_count; p++) {
+                    if (pages[p] == tp) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen && page_count < 32u) {
+                    pages[page_count++] = tp;
+                }
+            }
+
+            for (uint32_t p = 0u; p < page_count; p++) {
+                uint16_t tp = pages[p];
+                uint32_t vcount = 0u;
+                for (uint32_t v = 0u; v + 2u < sm->vertex_count; v += 3u) {
+                    if (sm->vertices[v].tex_page == tp) vcount += 3u;
+                }
+                if (vcount < 3u) continue;
+
+                Omk4Vertex3D *verts = (Omk4Vertex3D *)malloc(vcount * sizeof(*verts));
+                if (!verts) continue;
+                uint32_t dst = 0u;
+                for (uint32_t v = 0u; v + 2u < sm->vertex_count; v += 3u) {
+                    if (sm->vertices[v].tex_page != tp) continue;
+                    for (uint32_t k = 0u; k < 3u; k++) {
+                        const Omk4GeoVertex *gv = &sm->vertices[v + k];
+                        Omk4Vertex3D *ov = &verts[dst++];
+                        ov->pos[0] = gv->px;
+                        ov->pos[1] = gv->py;
+                        ov->pos[2] = gv->pz;
+                        ov->normal[0] = gv->nx;
+                        ov->normal[1] = gv->ny;
+                        ov->normal[2] = gv->nz;
+                        ov->uv[0] = gv->u;
+                        ov->uv[1] = gv->v;
+                        ov->color = OMK4_RGBA(gv->r, gv->g, gv->b, gv->a);
+                    }
+                }
+
+                if (out->batch_count >= batch_cap) {
+                    batch_cap *= 2u;
+                    Omk4GpuBatch *nb = (Omk4GpuBatch *)realloc(
+                        out->batches, batch_cap * sizeof(*nb));
+                    if (!nb) {
+                        free(verts);
+                        break;
+                    }
+                    out->batches = nb;
+                }
+
+                Omk4MeshHandle mh = omk4_renderer_create_mesh(game->renderer, verts, dst, NULL, 0u);
+                free(verts);
+                if (mh) {
+                    Omk4GpuBatch *b = &out->batches[out->batch_count++];
+                    b->mesh = mh;
+                    b->tex_page = tp;
+                    b->submesh_idx = (uint16_t)s;
+                    b->block_type = sm->block_type;
+                    b->tri_count = dst / 3u;
+                    b->bbox_min = sm->bbox_min;
+                    b->bbox_max = sm->bbox_max;
+                }
+            }
+        }
+    }
+
+    if (want_floor_tex) {
+        out->floor_tex = extract_stage_floor_tex(game->renderer, &geo, geo_filename);
+    }
+
+    omk4_geo_free(&geo);
+    out->loaded = (out->tex_count > 0u || out->batch_count > 0u);
+    return out->loaded;
+}
+
+static bool gpu_geo_load(Omk4Game *game, const char *geo_filename, Omk4GpuGeo *out)
+{
+    return gpu_geo_load_ex(game, geo_filename, out, false);
+}
+
+static Omk4TextureHandle geo_tex_handle(const Omk4GpuGeo *g, uint16_t page)
+{
+    if (!g || g->tex_count == 0u || !g->textures) return 0u;
+    if ((uint32_t)page < g->tex_count && g->textures[page]) {
+        return g->textures[page];
+    }
+    return g->textures[0];
+}
+
+static void create_shared_primitives(Omk4Game *game)
+{
+    /* Arena ground quad: X in [-10..10], Z in [-6..6], Y = 0 */
+    const uint32_t c_floor = OMK4_RGBA(210, 200, 190, 255);
+    Omk4Vertex3D floor_v[6] = {
+        { {-10.0f, 0.0f, -6.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}, c_floor },
+        { {-10.0f, 0.0f,  6.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 4.0f}, c_floor },
+        { { 10.0f, 0.0f,  6.0f}, {0.0f, 1.0f, 0.0f}, {6.0f, 4.0f}, c_floor },
+        { {-10.0f, 0.0f, -6.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}, c_floor },
+        { { 10.0f, 0.0f,  6.0f}, {0.0f, 1.0f, 0.0f}, {6.0f, 4.0f}, c_floor },
+        { { 10.0f, 0.0f, -6.0f}, {0.0f, 1.0f, 0.0f}, {6.0f, 0.0f}, c_floor }
+    };
+    game->floor_mesh = omk4_renderer_create_mesh(game->renderer, floor_v, 6u, NULL, 0u);
+
+    /* Unit cube [-0.5..+0.5] for weapons, arena rocks/skulls, fallback limbs */
+    static const float pos[8][3] = {
+        {-0.5f, -0.5f, -0.5f}, { 0.5f, -0.5f, -0.5f},
+        { 0.5f,  0.5f, -0.5f}, {-0.5f,  0.5f, -0.5f},
+        {-0.5f, -0.5f,  0.5f}, { 0.5f, -0.5f,  0.5f},
+        { 0.5f,  0.5f,  0.5f}, {-0.5f,  0.5f,  0.5f}
+    };
+    static const int faces[6][4] = {
+        {4, 5, 6, 7}, /* +Z */
+        {1, 0, 3, 2}, /* -Z */
+        {5, 1, 2, 6}, /* +X */
+        {0, 4, 7, 3}, /* -X */
+        {7, 6, 2, 3}, /* +Y */
+        {0, 1, 5, 4}  /* -Y */
+    };
+    static const float norms[6][3] = {
+        { 0, 0, 1}, { 0, 0,-1}, { 1, 0, 0},
+        {-1, 0, 0}, { 0, 1, 0}, { 0,-1, 0}
+    };
+    static const float uvs[4][2] = { {0,1}, {1,1}, {1,0}, {0,0} };
+    Omk4Vertex3D box_v[36];
+    uint32_t vi = 0u;
+    for (int f = 0; f < 6; f++) {
+        int tri[6] = {0, 1, 2, 0, 2, 3};
+        for (int k = 0; k < 6; k++) {
+            int idx = faces[f][tri[k]];
+            Omk4Vertex3D *v = &box_v[vi++];
+            v->pos[0] = pos[idx][0];
+            v->pos[1] = pos[idx][1];
+            v->pos[2] = pos[idx][2];
+            v->normal[0] = norms[f][0];
+            v->normal[1] = norms[f][1];
+            v->normal[2] = norms[f][2];
+            v->uv[0] = uvs[tri[k]][0];
+            v->uv[1] = uvs[tri[k]][1];
+            v->color = OMK4_RGBA(255, 255, 255, 255);
+        }
+    }
+    game->box_mesh = omk4_renderer_create_mesh(game->renderer, box_v, 36u, NULL, 0u);
+
+    /* Faceted 20-triangle sculpted 3D boulder (displaced icosahedron) for throwable arena rocks */
+    {
+        static const float k_ico_v[12][3] = {
+            {-0.5257f,  0.8507f,  0.0000f}, { 0.5257f,  0.8507f,  0.0000f},
+            {-0.5257f, -0.8507f,  0.0000f}, { 0.5257f, -0.8507f,  0.0000f},
+            { 0.0000f, -0.5257f,  0.8507f}, { 0.0000f,  0.5257f,  0.8507f},
+            { 0.0000f, -0.5257f, -0.8507f}, { 0.0000f,  0.5257f, -0.8507f},
+            { 0.8507f,  0.0000f, -0.5257f}, { 0.8507f,  0.0000f,  0.5257f},
+            {-0.8507f,  0.0000f, -0.5257f}, {-0.8507f,  0.0000f,  0.5257f}
+        };
+        static const float k_bump[12] = {
+            1.08f, 0.92f, 0.86f, 0.94f, 1.05f, 1.12f,
+            0.90f, 1.04f, 1.10f, 0.95f, 0.96f, 1.07f
+        };
+        static const int k_ico_f[20][3] = {
+            {0,11,5}, {0,5,1}, {0,1,7}, {0,7,10}, {0,10,11},
+            {1,5,9},  {5,11,4}, {11,10,2}, {10,7,6}, {7,1,8},
+            {3,9,4},  {3,4,2}, {3,2,6}, {3,6,8}, {3,8,9},
+            {4,9,5},  {2,4,11}, {6,2,10}, {8,6,7}, {9,8,1}
+        };
+        Omk4Vertex3D rock_v[60];
+        uint32_t rvi = 0u;
+        for (int f = 0; f < 20; f++) {
+            float p[3][3];
+            for (int k = 0; k < 3; k++) {
+                int idx = k_ico_f[f][k];
+                float b = k_bump[idx];
+                p[k][0] = k_ico_v[idx][0] * b * 1.12f;
+                p[k][1] = k_ico_v[idx][1] * b * 0.78f; /* slightly flatter boulder resting on floor */
+                p[k][2] = k_ico_v[idx][2] * b * 1.02f;
+            }
+            float e1[3] = { p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2] };
+            float e2[3] = { p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2] };
+            float n[3] = {
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0]
+            };
+            float nl = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (nl > 1e-5f) { n[0] /= nl; n[1] /= nl; n[2] /= nl; }
+            for (int k = 0; k < 3; k++) {
+                Omk4Vertex3D *v = &rock_v[rvi++];
+                v->pos[0] = p[k][0];
+                v->pos[1] = p[k][1];
+                v->pos[2] = p[k][2];
+                v->normal[0] = n[0];
+                v->normal[1] = n[1];
+                v->normal[2] = n[2];
+                v->uv[0] = 0.5f + p[k][0] * 0.42f;
+                v->uv[1] = 0.5f + (p[k][2] + p[k][1]) * 0.35f;
+                v->color = OMK4_RGBA(225, 220, 212, 255);
+            }
+        }
+        game->rock_mesh = omk4_renderer_create_mesh(game->renderer, rock_v, 60u, NULL, 0u);
+    }
+}
+
+static Omk4GpuGeo *ensure_fighter_geo(Omk4Game *game, int32_t fighter_id, int32_t costume)
+{
+    if (fighter_id < 0 || fighter_id >= (int32_t)OMK4_FIGHTER_COUNT) fighter_id = 0;
+    if (costume < 0 || costume > 2) costume = 0;
+    Omk4GpuGeo *slot = &game->fighter_geos[fighter_id][costume];
+    if (slot->attempted) {
+        if (slot->loaded) return slot;
+        if (costume != 0) return ensure_fighter_geo(game, fighter_id, 0);
+        return slot;
+    }
+    const Omk4FighterInfo *fi = omk4_fighter_by_id((Omk4FighterId)fighter_id);
+    if (!fi) return slot;
+    const char *geo_name = fi->geo_base;
+    if (costume == 1 && fi->geo_alt) geo_name = fi->geo_alt;
+    else if (costume == 2 && fi->geo_third) geo_name = fi->geo_third;
+    (void)gpu_geo_load(game, geo_name, slot);
+    if (!slot->loaded && costume != 0 && fi->geo_base) {
+        (void)gpu_geo_load(game, fi->geo_base, &game->fighter_geos[fighter_id][0]);
+        return &game->fighter_geos[fighter_id][0];
+    }
+    return slot;
+}
+
+static Omk4GpuGeo *ensure_portrait_geo(Omk4Game *game, int32_t fighter_id)
+{
+    if (fighter_id < 0 || fighter_id >= (int32_t)OMK4_FIGHTER_COUNT) fighter_id = 0;
+    Omk4GpuGeo *slot = &game->portrait_geos[fighter_id];
+    if (slot->attempted) return slot;
+    const Omk4FighterInfo *fi = omk4_fighter_by_id((Omk4FighterId)fighter_id);
+    if (fi && fi->geo_vs_portrait) {
+        (void)gpu_geo_load(game, fi->geo_vs_portrait, slot);
+    } else {
+        slot->attempted = true;
+    }
+    return slot;
+}
+
+static Omk4GpuGeo *ensure_stage_geo(Omk4Game *game, int32_t stage_id)
+{
+    if (stage_id < 0 || stage_id >= (int32_t)OMK4_STAGE_COUNT) stage_id = 0;
+    Omk4GpuGeo *slot = &game->stage_geos[stage_id];
+    if (slot->attempted) return slot;
+    const Omk4StageInfo *si = omk4_stage_by_id((Omk4StageId)stage_id);
+    if (si && si->geo_file) {
+        (void)gpu_geo_load_ex(game, si->geo_file, slot, true);
+    } else {
+        slot->attempted = true;
+    }
+    return slot;
+}
+
+/* ---- ESF Sound, CD-DA Music, and ECM Movie Streaming ---- */
+
+static void play_esf_cue(Omk4Game *game, const Omk4SoundEvent *ev)
+{
+    if (!game || !game->audio || !game->has_fsys || ev->esf_id == 0u ||
+        ev->esf_id >= OMK4_ESF_CACHE_SIZE) {
+        return;
+    }
+    if (!game->esf_tried[ev->esf_id]) {
+        game->esf_tried[ev->esf_id] = 1u;
+        Omk4PcmBuffer pcm;
+        memset(&pcm, 0, sizeof(pcm));
+        if (omk4_esf_load_from_fsys(&game->fsys, ev->esf_id, &pcm) == OMK4_OK) {
+            game->esf_cache[ev->esf_id] = omk4_audio_register_pcm_buffer(game->audio, &pcm);
+            omk4_pcm_free(&pcm);
+        }
+    }
+    Omk4SoundHandle sh = game->esf_cache[ev->esf_id];
+    if (sh) {
+        Omk4AudioPlayParams p = omk4_audio_default_play_params();
+        p.volume = OMK4_FP_TO_F(ev->volume_fp);
+        p.pan = OMK4_FP_TO_F(ev->pan_fp);
+        p.pitch = OMK4_FP_TO_F(ev->pitch_fp);
+        (void)omk4_audio_play_sound(game->audio, sh, &p);
+    }
+}
+
+static void sync_audio_and_movies(Omk4Game *game)
+{
+    const Omk4SimState *sim = &game->sim;
+
+    /* 1. Play ESF sound cues emitted this tick */
+    for (uint32_t i = 0u; i < sim->sound_event_count; i++) {
+        play_esf_cue(game, &sim->sound_events[i]);
+    }
+
+    /* 2. Sync CD-DA music track */
+    if (game->audio && game->has_cd_music) {
+        if (sim->movie_playing) {
+            if (game->playing_cd_track != 0) {
+                omk4_audio_music_stop(game->audio);
+                game->playing_cd_track = 0;
+            }
+        } else if (sim->desired_cd_track != game->playing_cd_track) {
+            if (sim->desired_cd_track >= 2) {
+                (void)omk4_audio_music_play_track(game->audio, sim->desired_cd_track, true);
+            } else {
+                omk4_audio_music_stop(game->audio);
+            }
+            game->playing_cd_track = sim->desired_cd_track;
+        }
+    }
+
+    /* 3. Sync ECM movie playback */
+    if (!sim->movie_playing || !sim->movie_filename[0]) {
+        if (game->ecm_open) {
+            omk4_ecm_close(&game->ecm);
+            game->ecm_open = false;
+            game->ecm_loaded_name[0] = '\0';
+            if (game->audio) omk4_audio_movie_stop(game->audio);
+        }
+        return;
+    }
+
+    if (!game->ecm_open || strcmp(game->ecm_loaded_name, sim->movie_filename) != 0) {
+        if (game->ecm_open) {
+            omk4_ecm_close(&game->ecm);
+            game->ecm_open = false;
+            if (game->audio) omk4_audio_movie_stop(game->audio);
+        }
+        snprintf(game->ecm_loaded_name, sizeof(game->ecm_loaded_name), "%s", sim->movie_filename);
+        game->ecm_last_decoded_frame = -1;
+        game->ecm_last_audio_group = -1;
+        if (game->cfg.data_dir[0] &&
+            omk4_ecm_open_in_dir(&game->ecm, game->cfg.data_dir, sim->movie_filename) == OMK4_OK) {
+            game->ecm_open = true;
+            if (game->audio) {
+                omk4_audio_movie_begin(game->audio, (int)OMK4_ECM_AUDIO_RATE, 1);
+            }
+        }
+    }
+
+    if (game->ecm_open && game->movie_rgba_buf) {
+        uint32_t total = omk4_ecm_frame_count(&game->ecm);
+        uint32_t fi = (uint32_t)(sim->movie_frame >= 0 ? sim->movie_frame : 0);
+        if (total > 0u && fi >= total) {
+            omk4_sim_notify_movie_finished(&game->sim);
+            return;
+        }
+        if ((int32_t)fi != game->ecm_last_decoded_frame) {
+            if (omk4_ecm_get_frame_rgba(&game->ecm, fi, game->movie_rgba_buf) == OMK4_OK) {
+                if (game->renderer && game->movie_tex) {
+                    (void)omk4_renderer_update_texture_rgba(
+                        game->renderer, game->movie_tex,
+                        game->movie_rgba_buf,
+                        OMK4_ECM_VIDEO_WIDTH, OMK4_ECM_VIDEO_HEIGHT);
+                }
+            }
+            game->ecm_last_decoded_frame = (int32_t)fi;
+        }
+        int32_t grp = (int32_t)(fi / OMK4_ECM_FRAMES_PER_GROUP);
+        if (grp != game->ecm_last_audio_group &&
+            (uint32_t)grp < omk4_ecm_group_count(&game->ecm)) {
+            int16_t pcm_grp[OMK4_ECM_AUDIO_SAMPLES_PER_GROUP];
+            if (omk4_ecm_decode_group_audio(&game->ecm, (uint32_t)grp, pcm_grp) == OMK4_OK) {
+                if (game->audio) {
+                    (void)omk4_audio_movie_push_s16(game->audio, pcm_grp,
+                                                    OMK4_ECM_AUDIO_SAMPLES_PER_GROUP);
+                }
+            }
+            game->ecm_last_audio_group = grp;
+        }
+    }
+}
+
+static void sync_options_to_subsystems(Omk4Game *game)
+{
+    Omk4SimState *sim = &game->sim;
+    if (sim->options_dirty) {
+        sim->options_dirty = 0;
+        game->cfg.video.mode = (sim->options.video_mode == 2)
+                                   ? OMK4_VIDEO_ENHANCED_16_9
+                                   : OMK4_VIDEO_CLASSIC_4_3;
+        game->cfg.video.scanlines = (sim->options.scanlines != 0);
+        game->cfg.audio.sfx_volume = (uint32_t)sim->options.sfx_volume;
+        game->cfg.audio.music_volume = (uint32_t)sim->options.music_volume;
+        game->cfg.difficulty = (uint32_t)sim->options.difficulty;
+        game->cfg.round_time_sec = (uint32_t)sim->options.round_time_sec;
+        game->cfg.net.input_delay = (uint32_t)sim->options.net_input_delay;
+
+        if (game->renderer) {
+            omk4_renderer_set_mode(game->renderer, (Omk4RenderMode)sim->options.video_mode);
+            omk4_renderer_set_scanlines(game->renderer, sim->options.scanlines != 0, 0.22f);
+        }
+        if (game->audio) {
+            omk4_audio_apply_config(game->audio, &game->cfg);
+        }
+        if (game->cfg_path[0]) {
+            if (game->input) omk4_input_write_config(game->input, &game->cfg);
+            (void)omk4_config_save(&game->cfg, game->cfg_path);
+        }
+    }
+
+    if (sim->rebind_request_player >= 0 && game->input) {
+        omk4_input_begin_rebind(game->input,
+                                sim->rebind_request_player,
+                                (Omk4ActionSlot)sim->rebind_request_slot);
+    }
+    if (game->input && omk4_input_rebind_just_completed(game->input) && game->cfg_path[0]) {
+        omk4_input_write_config(game->input, &game->cfg);
+        (void)omk4_config_save(&game->cfg, game->cfg_path);
+    }
+}
+
+/* ---- Rollback Netcode Callbacks ---- */
+
+static size_t net_cb_save(void *ud, void *dst, size_t max_bytes)
+{
+    Omk4Game *game = (Omk4Game *)ud;
+    return omk4_sim_save(&game->sim, dst, max_bytes);
+}
+
+static bool net_cb_load(void *ud, const void *src, size_t size)
+{
+    Omk4Game *game = (Omk4Game *)ud;
+    return omk4_sim_load(&game->sim, src, size);
+}
+
+static void net_cb_step(void *ud, uint64_t frame,
+                        const Omk4NetInput inputs[OMK4_NET_MAX_PLAYERS],
+                        bool is_rollback)
+{
+    (void)frame;
+    Omk4Game *game = (Omk4Game *)ud;
+    game->rollback_in_progress = is_rollback;
+    omk4_sim_step(&game->sim, inputs[0].buttons, inputs[1].buttons);
+    game->last_hash = omk4_sim_hash(&game->sim);
+    if (!is_rollback) {
+        sync_audio_and_movies(game);
+    }
+    game->rollback_in_progress = false;
+}
+
+static uint64_t net_cb_hash(void *ud)
+{
+    Omk4Game *game = (Omk4Game *)ud;
+    return omk4_sim_hash(&game->sim);
+}
+
+/* ---- 3D Stage & Fighter Rendering ---- */
+
+/* Helper: compose a local rotation + translation matrix in column-major OpenGL order. */
+static void mat4_tr_xyz(float out[16],
+                        float tx, float ty, float tz,
+                        float rx, float ry, float rz)
+{
+    float p[3] = { tx, ty, tz };
+    float r[3] = { rx, ry, rz };
+    float s[3] = { 1.0f, 1.0f, 1.0f };
+    omk4_mat4_trs(out, p, r, s);
+}
+
+static void render_stage_3d(Omk4Game *game, int32_t stage_id, float darken, float cam_eye_z)
+{
+    Omk4GpuGeo *sg = ensure_stage_geo(game, stage_id);
+    Omk4Renderer *r = game->renderer;
+
+    uint8_t shade = (uint8_t)(255.0f * (1.0f - 0.72f * darken));
+    uint32_t stage_tint = OMK4_RGBA(shade, shade, shade, 255);
+
+    /* 1. Render real stage .GEO arena geometry (Y-down MK4 -> Y-up OpenGL via rot_x(PI)).
+     *    Scale octagonal arena ring to ~22 units across so camera sits comfortably INSIDE
+     *    the arena looking past the fighters toward the towering back & side walls! */
+    if (sg && sg->loaded && sg->batch_count > 0u) {
+        float dx = sg->bbox_max.x - sg->bbox_min.x;
+        float dz = sg->bbox_max.z - sg->bbox_min.z;
+        float max_xz = dx > dz ? dx : dz;
+        if (max_xz < 1.0f) max_xz = 1.0f;
+
+        float sc = 22.0f / max_xz;
+        float cx = 0.5f * (sg->bbox_min.x + sg->bbox_max.x);
+        float cz = 0.5f * (sg->bbox_min.z + sg->bbox_max.z);
+        /* In MK4 Y-down coordinates, floor is near max_y (~0.0); rot_x(PI) maps max_y -> -max_y. */
+        float floor_y_mk4 = sg->bbox_max.y;
+        if (floor_y_mk4 > 250.0f) floor_y_mk4 = 0.0f; /* e.g. prison_g.geo pit extends below 0 */
+
+        float t0[16], rx[16], s0[16], m1[16], model[16];
+        omk4_mat4_translate(t0, -cx, -floor_y_mk4, -cz);
+        omk4_mat4_rotate_x(rx, OMK4_PI); /* Proper rigid flip: (x, y, z) -> (x, -y, -z) */
+        omk4_mat4_scale(s0, sc, sc, sc);
+        omk4_mat4_mul(m1, rx, t0);
+        omk4_mat4_mul(model, s0, m1);
+
+        Omk4DrawParams3D dp = omk4_draw_params_default();
+        memcpy(dp.model, model, sizeof(model));
+        dp.tint_rgba = stage_tint;
+        dp.lit = true;
+        dp.double_sided = true;
+        dp.alpha_cutoff = 0.1f;
+
+        for (uint32_t i = 0u; i < sg->batch_count; i++) {
+            const Omk4GpuBatch *b = &sg->batches[i];
+            /* Compute transformed world Z of submesh center; skip front walls straddling/behind camera. */
+            float sub_cz = 0.5f * (b->bbox_min.z + b->bbox_max.z);
+            float world_z = -(sub_cz - cz) * sc;
+            if (world_z > cam_eye_z - 1.4f) {
+                continue;
+            }
+            dp.texture = geo_tex_handle(sg, b->tex_page);
+            omk4_renderer_draw_mesh(r, b->mesh, &dp);
+        }
+    }
+
+    /* 2. Ground arena floor plane textured with clean extracted stage stone slab tile */
+    if (game->floor_mesh) {
+        Omk4DrawParams3D dp = omk4_draw_params_default();
+        omk4_mat4_translate(dp.model, 0.0f, -0.02f, 0.0f);
+        if (sg && sg->loaded && sg->floor_tex) {
+            dp.texture = sg->floor_tex;
+        } else {
+            dp.texture = (sg && sg->loaded) ? geo_tex_handle(sg, (sg->tex_count > 1u) ? 1u : 0u) : 0u;
+        }
+        uint8_t fs = (uint8_t)(210.0f * (1.0f - 0.7f * darken));
+        dp.tint_rgba = OMK4_RGBA(fs, (uint8_t)(fs * 95 / 100), (uint8_t)(fs * 88 / 100), 255);
+        dp.lit = true;
+        dp.double_sided = true;
+        omk4_renderer_draw_mesh(r, game->floor_mesh, &dp);
+    }
+}
+
+static void render_fighter_3d(Omk4Game *game,
+                              int32_t fighter_id,
+                              int32_t costume,
+                              const Omk4FighterSim *f,
+                              const float override_pos[3],
+                              float override_yaw,
+                              float scale_mult,
+                              bool draw_shadow)
+{
+    Omk4Renderer *r = game->renderer;
+    Omk4GpuGeo *fg = ensure_fighter_geo(game, fighter_id, costume);
+    const Omk4FighterCombatProfile *prof = omk4_fighter_combat_profile((Omk4FighterId)fighter_id);
+
+    float pos[3];
+    float yaw = override_yaw;
+    float root_pitch = 0.0f;
+    float root_roll = 0.0f;
+    float pelvis_y = 0.96f * scale_mult;
+    float mk_scale = 0.00335f * scale_mult;
+    uint32_t tint = OMK4_RGBA(255, 255, 255, 255);
+    Omk4BlendMode blend = OMK4_BLEND_OPAQUE;
+
+    /* Procedural articulated martial-arts bone angles (radians) for the 15-bone skeleton:
+     *   0:pelvis, 1:torso, 2:head,
+     *   3..5:L_arm(upper/fore/hand), 6..8:R_arm(upper/fore/hand),
+     *   9..11:L_leg(thigh/shin/foot), 12..14:R_leg(thigh/shin/foot) */
+    float brx[15] = {0};
+    float bry[15] = {0};
+    float brz[15] = {0};
+
+    /* Default fighting guard pose (naturally seated shoulders, bent guard forearms, flexed knees) */
+    brx[3] = -0.35f; brz[3] =  0.08f; brx[4] = -1.25f; /* Left guard arm */
+    brx[6] = -0.48f; brz[6] = -0.08f; brx[7] = -1.35f; /* Right guard arm */
+    brx[9] = -0.18f; brx[10] = 0.28f;                  /* Left stance leg */
+    brx[12] = 0.16f; brx[13] = 0.22f;                  /* Right stance leg */
+
+    if (f) {
+        pos[0] = OMK4_FP_TO_F(f->x);
+        pos[1] = OMK4_FP_TO_F(f->y);
+        pos[2] = OMK4_FP_TO_F(f->z);
+        /* Local +Z is front; yaw=+PI/2 faces +X (right), yaw=-PI/2 faces -X (left). */
+        yaw = (f->facing >= 0) ? (OMK4_PI * 0.44f) : (-OMK4_PI * 0.44f);
+
+        float t = (float)f->anim_frame * 0.16f;
+        switch ((Omk4FighterAction)f->state) {
+        case OMK4_FSTATE_IDLE:
+            pelvis_y += 0.025f * sinf(t);
+            brx[3] = -0.35f + 0.08f * sinf(t);
+            brx[6] = -0.48f - 0.08f * sinf(t);
+            break;
+        case OMK4_FSTATE_WALK_FWD:
+        case OMK4_FSTATE_WALK_BACK: {
+            float cyc = sinf(t * 1.6f);
+            pelvis_y += 0.04f * fabsf(cyc);
+            brx[9] = -0.45f * cyc;  brx[10] = 0.35f + 0.25f * fabsf(cyc);
+            brx[12] = 0.45f * cyc;  brx[13] = 0.35f + 0.25f * fabsf(cyc);
+            brx[3] = -0.55f + 0.30f * cyc;
+            brx[6] = -0.55f - 0.30f * cyc;
+            break;
+        }
+        case OMK4_FSTATE_RUN: {
+            float cyc = sinf(t * 2.5f);
+            root_pitch = 0.22f;
+            pelvis_y += 0.05f * fabsf(cyc);
+            brx[9] = -0.75f * cyc;  brx[10] = 0.55f;
+            brx[12] = 0.75f * cyc;  brx[13] = 0.55f;
+            brx[3] = -0.45f + 0.65f * cyc;
+            brx[6] = -0.45f - 0.65f * cyc;
+            break;
+        }
+        case OMK4_FSTATE_CROUCH:
+        case OMK4_FSTATE_BLOCK_LOW:
+            pelvis_y *= 0.62f;
+            brx[9] = -1.05f; brx[10] = 1.45f;
+            brx[12] = -0.95f; brx[13] = 1.35f;
+            if (f->state == OMK4_FSTATE_BLOCK_LOW) {
+                brx[3] = -1.10f; brx[4] = -1.35f;
+                brx[6] = -1.10f; brx[7] = -1.35f;
+            }
+            break;
+        case OMK4_FSTATE_BLOCK_HIGH:
+            root_pitch = -0.08f;
+            brx[3] = -1.15f; brz[3] = 0.25f; brx[4] = -1.40f;
+            brx[6] = -1.15f; brz[6] = -0.25f; brx[7] = -1.40f;
+            break;
+        case OMK4_FSTATE_JUMP:
+            brx[9] = -0.85f; brx[10] = 1.10f;
+            brx[12] = -0.55f; brx[13] = 0.80f;
+            brx[3] = -1.0f; brx[6] = -1.0f;
+            break;
+        case OMK4_FSTATE_ATTACK:
+        case OMK4_FSTATE_SPECIAL:
+        case OMK4_FSTATE_THROW: {
+            float dur = (f->state_duration > 0) ? (float)f->state_duration : 18.0f;
+            float phase = sinf(OMK4_PI * ((float)f->state_frame / dur));
+            if (f->active_move == OMK4_MOVE_UPPERCUT) {
+                bry[1] = 0.45f * phase;
+                brx[6] = -2.35f * phase; brx[7] = -0.25f;
+                pelvis_y += 0.14f * phase;
+            } else if (f->active_move == OMK4_MOVE_HIGH_KICK ||
+                       f->active_move == OMK4_MOVE_LOW_KICK ||
+                       f->active_move == OMK4_MOVE_ROUNDHOUSE ||
+                       f->active_move == OMK4_MOVE_SWEEP ||
+                       f->active_move == OMK4_MOVE_JUMP_KICK) {
+                root_pitch = -0.22f * phase;
+                brx[12] = -1.55f * phase;
+                brx[13] = 0.10f;
+            } else {
+                /* Punch / Special / Throw forward thrust */
+                bry[1] = 0.35f * phase;
+                brx[6] = -1.55f * phase; brx[7] = -0.15f;
+                brx[3] = -1.25f * phase; brx[4] = -0.35f;
+            }
+            pos[0] += (float)f->facing * 0.12f * phase;
+            break;
+        }
+        case OMK4_FSTATE_HITSTUN:
+        case OMK4_FSTATE_BLOCKSTUN:
+            root_pitch = -0.30f;
+            brx[2] = -0.35f;
+            brx[3] = -0.30f; brx[6] = -0.30f;
+            if ((f->state_frame & 2) != 0) {
+                tint = OMK4_RGBA(255, 165, 165, 255);
+            }
+            break;
+        case OMK4_FSTATE_FROZEN:
+            tint = OMK4_RGBA(95, 215, 255, 255);
+            break;
+        case OMK4_FSTATE_LAUNCHED:
+            root_pitch = -0.95f - 0.10f * (float)f->state_frame;
+            break;
+        case OMK4_FSTATE_KNOCKDOWN:
+        case OMK4_FSTATE_KO:
+            root_pitch = -1.52f;
+            pelvis_y = 0.22f;
+            break;
+        case OMK4_FSTATE_DIZZY:
+            root_roll = 0.20f * sinf(t * 1.1f);
+            brx[3] = -0.15f; brx[4] = -0.35f;
+            brx[6] = -0.15f; brx[7] = -0.35f;
+            break;
+        case OMK4_FSTATE_VICTORY:
+            yaw = 0.0f; /* Face camera proudly! */
+            brx[3] = -2.65f; brz[3] = -0.30f; brx[4] = -0.25f;
+            brx[6] = -2.65f; brz[6] =  0.30f; brx[7] = -0.25f;
+            break;
+        case OMK4_FSTATE_FATALITY_VICTIM:
+            root_roll = 0.30f * sinf(t * 2.0f);
+            tint = OMK4_RGBA(255, 85, 85, 255);
+            break;
+        default:
+            break;
+        }
+
+        if (f->invisible_frames > 0) {
+            tint = OMK4_RGBA(150, 255, 170, 55);
+            blend = OMK4_BLEND_ALPHA;
+        }
+        if (fighter_id == (int32_t)OMK4_FIGHTER_GORO) {
+            mk_scale *= 1.18f;
+            pelvis_y *= 1.18f;
+        }
+    } else if (override_pos) {
+        pos[0] = override_pos[0];
+        pos[1] = override_pos[1];
+        pos[2] = override_pos[2];
+    } else {
+        pos[0] = pos[1] = pos[2] = 0.0f;
+    }
+
+    const float shadow_light[3] = { 0.25f, 1.0f, 0.35f };
+
+    if (fg && fg->loaded && fg->batch_count > 0u) {
+        /* Classify the 15 main humanoid limbs + optional head accessory (e.g. Raiden's
+         * straw hat, Liu Kang's hair) across all 18 MK4 fighters using geometric bounds! */
+        uint16_t limb_sub[15];
+        int32_t  head_acc_sub = -1;
+        bool     head_acc_wide_hat = false;
+        uint32_t limb_count = 0u;
+        bool has_primary = (fg->primary_submesh_count > 0u);
+
+        /* Collect unique primary submeshes in order with their bbox_min.y, width, and total tris. */
+        uint16_t prim_ids[32];
+        uint32_t prim_tris[32];
+        float    prim_miny[32];
+        float    prim_minx[32];
+        float    prim_maxx[32];
+        uint32_t prim_cnt = 0u;
+        for (uint32_t i = 0u; i < fg->batch_count; i++) {
+            const Omk4GpuBatch *b = &fg->batches[i];
+            if (has_primary && b->block_type != 1u) continue;
+            uint32_t slot = prim_cnt;
+            for (uint32_t k = 0u; k < prim_cnt; k++) {
+                if (prim_ids[k] == b->submesh_idx) { slot = k; break; }
+            }
+            if (slot == prim_cnt) {
+                if (prim_cnt >= 32u) continue;
+                prim_ids[prim_cnt] = b->submesh_idx;
+                prim_tris[prim_cnt] = b->tri_count;
+                prim_miny[prim_cnt] = b->bbox_min.y;
+                prim_minx[prim_cnt] = b->bbox_min.x;
+                prim_maxx[prim_cnt] = b->bbox_max.x;
+                prim_cnt++;
+            } else {
+                prim_tris[slot] += b->tri_count;
+                if (b->bbox_min.y < prim_miny[slot]) prim_miny[slot] = b->bbox_min.y;
+                if (b->bbox_min.x < prim_minx[slot]) prim_minx[slot] = b->bbox_min.x;
+                if (b->bbox_max.x > prim_maxx[slot]) prim_maxx[slot] = b->bbox_max.x;
+            }
+        }
+
+        /* 0=Pelvis, 1=Torso, 2=Head */
+        uint32_t cursor = 0u;
+        while (cursor < prim_cnt && limb_count < 3u) {
+            limb_sub[limb_count++] = prim_ids[cursor++];
+        }
+        /* Detect head accessory right after Head (Raiden's straw hat / Liu Kang's hair /
+         * Kai's headband marker): its bbox_min.y is > -65 (shorter than an upper arm). */
+        if (cursor < prim_cnt && prim_miny[cursor] > -65.0f) {
+            if (prim_tris[cursor] >= 10u) {
+                head_acc_sub = (int32_t)prim_ids[cursor];
+                head_acc_wide_hat = ((prim_maxx[cursor] - prim_minx[cursor]) > 80.0f);
+            }
+            cursor++;
+        }
+        /* Next 6 real arm parts + 6 real leg parts (skip cloth/tabard strips with tris < 18
+         * or positive bbox_min.y like Scorpion's back scabbard / Raiden's trailing sash). */
+        while (cursor < prim_cnt && limb_count < 15u) {
+            if (prim_tris[cursor] >= 18u && prim_miny[cursor] < -15.0f) {
+                limb_sub[limb_count++] = prim_ids[cursor];
+            }
+            cursor++;
+        }
+
+        /* Optional subtle .AP0/.AP1 skeletal animation modulation */
+        Omk4AnimPose pose;
+        bool has_pose = false;
+        if (f && game->has_anim_pack && game->anim_pack.clip_count > 0u) {
+            uint16_t clip_idx = (uint16_t)(f->anim_clip % (int32_t)game->anim_pack.clip_count);
+            uint16_t clip_id = game->anim_pack.clips[clip_idx].id;
+            uint32_t fcnt = game->anim_pack.clips[clip_idx].frame_count;
+            uint32_t aframe = (fcnt > 0u) ? ((uint32_t)f->anim_frame % fcnt) : 0u;
+            if (omk4_anim_decode_frame(&game->anim_pack, clip_id, aframe, &pose) == OMK4_OK) {
+                has_pose = true;
+            }
+        }
+
+        /* Hierarchical 15-bone MK4 skeleton (in world meters, scaled by scale_mult).
+         * Joint offsets measured directly from sc_geo.geo & me_geo.geo limb bboxes:
+         *   Pelvis->Torso (+0.02), Torso->Head (+0.48), Torso->Shoulders (±0.21, +0.42),
+         *   UpperArm->Forearm (-0.26), Forearm->Hand (-0.24),
+         *   Pelvis->Hips (±0.11, -0.06), Thigh->Shin (-0.41), Shin->Foot (-0.43). */
+        static const int8_t k_parent[15] = {
+            -1,  0,  1,   1,  3,  4,   1,  6,  7,   0,  9, 10,   0, 12, 13
+        };
+        static const float k_joff[15][3] = {
+            {  0.00f,  0.00f,  0.00f }, /* 0: pelvis */
+            {  0.00f,  0.02f,  0.00f }, /* 1: torso */
+            {  0.00f,  0.465f, 0.00f }, /* 2: head */
+            { -0.165f, 0.355f,-0.01f }, /* 3: upper_arm_l (seated flush in shoulder socket) */
+            {  0.00f, -0.235f, 0.00f }, /* 4: forearm_l */
+            {  0.00f, -0.220f, 0.00f }, /* 5: hand_l */
+            {  0.165f, 0.355f,-0.01f }, /* 6: upper_arm_r (seated flush in shoulder socket) */
+            {  0.00f, -0.235f, 0.00f }, /* 7: forearm_r */
+            {  0.00f, -0.220f, 0.00f }, /* 8: hand_r */
+            { -0.10f, -0.10f,  0.00f }, /* 9: thigh_l (seated flush in pelvis) */
+            {  0.00f, -0.40f,  0.00f }, /* 10: shin_l */
+            {  0.00f, -0.41f,  0.00f }, /* 11: foot_l */
+            {  0.10f, -0.10f,  0.00f }, /* 12: thigh_r (seated flush in pelvis) */
+            {  0.00f, -0.40f,  0.00f }, /* 13: shin_r */
+            {  0.00f, -0.41f,  0.00f }  /* 14: foot_r */
+        };
+        /* Whether local MK4 mesh extends along -Y in MK4 coords (true for torso, head, arms, legs):
+         * - Pelvis/Torso/Head: rot_x(PI) maps MK4 -Y -> OpenGL +Y (upright!)
+         * - Arms & Legs: limbs hang DOWN along OpenGL -Y, while local MK4 vertices extend along
+         *   MK4 -Y; keeping them unflipped in Y (identity / rot_y(PI)) points them cleanly DOWN
+         *   from shoulder/hip while preserving outward normals (determinant +1)! */
+        static const bool k_upright_flip[15] = {
+            true, true, true,
+            false, false, false,
+            false, false, false,
+            false, false, false,
+            false, false, false
+        };
+
+        float bone_world[15][16];
+        float root_world[16];
+        mat4_tr_xyz(root_world, pos[0], pos[1] + pelvis_y, pos[2], root_pitch, yaw, root_roll);
+
+        for (int b = 0; b < 15; b++) {
+            float rx = brx[b];
+            float ry = bry[b];
+            float rz = brz[b];
+            if (has_pose && (uint32_t)b < pose.bone_count &&
+                (f->state == OMK4_FSTATE_IDLE || f->state == OMK4_FSTATE_WALK_FWD)) {
+                rx += pose.bone_euler_rad[b].x * 0.08f;
+                ry += pose.bone_euler_rad[b].y * 0.08f;
+                rz += pose.bone_euler_rad[b].z * 0.08f;
+            }
+            float local[16];
+            mat4_tr_xyz(local,
+                        k_joff[b][0] * scale_mult,
+                        k_joff[b][1] * scale_mult,
+                        k_joff[b][2] * scale_mult,
+                        rx, ry, rz);
+            if (k_parent[b] < 0) {
+                omk4_mat4_mul(bone_world[b], root_world, local);
+            } else {
+                omk4_mat4_mul(bone_world[b], bone_world[k_parent[b]], local);
+            }
+        }
+
+        float m_flip_up[16], m_scale[16], m_mesh_up[16], m_mesh_down[16];
+        omk4_mat4_rotate_x(m_flip_up, OMK4_PI);
+        omk4_mat4_scale(m_scale, mk_scale, mk_scale, mk_scale);
+        omk4_mat4_mul(m_mesh_up, m_flip_up, m_scale);
+        /* Hanging limbs: rotate 180° around Y after rot_x(PI)? Wait: rot_z(PI) * rot_x(PI) = rot_y(PI)!
+         * Better: identity * scale keeps MK4 -Y pointing DOWN (-Y in GL) and +Z forward (+Z in GL)! */
+        memcpy(m_mesh_down, m_scale, sizeof(m_mesh_down));
+
+        Omk4DrawParams3D dp = omk4_draw_params_default();
+        dp.tint_rgba = tint;
+        dp.blend = blend;
+        dp.lit = true;
+        dp.double_sided = true;
+        dp.alpha_cutoff = 0.1f;
+
+        for (uint32_t bi = 0u; bi < limb_count; bi++) {
+            uint16_t target_sub = limb_sub[bi];
+            float mat[16];
+            omk4_mat4_mul(mat, bone_world[bi], k_upright_flip[bi] ? m_mesh_up : m_mesh_down);
+            memcpy(dp.model, mat, sizeof(mat));
+
+            for (uint32_t i = 0u; i < fg->batch_count; i++) {
+                const Omk4GpuBatch *gb = &fg->batches[i];
+                if (gb->submesh_idx != target_sub) continue;
+                dp.texture = geo_tex_handle(fg, gb->tex_page);
+                omk4_renderer_draw_mesh(r, gb->mesh, &dp);
+                if (draw_shadow && (!f || f->invisible_frames == 0)) {
+                    omk4_renderer_draw_shadow_mesh(r, gb->mesh, mat, 0.01f, shadow_light, 0.45f);
+                }
+            }
+        }
+        /* Attach head accessory (Raiden's straw hat, Liu Kang's hair) cleanly on the Head bone!
+         * Wide-brimmed hats (e.g. ra_geo.geo sub[3], bbox_y=[-20..15]) are centered at their own
+         * local origin rather than the neck pivot, so raise them onto the crown of the head. */
+        if (head_acc_sub >= 0 && limb_count >= 3u) {
+            float acc_base[16], mat[16];
+            if (head_acc_wide_hat) {
+                float lift[16];
+                omk4_mat4_translate(lift, 0.0f, 0.115f * scale_mult, 0.0f);
+                omk4_mat4_mul(acc_base, bone_world[2], lift);
+            } else {
+                memcpy(acc_base, bone_world[2], sizeof(acc_base));
+            }
+            omk4_mat4_mul(mat, acc_base, m_mesh_up);
+            memcpy(dp.model, mat, sizeof(mat));
+            for (uint32_t i = 0u; i < fg->batch_count; i++) {
+                const Omk4GpuBatch *gb = &fg->batches[i];
+                if ((int32_t)gb->submesh_idx != head_acc_sub) continue;
+                dp.texture = geo_tex_handle(fg, gb->tex_page);
+                omk4_renderer_draw_mesh(r, gb->mesh, &dp);
+            }
+        }
+    } else if (game->box_mesh) {
+        /* Fallback stylized 3D fighter silhouette (only if FILESYS.DAT absent in unit tests) */
+        Omk4DrawParams3D dp = omk4_draw_params_default();
+        float h = 1.90f * scale_mult;
+        float tr[3] = { pos[0], pos[1] + h * 0.5f, pos[2] };
+        float rot[3] = { root_pitch, yaw, root_roll };
+        float sc[3] = { 0.55f, h, 0.42f };
+        omk4_mat4_trs(dp.model, tr, rot, sc);
+        dp.tint_rgba = prof->accent_rgba;
+        dp.lit = true;
+        omk4_renderer_draw_mesh(r, game->box_mesh, &dp);
+        if (draw_shadow) {
+            omk4_renderer_draw_shadow_mesh(r, game->box_mesh, dp.model, 0.01f, shadow_light, 0.45f);
+        }
+    }
+
+    /* Render fighter's drawn signature weapon in hand (real share2_g.geo sword mesh when loaded)! */
+    if (f && f->weapon_drawn) {
+        Omk4DrawParams3D wp = omk4_draw_params_default();
+        float swing = (f->state == OMK4_FSTATE_ATTACK) ? sinf((float)f->state_frame * 0.45f) : 0.0f;
+        float wpos[3] = {
+            pos[0] + (float)f->facing * (0.50f + 0.35f * fabsf(swing)),
+            pos[1] + 1.08f * scale_mult + 0.15f * swing,
+            pos[2] + 0.14f
+        };
+        float wrot[3] = { 0.0f, yaw, (float)f->facing * (-0.5f - 1.1f * swing) };
+        if (game->share2_geo.loaded && game->share2_geo.batch_count > 0u) {
+            float wsc[3] = { 0.0034f, 0.0034f, 0.0034f };
+            omk4_mat4_trs(wp.model, wpos, wrot, wsc);
+            wp.tint_rgba = prof->weapon_color_rgba;
+            wp.lit = true;
+            wp.double_sided = true;
+            for (uint32_t i = 0u; i < game->share2_geo.batch_count; i++) {
+                if (game->share2_geo.batches[i].submesh_idx != 2u) continue;
+                wp.texture = geo_tex_handle(&game->share2_geo, game->share2_geo.batches[i].tex_page);
+                omk4_renderer_draw_mesh(r, game->share2_geo.batches[i].mesh, &wp);
+            }
+        } else if (game->box_mesh) {
+            float wsc[3] = { 0.09f, 1.05f, 0.08f };
+            omk4_mat4_trs(wp.model, wpos, wrot, wsc);
+            wp.tint_rgba = prof->weapon_color_rgba;
+            wp.lit = true;
+            omk4_renderer_draw_mesh(r, game->box_mesh, &wp);
+        }
+    }
+}
+
+static void render_fight_scene_3d(Omk4Game *game)
+{
+    const Omk4SimState *sim = &game->sim;
+    Omk4Renderer *r = game->renderer;
+    float darken = OMK4_FP_TO_F(sim->sky_darken_fp);
+
+    /* Camera with deterministic impact shake */
+    Omk4Camera3D cam = omk4_camera_default();
+    float sx = 0.0f, sy = 0.0f;
+    if (sim->cam_shake_frames > 0) {
+        float m = OMK4_FP_TO_F(sim->cam_shake_mag);
+        sx = ((sim->frame & 1u) ? m : -m);
+        sy = ((sim->frame & 2u) ? m * 0.6f : -m * 0.6f);
+    }
+    cam.eye[0] = OMK4_FP_TO_F(sim->cam_x) + sx;
+    cam.eye[1] = OMK4_FP_TO_F(sim->cam_y) + 0.55f + sy;
+    cam.eye[2] = OMK4_FP_TO_F(sim->cam_z) + 1.15f;
+    cam.target[0] = OMK4_FP_TO_F(sim->cam_target_x);
+    cam.target[1] = OMK4_FP_TO_F(sim->cam_target_y) + 0.25f;
+    cam.target[2] = OMK4_FP_TO_F(sim->cam_target_z);
+    cam.vfov_deg = 42.0f;
+    cam.use_arena_bounds = true;
+    cam.arena_min_x = -7.2f;
+    cam.arena_max_x = 7.2f;
+    omk4_renderer_set_camera(r, &cam);
+
+    /* Dynamic MK4 lighting (ambient + key + flickering torches + projectile glow) */
+    Omk4LightEnv env = omk4_light_env_default();
+    float amb_mul = 1.0f - 0.78f * darken;
+    env.ambient[0] = 0.42f * amb_mul;
+    env.ambient[1] = 0.39f * amb_mul;
+    env.ambient[2] = 0.46f * amb_mul;
+    env.dir_dir[0] = 0.35f;
+    env.dir_dir[1] = 0.85f;
+    env.dir_dir[2] = 0.45f;
+    env.dir_color[0] = 1.0f;
+    env.dir_color[1] = 0.94f;
+    env.dir_color[2] = 0.88f;
+    env.dir_intensity = 0.92f * amb_mul;
+    env.fog_enabled = true;
+    env.fog_color[0] = 0.06f * amb_mul;
+    env.fog_color[1] = 0.04f * amb_mul;
+    env.fog_color[2] = 0.09f * amb_mul;
+    env.fog_start = 10.0f;
+    env.fog_end = 28.0f;
+
+    float flicker = 0.88f + 0.14f * sinf((float)sim->frame * 0.21f);
+    env.point_lights[0].pos[0] = -3.8f;
+    env.point_lights[0].pos[1] = 2.6f;
+    env.point_lights[0].pos[2] = -1.6f;
+    env.point_lights[0].radius = 7.5f;
+    env.point_lights[0].color[0] = 1.0f;
+    env.point_lights[0].color[1] = 0.56f;
+    env.point_lights[0].color[2] = 0.22f;
+    env.point_lights[0].intensity = 1.15f * flicker;
+
+    env.point_lights[1].pos[0] = 3.8f;
+    env.point_lights[1].pos[1] = 2.6f;
+    env.point_lights[1].pos[2] = -1.6f;
+    env.point_lights[1].radius = 7.5f;
+    env.point_lights[1].color[0] = 1.0f;
+    env.point_lights[1].color[1] = 0.52f;
+    env.point_lights[1].color[2] = 0.20f;
+    env.point_lights[1].intensity = 1.15f * flicker;
+    env.point_light_count = 2;
+
+    for (uint32_t i = 0u; i < OMK4_SIM_MAX_PROJECTILES && env.point_light_count < OMK4_RENDER_MAX_POINT_LIGHTS; i++) {
+        const Omk4ProjectileSim *pr = &sim->projectiles[i];
+        if (!pr->active) continue;
+        Omk4PointLight *pl = &env.point_lights[env.point_light_count++];
+        pl->pos[0] = OMK4_FP_TO_F(pr->x);
+        pl->pos[1] = OMK4_FP_TO_F(pr->y);
+        pl->pos[2] = OMK4_FP_TO_F(pr->z);
+        pl->radius = 4.5f;
+        pl->color[0] = (float)(pr->color_rgba & 0xFFu) / 255.0f;
+        pl->color[1] = (float)((pr->color_rgba >> 8) & 0xFFu) / 255.0f;
+        pl->color[2] = (float)((pr->color_rgba >> 16) & 0xFFu) / 255.0f;
+        pl->intensity = 1.6f;
+    }
+    omk4_renderer_set_lighting(r, &env);
+
+    /* Stage + Fighters */
+    render_stage_3d(game, sim->selected_stage, darken, cam.eye[2]);
+    render_fighter_3d(game, sim->fighters[0].fighter_id, sim->fighters[0].costume_idx,
+                      &sim->fighters[0], NULL, 0.0f, 1.0f, true);
+    render_fighter_3d(game, sim->fighters[1].fighter_id, sim->fighters[1].costume_idx,
+                      &sim->fighters[1], NULL, 0.0f, 1.0f, true);
+
+    /* Floor props (real 3D MK4 share2_g.geo skull sub[6], dropped sword sub[2], and sculpted
+     * stage-stone 3D arena boulder for throwable rocks) */
+    const Omk4GpuGeo *cur_sg = ensure_stage_geo(game, sim->selected_stage);
+    for (uint32_t i = 0u; i < OMK4_SIM_MAX_PROPS; i++) {
+        const Omk4ArenaPropSim *pr = &sim->props[i];
+        if (!pr->active) continue;
+        Omk4DrawParams3D dp = omk4_draw_params_default();
+        dp.lit = true;
+        dp.double_sided = true;
+
+        if (pr->kind == OMK4_PROP_ROCK && game->rock_mesh) {
+            float ppos[3] = { OMK4_FP_TO_F(pr->x), OMK4_FP_TO_F(pr->y) + 0.12f, OMK4_FP_TO_F(pr->z) };
+            float prot[3] = { 0.12f, omk4_bam_to_rad(pr->rot_bam) + 0.6f, 0.08f };
+            float psc[3] = { 0.17f, 0.16f, 0.17f };
+            omk4_mat4_trs(dp.model, ppos, prot, psc);
+            dp.texture = (cur_sg && cur_sg->loaded && cur_sg->floor_tex) ? cur_sg->floor_tex : 0u;
+            dp.tint_rgba = OMK4_RGBA(195, 185, 175, 255);
+            omk4_renderer_draw_mesh(r, game->rock_mesh, &dp);
+        } else if (game->share2_geo.loaded && game->share2_geo.batch_count > 0u) {
+            uint16_t sub_id = (pr->kind == OMK4_PROP_SKULL) ? 6u : 2u;
+            float sc = (pr->kind == OMK4_PROP_SKULL) ? 0.0052f : 0.0032f;
+            float y_off = (pr->kind == OMK4_PROP_SKULL) ? 0.14f : 0.06f;
+            float ppos[3] = { OMK4_FP_TO_F(pr->x), OMK4_FP_TO_F(pr->y) + y_off, OMK4_FP_TO_F(pr->z) };
+            float prot[3] = { OMK4_PI, omk4_bam_to_rad(pr->rot_bam) + 0.5f,
+                              (pr->kind == OMK4_PROP_DROPPED_WEAPON) ? (OMK4_PI * 0.5f) : 0.0f };
+            float psc[3] = { sc, sc, sc };
+            omk4_mat4_trs(dp.model, ppos, prot, psc);
+            if (pr->kind == OMK4_PROP_DROPPED_WEAPON) {
+                const Omk4FighterCombatProfile *wp =
+                    omk4_fighter_combat_profile((Omk4FighterId)pr->owner_fighter_id);
+                dp.tint_rgba = wp->weapon_color_rgba;
+            } else {
+                dp.tint_rgba = OMK4_RGBA(235, 225, 200, 255);
+            }
+            for (uint32_t b = 0u; b < game->share2_geo.batch_count; b++) {
+                if (game->share2_geo.batches[b].submesh_idx != sub_id) continue;
+                dp.texture = geo_tex_handle(&game->share2_geo, game->share2_geo.batches[b].tex_page);
+                omk4_renderer_draw_mesh(r, game->share2_geo.batches[b].mesh, &dp);
+            }
+        } else if (game->box_mesh) {
+            float ppos[3] = { OMK4_FP_TO_F(pr->x), OMK4_FP_TO_F(pr->y) + 0.09f, OMK4_FP_TO_F(pr->z) };
+            float prot[3] = { 0.15f, omk4_bam_to_rad(pr->rot_bam) + 0.4f, 0.1f };
+            float psc[3] = { 0.18f, 0.14f, 0.18f };
+            omk4_mat4_trs(dp.model, ppos, prot, psc);
+            dp.tint_rgba = (pr->kind == OMK4_PROP_SKULL) ? OMK4_RGBA(225, 215, 190, 255)
+                                                         : OMK4_RGBA(140, 130, 120, 255);
+            omk4_renderer_draw_mesh(r, game->box_mesh, &dp);
+        }
+    }
+
+    /* Projectiles (3D glowing billboards + cores) */
+    for (uint32_t i = 0u; i < OMK4_SIM_MAX_PROJECTILES; i++) {
+        const Omk4ProjectileSim *pr = &sim->projectiles[i];
+        if (!pr->active) continue;
+        float wpos[3] = { OMK4_FP_TO_F(pr->x), OMK4_FP_TO_F(pr->y), OMK4_FP_TO_F(pr->z) };
+        omk4_renderer_draw_billboard(r, wpos, 0.65f, 0.65f,
+                                     (float)sim->frame * 0.25f, 0u,
+                                     pr->color_rgba, OMK4_BLEND_ADDITIVE);
+        omk4_renderer_draw_billboard(r, wpos, 0.32f, 0.32f,
+                                     -(float)sim->frame * 0.35f, 0u,
+                                     OMK4_RGBA(255, 255, 255, 230), OMK4_BLEND_ADDITIVE);
+    }
+
+    /* Blood / Hit Spark / Elemental Particles */
+    for (uint32_t i = 0u; i < OMK4_SIM_MAX_PARTICLES; i++) {
+        const Omk4ParticleSim *p = &sim->particles[i];
+        if (!p->active) continue;
+        float wpos[3] = { OMK4_FP_TO_F(p->x), OMK4_FP_TO_F(p->y), OMK4_FP_TO_F(p->z) };
+        float sz = OMK4_FP_TO_F(p->size_fp);
+        Omk4BlendMode bm = (p->kind == OMK4_PART_BLOOD || p->kind == OMK4_PART_DUST)
+                               ? OMK4_BLEND_ALPHA : OMK4_BLEND_ADDITIVE;
+        omk4_renderer_draw_billboard(r, wpos, sz, sz, 0.0f, 0u, p->color_rgba, bm);
+    }
+}
+
+/* ---- 2D HUD & Menu Screens ---- */
+
+static void draw_centered_text(Omk4Renderer *r, float cx, float y, float scale,
+                               uint32_t rgba, const char *text)
+{
+    if (!text || !text[0]) return;
+    float w = (float)strlen(text) * 8.0f * scale;
+    /* Drop shadow for crisp readability over 3D arenas */
+    omk4_renderer_draw_text_2d(r, cx - w * 0.5f + 1.5f, y + 1.5f, scale,
+                               OMK4_RGBA(0, 0, 0, 220), text);
+    omk4_renderer_draw_text_2d(r, cx - w * 0.5f, y, scale, rgba, text);
+}
+
+static void draw_menu_backdrop(Omk4Game *game)
+{
+    Omk4Renderer *r = game->renderer;
+    /* Full-bleed edge-to-edge MK4 skull backdrop: crop skbgnd_g.geo#0 to non-black region
+     * (x=0..199 -> u=0..0.775, y=0..209 -> v=0..0.82) so mirrored halves meet with ZERO seam! */
+    omk4_renderer_end_2d(r);
+    omk4_renderer_begin_2d(r, 640.0f, 480.0f, false);
+    if (game->skbgnd_geo.loaded && game->skbgnd_geo.tex_count > 0u && game->skbgnd_geo.textures[0]) {
+        Omk4Rect uv_crop = { 0.0f, 0.0f, 0.775f, 0.815f };
+        Omk4Rect left_dst = { 0.0f, 0.0f, 320.0f, 480.0f };
+        Omk4Rect right_dst = { 320.0f, 0.0f, 320.0f, 480.0f };
+        omk4_renderer_draw_sprite_2d(r, game->skbgnd_geo.textures[0], &uv_crop, left_dst,
+                                     OMK4_RGBA(150, 125, 145, 255),
+                                     false, false, OMK4_BLEND_OPAQUE);
+        omk4_renderer_draw_sprite_2d(r, game->skbgnd_geo.textures[0], &uv_crop, right_dst,
+                                     OMK4_RGBA(150, 125, 145, 255),
+                                     true, false, OMK4_BLEND_OPAQUE);
+    } else {
+        omk4_renderer_draw_rect_2d(r, 0.0f, 0.0f, 640.0f, 480.0f, OMK4_RGBA(16, 10, 20, 255));
+    }
+    omk4_renderer_end_2d(r);
+    omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+    /* Centered full 1:1 MK Dragon Medallion from menu.tga (u,v in 0.496..0.992), cleanly framed
+     * inside the center panel bounds so no blue box edge protrudes! */
+    if (game->menu_bg_tex) {
+        Omk4Rect medallion_uv = { 0.496f, 0.496f, 0.496f, 0.496f };
+        Omk4Rect medallion_dst = { 186.0f, 145.0f, 268.0f, 268.0f };
+        omk4_renderer_draw_rect_2d(r, 170.0f, 142.0f, 300.0f, 274.0f, OMK4_RGBA(10, 6, 14, 210));
+        omk4_renderer_draw_sprite_2d(r, game->menu_bg_tex, &medallion_uv, medallion_dst,
+                                     OMK4_RGBA(180, 205, 245, 125),
+                                     false, false, OMK4_BLEND_ALPHA);
+    }
+}
+
+static void render_rotating_3d_logo(Omk4Game *game, float y_pos, float scale)
+{
+    Omk4GpuGeo *lg = &game->logo_geo;
+    if (!lg->loaded || lg->batch_count == 0u) return;
+
+    Omk4Camera3D cam = omk4_camera_default();
+    cam.eye[0] = 0.0f; cam.eye[1] = 0.9f; cam.eye[2] = 6.2f;
+    cam.target[0] = 0.0f; cam.target[1] = 0.7f; cam.target[2] = 0.0f;
+    omk4_renderer_set_camera(game->renderer, &cam);
+
+    Omk4LightEnv env = omk4_light_env_default();
+    env.ambient[0] = 0.65f; env.ambient[1] = 0.55f; env.ambient[2] = 0.45f;
+    env.dir_intensity = 1.0f;
+    omk4_renderer_set_lighting(game->renderer, &env);
+
+    /* Draw only sub[0] (the central 3D Dragon Medallion emblem), flipped right-side up. */
+    float s = 0.0055f * scale;
+    float m_rx[16], m_ry[16], m_s[16], m_t[16], m1[16], m2[16], model[16];
+    omk4_mat4_rotate_x(m_rx, OMK4_PI);
+    omk4_mat4_rotate_y(m_ry, (float)game->sim.frame * 0.022f);
+    omk4_mat4_scale(m_s, s, s, s);
+    omk4_mat4_translate(m_t, 0.0f, y_pos, 0.0f);
+    omk4_mat4_mul(m1, m_rx, m_s);
+    omk4_mat4_mul(m2, m_ry, m1);
+    omk4_mat4_mul(model, m_t, m2);
+
+    Omk4DrawParams3D dp = omk4_draw_params_default();
+    memcpy(dp.model, model, sizeof(model));
+    dp.lit = true;
+    dp.double_sided = true;
+    dp.tint_rgba = OMK4_RGBA(255, 220, 120, 255);
+    for (uint32_t i = 0u; i < lg->batch_count; i++) {
+        if (lg->batches[i].submesh_idx != 0u) continue;
+        dp.texture = geo_tex_handle(lg, lg->batches[i].tex_page);
+        omk4_renderer_draw_mesh(game->renderer, lg->batches[i].mesh, &dp);
+    }
+}
+
+static void render_fight_hud_2d(Omk4Game *game)
+{
+    const Omk4SimState *sim = &game->sim;
+    Omk4Renderer *r = game->renderer;
+    const Omk4FighterInfo *fi1 = omk4_fighter_by_id((Omk4FighterId)sim->fighters[0].fighter_id);
+    const Omk4FighterInfo *fi2 = omk4_fighter_by_id((Omk4FighterId)sim->fighters[1].fighter_id);
+    const char *n1 = (fi1 && fi1->display_name) ? fi1->display_name : "PLAYER 1";
+    const char *n2 = (fi2 && fi2->display_name) ? fi2->display_name : "PLAYER 2";
+
+    /* Authentic MK4 beveled health bars (top-left P1, top-right P2, timer center) */
+    const float bar_w = 236.0f;
+    const float bar_h = 20.0f;
+    const float bar_y = 24.0f;
+    const float name_scale = (omk4_renderer_get_mode(r) == OMK4_RENDER_CLASSIC_SW) ? 2.0f : 1.55f;
+    const float name_y_off = (omk4_renderer_get_mode(r) == OMK4_RENDER_CLASSIC_SW) ? 2.0f : 4.0f;
+
+    /* P1 Health Bar */
+    float hp1 = (float)sim->fighters[0].health / (float)OMK4_MAX_HEALTH;
+    float dhp1 = (float)sim->fighters[0].display_health / (float)OMK4_MAX_HEALTH;
+    omk4_renderer_draw_rect_2d(r, 22.0f, bar_y - 2.0f, bar_w + 4.0f, bar_h + 4.0f, OMK4_RGBA(225, 190, 60, 255));
+    omk4_renderer_draw_rect_2d(r, 24.0f, bar_y, bar_w, bar_h, OMK4_RGBA(95, 12, 12, 235));
+    if (dhp1 > 0.0f) {
+        omk4_renderer_draw_rect_2d(r, 24.0f, bar_y, bar_w * dhp1, bar_h, OMK4_RGBA(210, 35, 25, 255));
+    }
+    if (hp1 > 0.0f) {
+        omk4_renderer_draw_rect_2d(r, 24.0f, bar_y, bar_w * hp1, bar_h, OMK4_RGBA(35, 185, 65, 255));
+    }
+    omk4_renderer_draw_text_2d(r, 29.0f, bar_y + name_y_off + 1.0f, name_scale, OMK4_RGBA(0, 0, 0, 220), n1);
+    omk4_renderer_draw_text_2d(r, 28.0f, bar_y + name_y_off, name_scale, OMK4_RGBA(255, 245, 200, 255), n1);
+
+    /* P1 Run / Stamina Bar */
+    float st1 = (float)sim->fighters[0].stamina / (float)OMK4_MAX_STAMINA;
+    omk4_renderer_draw_rect_2d(r, 24.0f, bar_y + bar_h + 4.0f, 140.0f, 7.0f, OMK4_RGBA(25, 25, 30, 220));
+    omk4_renderer_draw_rect_2d(r, 25.0f, bar_y + bar_h + 5.0f, 138.0f * st1, 5.0f, OMK4_RGBA(240, 205, 40, 255));
+
+    /* P1 Round Win Medallions */
+    for (int32_t w = 0; w < sim->options.rounds_to_win; w++) {
+        uint32_t col = (w < sim->fighters[0].rounds_won)
+                           ? OMK4_RGBA(255, 210, 45, 255)
+                           : OMK4_RGBA(70, 65, 60, 180);
+        omk4_renderer_draw_rect_2d(r, 174.0f + (float)w * 16.0f, bar_y + bar_h + 4.0f, 11.0f, 11.0f, col);
+    }
+
+    /* P2 Health Bar (mirrored right-to-left drain) */
+    float hp2 = (float)sim->fighters[1].health / (float)OMK4_MAX_HEALTH;
+    float dhp2 = (float)sim->fighters[1].display_health / (float)OMK4_MAX_HEALTH;
+    float p2_x = 640.0f - 24.0f - bar_w;
+    omk4_renderer_draw_rect_2d(r, p2_x - 2.0f, bar_y - 2.0f, bar_w + 4.0f, bar_h + 4.0f, OMK4_RGBA(225, 190, 60, 255));
+    omk4_renderer_draw_rect_2d(r, p2_x, bar_y, bar_w, bar_h, OMK4_RGBA(95, 12, 12, 235));
+    if (dhp2 > 0.0f) {
+        float dw = bar_w * dhp2;
+        omk4_renderer_draw_rect_2d(r, p2_x + (bar_w - dw), bar_y, dw, bar_h, OMK4_RGBA(210, 35, 25, 255));
+    }
+    if (hp2 > 0.0f) {
+        float hw = bar_w * hp2;
+        omk4_renderer_draw_rect_2d(r, p2_x + (bar_w - hw), bar_y, hw, bar_h, OMK4_RGBA(35, 185, 65, 255));
+    }
+    float n2_w = (float)strlen(n2) * 8.0f * name_scale;
+    omk4_renderer_draw_text_2d(r, p2_x + bar_w - n2_w - 3.0f, bar_y + name_y_off + 1.0f, name_scale,
+                               OMK4_RGBA(0, 0, 0, 220), n2);
+    omk4_renderer_draw_text_2d(r, p2_x + bar_w - n2_w - 4.0f, bar_y + name_y_off, name_scale,
+                               OMK4_RGBA(255, 245, 200, 255), n2);
+
+    /* P2 Run / Stamina Bar */
+    float st2 = (float)sim->fighters[1].stamina / (float)OMK4_MAX_STAMINA;
+    float st2_w = 138.0f * st2;
+    omk4_renderer_draw_rect_2d(r, 640.0f - 24.0f - 140.0f, bar_y + bar_h + 4.0f, 140.0f, 7.0f, OMK4_RGBA(25, 25, 30, 220));
+    omk4_renderer_draw_rect_2d(r, 640.0f - 25.0f - st2_w, bar_y + bar_h + 5.0f, st2_w, 5.0f, OMK4_RGBA(240, 205, 40, 255));
+
+    /* P2 Round Win Medallions */
+    for (int32_t w = 0; w < sim->options.rounds_to_win; w++) {
+        uint32_t col = (w < sim->fighters[1].rounds_won)
+                           ? OMK4_RGBA(255, 210, 45, 255)
+                           : OMK4_RGBA(70, 65, 60, 180);
+        omk4_renderer_draw_rect_2d(r, 640.0f - 185.0f - (float)w * 16.0f, bar_y + bar_h + 4.0f, 11.0f, 11.0f, col);
+    }
+
+    /* Center 99s Timer Box */
+    omk4_renderer_draw_rect_2d(r, 292.0f, 16.0f, 56.0f, 34.0f, OMK4_RGBA(18, 12, 20, 235));
+    omk4_renderer_draw_rect_2d(r, 294.0f, 18.0f, 52.0f, 30.0f, OMK4_RGBA(165, 30, 25, 210));
+    char tbuf[16];
+    if (sim->mode == OMK4_MODE_PRACTICE || sim->options.round_time_sec == 0) {
+        snprintf(tbuf, sizeof(tbuf), "INF");
+    } else {
+        snprintf(tbuf, sizeof(tbuf), "%02d", sim->round_timer_sec);
+    }
+    draw_centered_text(r, 320.0f, 23.0f, 2.4f, OMK4_RGBA(255, 230, 80, 255), tbuf);
+
+    /* Combo Callouts (left for P1's combo, right for P2's combo) */
+    for (int32_t s = 0; s < 2; s++) {
+        const Omk4FighterSim *f = &sim->fighters[s];
+        if (f->combo_banner_timer > 0 && f->combo_hits >= 2) {
+            char cbuf[64];
+            int pct = (int)((f->combo_damage * 100) / OMK4_MAX_HEALTH);
+            snprintf(cbuf, sizeof(cbuf), "%d HITS  %d%% DMG", f->combo_hits, pct);
+            float cx = (s == 0) ? 110.0f : 530.0f;
+            draw_centered_text(r, cx, 78.0f, 1.5f, OMK4_RGBA(255, 210, 40, 255), cbuf);
+        }
+        if (f->weapon_drawn) {
+            const Omk4FighterCombatProfile *wp = omk4_fighter_combat_profile((Omk4FighterId)f->fighter_id);
+            float wx = (s == 0) ? 26.0f : 500.0f;
+            omk4_renderer_draw_text_2d(r, wx, 58.0f, 1.1f, wp->weapon_color_rgba, wp->weapon_name);
+        }
+    }
+
+    /* Stage name & mode footer */
+    const Omk4StageInfo *si = omk4_stage_by_id((Omk4StageId)sim->selected_stage);
+    if (si && si->display_name) {
+        float st_scale = (omk4_renderer_get_mode(r) == OMK4_RENDER_CLASSIC_SW) ? 2.0f : 1.35f;
+        draw_centered_text(r, 320.0f, 454.0f, st_scale, OMK4_RGBA(225, 210, 175, 225), si->display_name);
+    }
+    if (sim->mode == OMK4_MODE_ATTRACT) {
+        draw_centered_text(r, 320.0f, 434.0f, 1.6f, OMK4_RGBA(255, 215, 60, 255),
+                           "DEMO MODE - PRESS ANY BUTTON");
+    } else if (sim->mode == OMK4_MODE_PRACTICE) {
+        static const char *const k_dummy_names[OMK4_DUMMY_MODE_COUNT] = {
+            "STAND", "CROUCH", "BLOCK ALL", "JUMP", "CPU"
+        };
+        char pbuf[96];
+        snprintf(pbuf, sizeof(pbuf), "PRACTICE | DUMMY: %s (SELECT TO CYCLE)",
+                 k_dummy_names[sim->options.practice_dummy % OMK4_DUMMY_MODE_COUNT]);
+        draw_centered_text(r, 320.0f, 438.0f, 1.1f, OMK4_RGBA(140, 235, 255, 230), pbuf);
+    }
+
+    /* Dramatic Center Announcer Banner */
+    char announce[96];
+    omk4_sim_announce_text(sim, announce, sizeof(announce));
+    if (announce[0]) {
+        uint32_t col = (sim->announce_banner_id == 4 || sim->announce_banner_id == 3)
+                           ? OMK4_RGBA(240, 35, 25, 255)
+                           : OMK4_RGBA(255, 215, 50, 255);
+        omk4_renderer_draw_rect_2d(r, 90.0f, 182.0f, 460.0f, 54.0f, OMK4_RGBA(10, 4, 8, 175));
+        draw_centered_text(r, 320.0f, 196.0f, 2.8f, col, announce);
+    }
+}
+
+static void render_char_select_screen(Omk4Game *game)
+{
+    const Omk4SimState *sim = &game->sim;
+    Omk4Renderer *r = game->renderer;
+
+    /* 3D live fighter previews flanking the portrait grid */
+    Omk4Camera3D cam = omk4_camera_default();
+    cam.eye[0] = 0.0f; cam.eye[1] = 1.45f; cam.eye[2] = 5.2f;
+    cam.target[0] = 0.0f; cam.target[1] = 1.0f; cam.target[2] = 0.0f;
+    omk4_renderer_set_camera(r, &cam);
+    Omk4LightEnv env = omk4_light_env_default();
+    env.ambient[0] = 0.55f; env.ambient[1] = 0.52f; env.ambient[2] = 0.58f;
+    omk4_renderer_set_lighting(r, &env);
+
+    float p1_pos[3] = { -2.15f, 0.05f, 0.2f };
+    float p2_pos[3] = {  2.15f, 0.05f, 0.2f };
+    float spin = (float)sim->frame * 0.025f;
+    render_fighter_3d(game, sim->cs_cursor[0], sim->cs_costume[0], NULL, p1_pos, 0.35f + spin, 0.95f, false);
+    if (sim->mode != OMK4_MODE_ARCADE) {
+        render_fighter_3d(game, sim->cs_cursor[1], sim->cs_costume[1], NULL, p2_pos, -0.35f - spin, 0.95f, false);
+    }
+
+    omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+    /* Semi-transparent top/bottom plates so 3D previews shine through */
+    omk4_renderer_draw_rect_2d(r, 0.0f, 0.0f, 640.0f, 64.0f, OMK4_RGBA(12, 6, 14, 215));
+    draw_centered_text(r, 320.0f, 16.0f, 2.4f, OMK4_RGBA(255, 205, 45, 255),
+                       sim->cs_stage_select ? "CHOOSE YOUR ARENA" : "CHOOSE YOUR FIGHTER");
+
+    int32_t count = sim->cs_secrets_unlocked ? (int32_t)OMK4_FIGHTER_COUNT : 15;
+    const int cols = 5;
+    const float cell_w = 64.0f;
+    const float cell_h = 68.0f;
+    const float gap = 6.0f;
+    const float grid_x = 320.0f - (cols * (cell_w + gap) - gap) * 0.5f;
+    const float grid_y = 82.0f;
+
+    static const char *const k_short_names[OMK4_FIGHTER_COUNT] = {
+        "KAI", "RAIDEN", "SHINNOK", "LIU KANG", "REPTILE",
+        "SCORPION", "JAX", "REIKO", "CAGE", "JAREK",
+        "TANYA", "FUJIN", "SUB-ZERO", "QUAN CHI", "SONYA",
+        "GORO", "NOOB", "MEAT"
+    };
+
+    for (int32_t i = 0; i < count; i++) {
+        int col = i % cols;
+        int row = i / cols;
+        float x = grid_x + (float)col * (cell_w + gap);
+        float y = grid_y + (float)row * (cell_h + gap);
+
+        bool p1_here = (sim->cs_cursor[0] == i);
+        bool p2_here = (sim->mode != OMK4_MODE_ARCADE && sim->cs_cursor[1] == i);
+
+        uint32_t border = OMK4_RGBA(90, 80, 75, 220);
+        if (p1_here && p2_here) border = OMK4_RGBA(255, 230, 50, 255);
+        else if (p1_here) border = OMK4_RGBA(60, 240, 80, 255);
+        else if (p2_here) border = OMK4_RGBA(245, 65, 65, 255);
+
+        omk4_renderer_draw_rect_2d(r, x - 2.0f, y - 2.0f, cell_w + 4.0f, cell_h + 4.0f, border);
+        omk4_renderer_draw_rect_2d(r, x, y, cell_w, cell_h, OMK4_RGBA(24, 18, 28, 235));
+
+        /* Render real vs_*_ge.geo portrait texture if available in FILESYS.DAT! */
+        Omk4GpuGeo *pg = ensure_portrait_geo(game, i);
+        if (pg && pg->loaded && pg->tex_count > 0u && pg->textures[0]) {
+            Omk4Rect dst = { x + 2.0f, y + 2.0f, cell_w - 4.0f, cell_h - 16.0f };
+            omk4_renderer_draw_sprite_2d(r, pg->textures[0], NULL, dst,
+                                         OMK4_RGBA(255, 255, 255, 255),
+                                         false, false, OMK4_BLEND_OPAQUE);
+        } else {
+            const Omk4FighterCombatProfile *pr = omk4_fighter_combat_profile((Omk4FighterId)i);
+            omk4_renderer_draw_rect_2d(r, x + 4.0f, y + 4.0f, cell_w - 8.0f, cell_h - 20.0f, pr->accent_rgba);
+        }
+
+        const char *label = (i >= 0 && i < (int32_t)OMK4_FIGHTER_COUNT) ? k_short_names[i] : "MK4";
+        draw_centered_text(r, x + cell_w * 0.5f, y + cell_h - 12.0f, 0.90f,
+                           OMK4_RGBA(255, 240, 200, 255), label);
+
+        if (p1_here) {
+            omk4_renderer_draw_text_2d(r, x + 3.0f, y + 3.0f, 1.1f, OMK4_RGBA(80, 255, 95, 255),
+                                       sim->cs_confirmed[0] ? "1*" : "P1");
+        }
+        if (p2_here) {
+            omk4_renderer_draw_text_2d(r, x + cell_w - 19.0f, y + 3.0f, 1.1f, OMK4_RGBA(255, 85, 85, 255),
+                                       sim->cs_confirmed[1] ? "2*" : "P2");
+        }
+    }
+
+    /* Fighter Name & Weapon Plaques */
+    const Omk4FighterInfo *f1 = omk4_fighter_by_id((Omk4FighterId)sim->cs_cursor[0]);
+    const Omk4FighterCombatProfile *pr1 = omk4_fighter_combat_profile((Omk4FighterId)sim->cs_cursor[0]);
+    omk4_renderer_draw_rect_2d(r, 12.0f, 366.0f, 165.0f, 52.0f, OMK4_RGBA(12, 16, 12, 225));
+    omk4_renderer_draw_text_2d(r, 20.0f, 374.0f, 1.5f, OMK4_RGBA(95, 255, 115, 255),
+                               (f1 && f1->display_name) ? f1->display_name : "P1");
+    omk4_renderer_draw_text_2d(r, 20.0f, 396.0f, 1.0f, OMK4_RGBA(225, 210, 175, 235), pr1->weapon_name);
+
+    if (sim->mode != OMK4_MODE_ARCADE) {
+        const Omk4FighterInfo *f2 = omk4_fighter_by_id((Omk4FighterId)sim->cs_cursor[1]);
+        const Omk4FighterCombatProfile *pr2 = omk4_fighter_combat_profile((Omk4FighterId)sim->cs_cursor[1]);
+        omk4_renderer_draw_rect_2d(r, 463.0f, 366.0f, 165.0f, 52.0f, OMK4_RGBA(18, 10, 12, 225));
+        omk4_renderer_draw_text_2d(r, 471.0f, 374.0f, 1.5f, OMK4_RGBA(255, 95, 95, 255),
+                                   (f2 && f2->display_name) ? f2->display_name : "P2");
+        omk4_renderer_draw_text_2d(r, 471.0f, 396.0f, 1.0f, OMK4_RGBA(225, 210, 175, 235), pr2->weapon_name);
+    }
+
+    if (sim->cs_stage_select) {
+        const Omk4StageInfo *si = omk4_stage_by_id((Omk4StageId)sim->selected_stage);
+        omk4_renderer_draw_rect_2d(r, 150.0f, 358.0f, 340.0f, 60.0f, OMK4_RGBA(24, 10, 14, 240));
+        draw_centered_text(r, 320.0f, 368.0f, 1.3f, OMK4_RGBA(255, 205, 65, 255), "ARENA SELECT (< / >)");
+        draw_centered_text(r, 320.0f, 390.0f, 1.8f, OMK4_RGBA(255, 255, 255, 255),
+                           (si && si->display_name) ? si->display_name : "THE TOMB");
+    }
+
+    draw_centered_text(r, 320.0f, 446.0f, 1.05f, OMK4_RGBA(215, 200, 165, 220),
+                       "HP/START: CONFIRM   RUN: COSTUME   BLK: HIDDEN KOMBATANTS");
+    omk4_renderer_end_2d(r);
+}
+
+static void render_frame(Omk4Game *game)
+{
+    Omk4Renderer *r = game->renderer;
+    const Omk4SimState *sim = &game->sim;
+    if (!r) return;
+
+    float darken = (sim->screen == OMK4_SCREEN_FIGHT) ? OMK4_FP_TO_F(sim->sky_darken_fp) : 0.0f;
+    float bg_r = 0.06f * (1.0f - 0.8f * darken);
+    float bg_g = 0.04f * (1.0f - 0.8f * darken);
+    float bg_b = 0.09f * (1.0f - 0.8f * darken);
+    omk4_renderer_begin_frame(r, bg_r, bg_g, bg_b, 1.0f);
+
+    switch ((Omk4Screen)sim->screen) {
+    case OMK4_SCREEN_BOOT_MOVIE:
+    case OMK4_SCREEN_ENDING:
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        if (game->ecm_open && game->movie_tex) {
+            Omk4Rect dst = { 0.0f, 0.0f, 640.0f, 480.0f };
+            omk4_renderer_draw_sprite_2d(r, game->movie_tex, NULL, dst,
+                                         OMK4_RGBA(255, 255, 255, 255),
+                                         false, false, OMK4_BLEND_OPAQUE);
+        } else {
+            draw_menu_backdrop(game);
+            draw_centered_text(r, 320.0f, 210.0f, 2.2f, OMK4_RGBA(255, 205, 55, 255),
+                               sim->movie_filename[0] ? sim->movie_filename : "OPENMK4");
+        }
+        if (sim->screen == OMK4_SCREEN_ENDING) {
+            draw_centered_text(r, 320.0f, 24.0f, 2.0f, OMK4_RGBA(255, 215, 50, 255),
+                               "CHAMPION OF MORTAL KOMBAT");
+        }
+        draw_centered_text(r, 320.0f, 452.0f, 1.1f, OMK4_RGBA(210, 210, 210, 180),
+                           "PRESS START / ENTER TO SKIP");
+        omk4_renderer_end_2d(r);
+        break;
+
+    case OMK4_SCREEN_ATTRACT:
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        draw_menu_backdrop(game);
+        omk4_renderer_end_2d(r);
+        render_rotating_3d_logo(game, 0.35f, 1.15f);
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        draw_centered_text(r, 320.0f, 42.0f, 3.0f, OMK4_RGBA(255, 195, 40, 255), "MORTAL KOMBAT 4");
+        draw_centered_text(r, 320.0f, 84.0f, 1.3f, OMK4_RGBA(220, 75, 45, 255), "OPENMK4 64-BIT ENGINE");
+        if (((sim->frame / 25u) & 1u) == 0u) {
+            draw_centered_text(r, 320.0f, 392.0f, 2.0f, OMK4_RGBA(255, 235, 130, 255),
+                               "PRESS START TO BEGIN");
+        }
+        draw_centered_text(r, 320.0f, 444.0f, 1.0f, OMK4_RGBA(190, 180, 170, 200),
+                           "REAL CD ASSETS  |  SDL3 + OPENGL 3.3  |  UDP ROLLBACK NETCODE");
+        omk4_renderer_end_2d(r);
+        break;
+
+    case OMK4_SCREEN_MAIN_MENU: {
+        static const char *const k_items[7] = {
+            "ARCADE", "2P VERSUS", "PRACTICE", "ONLINE ROLLBACK",
+            "OPTIONS", "MOVIE THEATER", "EXIT GAME"
+        };
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        draw_menu_backdrop(game);
+        draw_centered_text(r, 320.0f, 42.0f, 3.0f, OMK4_RGBA(255, 195, 40, 255), "MORTAL KOMBAT 4");
+        draw_centered_text(r, 320.0f, 84.0f, 1.25f, OMK4_RGBA(225, 85, 55, 255), "OPENMK4 64-BIT ENGINE");
+        /* Subtle gold border framing the center menu panel */
+        omk4_renderer_draw_rect_2d(r, 168.0f, 140.0f, 304.0f, 2.0f, OMK4_RGBA(205, 165, 55, 200));
+        omk4_renderer_draw_rect_2d(r, 168.0f, 416.0f, 304.0f, 2.0f, OMK4_RGBA(205, 165, 55, 200));
+        for (int i = 0; i < 7; i++) {
+            bool sel = (sim->main_menu_cursor == i);
+            float y = 160.0f + (float)i * 35.0f;
+            if (sel) {
+                omk4_renderer_draw_rect_2d(r, 182.0f, y - 5.0f, 276.0f, 28.0f, OMK4_RGBA(165, 28, 22, 225));
+            }
+            draw_centered_text(r, 320.0f, y, sel ? 1.9f : 1.6f,
+                               sel ? OMK4_RGBA(255, 230, 75, 255) : OMK4_RGBA(230, 222, 212, 245),
+                               k_items[i]);
+        }
+        draw_centered_text(r, 320.0f, 444.0f, 1.05f, OMK4_RGBA(215, 205, 180, 225),
+                           "UP/DOWN: CHOOSE   ENTER/HP: SELECT   F5: CLASSIC/ENHANCED");
+        omk4_renderer_end_2d(r);
+        break;
+    }
+
+    case OMK4_SCREEN_CHAR_SELECT:
+        render_char_select_screen(game);
+        break;
+
+    case OMK4_SCREEN_TOWER: {
+        static const char *const k_tiers[3] = { "NOVICE", "WARRIOR", "MASTER" };
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        draw_menu_backdrop(game);
+        draw_centered_text(r, 320.0f, 26.0f, 2.4f, OMK4_RGBA(255, 205, 45, 255), "KOMBAT TOWER");
+        char tbuf[64];
+        snprintf(tbuf, sizeof(tbuf), "DESTINY: %s   |   SCORE: %d",
+                 k_tiers[sim->tower_tier % 3], sim->arcade_score);
+        draw_centered_text(r, 320.0f, 64.0f, 1.3f, OMK4_RGBA(230, 120, 65, 255), tbuf);
+
+        for (int32_t i = (int32_t)OMK4_SIM_TOWER_STAGES - 1; i >= 0; i--) {
+            float y = 104.0f + (float)((int32_t)OMK4_SIM_TOWER_STAGES - 1 - i) * 46.0f;
+            bool cur = (i == sim->tower_index);
+            bool done = (i < sim->tower_index);
+            uint32_t bg = cur ? OMK4_RGBA(175, 35, 25, 235)
+                        : (done ? OMK4_RGBA(35, 65, 35, 190) : OMK4_RGBA(26, 20, 32, 215));
+            omk4_renderer_draw_rect_2d(r, 170.0f, y, 300.0f, 38.0f, bg);
+            const Omk4FighterInfo *fi = omk4_fighter_by_id((Omk4FighterId)sim->tower_opponents[i]);
+            char row[64];
+            snprintf(row, sizeof(row), "%d. %s%s", i + 1,
+                     (fi && fi->display_name) ? fi->display_name : "OPPONENT",
+                     done ? "  [DEFEATED]" : (cur ? "  <-- NEXT" : ""));
+            draw_centered_text(r, 320.0f, y + 11.0f, 1.4f,
+                               cur ? OMK4_RGBA(255, 235, 80, 255) : OMK4_RGBA(230, 220, 210, 235),
+                               row);
+        }
+        draw_centered_text(r, 320.0f, 442.0f, 1.1f, OMK4_RGBA(220, 210, 180, 220),
+                           "PRESS START TO FIGHT");
+        omk4_renderer_end_2d(r);
+        break;
+    }
+
+    case OMK4_SCREEN_VS_SCREEN: {
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        draw_menu_backdrop(game);
+        Omk4GpuGeo *p1g = ensure_portrait_geo(game, sim->cs_cursor[0]);
+        int32_t p2_id = (sim->mode == OMK4_MODE_ARCADE)
+                            ? sim->tower_opponents[sim->tower_index]
+                            : sim->cs_cursor[1];
+        Omk4GpuGeo *p2g = ensure_portrait_geo(game, p2_id);
+        if (p1g && p1g->loaded && p1g->tex_count > 0u) {
+            Omk4Rect d1 = { 40.0f, 90.0f, 210.0f, 240.0f };
+            omk4_renderer_draw_sprite_2d(r, p1g->textures[0], NULL, d1,
+                                         OMK4_RGBA(255, 255, 255, 255), false, false, OMK4_BLEND_OPAQUE);
+        }
+        if (p2g && p2g->loaded && p2g->tex_count > 0u) {
+            Omk4Rect d2 = { 390.0f, 90.0f, 210.0f, 240.0f };
+            omk4_renderer_draw_sprite_2d(r, p2g->textures[0], NULL, d2,
+                                         OMK4_RGBA(255, 255, 255, 255), true, false, OMK4_BLEND_OPAQUE);
+        }
+        draw_centered_text(r, 320.0f, 180.0f, 4.0f, OMK4_RGBA(255, 195, 35, 255), "VS");
+        const Omk4FighterInfo *fi1 = omk4_fighter_by_id((Omk4FighterId)sim->cs_cursor[0]);
+        const Omk4FighterInfo *fi2 = omk4_fighter_by_id((Omk4FighterId)p2_id);
+        draw_centered_text(r, 145.0f, 344.0f, 1.8f, OMK4_RGBA(255, 240, 190, 255),
+                           (fi1 && fi1->display_name) ? fi1->display_name : "P1");
+        draw_centered_text(r, 495.0f, 344.0f, 1.8f, OMK4_RGBA(255, 240, 190, 255),
+                           (fi2 && fi2->display_name) ? fi2->display_name : "P2");
+
+        /* Kombat Kodes 6-box bar */
+        draw_centered_text(r, 320.0f, 386.0f, 1.1f, OMK4_RGBA(210, 195, 160, 220), "KOMBAT KODES");
+        for (int k = 0; k < (int)OMK4_SIM_KOMBAT_KODE_SLOTS; k++) {
+            float kx = 188.0f + (float)k * 44.0f;
+            omk4_renderer_draw_rect_2d(r, kx, 404.0f, 36.0f, 36.0f, OMK4_RGBA(28, 18, 34, 240));
+            char kb[8];
+            snprintf(kb, sizeof(kb), "%d", sim->kombat_kodes[k]);
+            draw_centered_text(r, kx + 18.0f, 413.0f, 1.8f, OMK4_RGBA(255, 220, 60, 255), kb);
+        }
+        omk4_renderer_end_2d(r);
+        break;
+    }
+
+    case OMK4_SCREEN_FIGHT:
+        render_fight_scene_3d(game);
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        render_fight_hud_2d(game);
+        omk4_renderer_end_2d(r);
+        break;
+
+    case OMK4_SCREEN_PAUSE:
+        render_fight_scene_3d(game);
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        render_fight_hud_2d(game);
+        omk4_renderer_draw_rect_2d(r, 0.0f, 0.0f, 640.0f, 480.0f, OMK4_RGBA(6, 4, 10, 165));
+        if (sim->pause_show_movelist) {
+            const Omk4FighterInfo *fi = omk4_fighter_by_id((Omk4FighterId)sim->fighters[0].fighter_id);
+            const Omk4FighterCombatProfile *pr = omk4_fighter_combat_profile((Omk4FighterId)sim->fighters[0].fighter_id);
+            omk4_renderer_draw_rect_2d(r, 90.0f, 84.0f, 460.0f, 310.0f, OMK4_RGBA(16, 10, 20, 240));
+            draw_centered_text(r, 320.0f, 102.0f, 2.0f, OMK4_RGBA(255, 205, 50, 255),
+                               (fi && fi->display_name) ? fi->display_name : "MOVES LIST");
+            char line[96];
+            snprintf(line, sizeof(line), "%s : %s", pr->specials[0].name, pr->specials[0].cmd_hint);
+            draw_centered_text(r, 320.0f, 152.0f, 1.4f, OMK4_RGBA(255, 240, 200, 255), line);
+            snprintf(line, sizeof(line), "%s : %s", pr->specials[1].name, pr->specials[1].cmd_hint);
+            draw_centered_text(r, 320.0f, 184.0f, 1.4f, OMK4_RGBA(255, 240, 200, 255), line);
+            snprintf(line, sizeof(line), "WEAPON (%s) : WEAPON KEY", pr->weapon_name);
+            draw_centered_text(r, 320.0f, 216.0f, 1.4f, pr->weapon_color_rgba, line);
+            snprintf(line, sizeof(line), "FATALITY (%s) : BLK+HP / THROW", pr->fatality.name);
+            draw_centered_text(r, 320.0f, 248.0f, 1.4f, OMK4_RGBA(255, 80, 60, 255), line);
+            draw_centered_text(r, 320.0f, 290.0f, 1.2f, OMK4_RGBA(200, 210, 230, 235),
+                               "UPPERCUT: D+HP  |  SWEEP: B+LK  |  SIDESTEP: RUN+UP/DOWN");
+            draw_centered_text(r, 320.0f, 354.0f, 1.2f, OMK4_RGBA(255, 210, 80, 235),
+                               "PRESS START OR SELECT TO CLOSE");
+        } else {
+            static const char *const k_pause[5] = {
+                "CONTINUE MATCH", "MOVES LIST", "OPTIONS", "CHARACTER SELECT", "MAIN MENU"
+            };
+            omk4_renderer_draw_rect_2d(r, 170.0f, 120.0f, 300.0f, 240.0f, OMK4_RGBA(16, 10, 20, 235));
+            draw_centered_text(r, 320.0f, 136.0f, 2.2f, OMK4_RGBA(255, 205, 50, 255), "PAUSED");
+            for (int i = 0; i < 5; i++) {
+                bool sel = (sim->pause_cursor == i);
+                float y = 186.0f + (float)i * 32.0f;
+                if (sel) omk4_renderer_draw_rect_2d(r, 184.0f, y - 4.0f, 272.0f, 26.0f, OMK4_RGBA(165, 30, 25, 220));
+                draw_centered_text(r, 320.0f, y, 1.5f,
+                                   sel ? OMK4_RGBA(255, 235, 80, 255) : OMK4_RGBA(225, 215, 205, 235),
+                                   k_pause[i]);
+            }
+        }
+        omk4_renderer_end_2d(r);
+        break;
+
+    case OMK4_SCREEN_OPTIONS: {
+        static const char *const k_vmodes[3] = { "CLASSIC 4:3 (320x240)", "GLIDE 4:3 (640x480)", "ENHANCED 16:9 HD" };
+        static const char *const k_diffs[6] = { "VERY EASY", "EASY", "MEDIUM", "HARD", "VERY HARD", "ULTIMATE" };
+        char rows[10][64];
+        snprintf(rows[0], sizeof(rows[0]), "VIDEO MODE: %s", k_vmodes[sim->options.video_mode % 3]);
+        snprintf(rows[1], sizeof(rows[1]), "SCANLINES: %s", sim->options.scanlines ? "ON" : "OFF");
+        snprintf(rows[2], sizeof(rows[2]), "SFX VOLUME: %d%%", sim->options.sfx_volume);
+        snprintf(rows[3], sizeof(rows[3]), "MUSIC VOLUME: %d%%", sim->options.music_volume);
+        snprintf(rows[4], sizeof(rows[4]), "CPU DIFFICULTY: %s", k_diffs[sim->options.difficulty % 6]);
+        snprintf(rows[5], sizeof(rows[5]), "ROUND TIMER: %s", sim->options.round_time_sec == 0 ? "INFINITE" : (sim->options.round_time_sec == 60 ? "60s" : "99s"));
+        snprintf(rows[6], sizeof(rows[6]), "NET INPUT DELAY: %d FRAMES", sim->options.net_input_delay);
+        snprintf(rows[7], sizeof(rows[7]), "REBIND P1 CONTROLS (PRESS ENTER)");
+        snprintf(rows[8], sizeof(rows[8]), "REBIND P2 CONTROLS (PRESS ENTER)");
+        snprintf(rows[9], sizeof(rows[9]), "RETURN");
+
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        draw_menu_backdrop(game);
+        draw_centered_text(r, 320.0f, 28.0f, 2.4f, OMK4_RGBA(255, 205, 45, 255), "OPTIONS & CONTROLS");
+        omk4_renderer_draw_rect_2d(r, 70.0f, 76.0f, 500.0f, 356.0f, OMK4_RGBA(12, 8, 16, 215));
+        for (int i = 0; i < 10; i++) {
+            bool sel = (sim->options_cursor == i);
+            float y = 92.0f + (float)i * 33.0f;
+            if (sel) omk4_renderer_draw_rect_2d(r, 82.0f, y - 4.0f, 476.0f, 26.0f, OMK4_RGBA(160, 32, 24, 220));
+            draw_centered_text(r, 320.0f, y, 1.35f,
+                               sel ? OMK4_RGBA(255, 235, 80, 255) : OMK4_RGBA(225, 215, 205, 235),
+                               rows[i]);
+        }
+        int rb_p = 0;
+        Omk4ActionSlot rb_slot = OMK4_ACTION_UP;
+        if (game->input && omk4_input_is_rebinding(game->input, &rb_p, &rb_slot)) {
+            char rb[96];
+            snprintf(rb, sizeof(rb), "PRESS ANY KEY/BUTTON FOR P%d %s (ESC CANCELS)",
+                     rb_p + 1, omk4_input_action_name(rb_slot));
+            omk4_renderer_draw_rect_2d(r, 60.0f, 438.0f, 520.0f, 28.0f, OMK4_RGBA(185, 40, 30, 245));
+            draw_centered_text(r, 320.0f, 446.0f, 1.15f, OMK4_RGBA(255, 255, 255, 255), rb);
+        }
+        omk4_renderer_end_2d(r);
+        break;
+    }
+
+    case OMK4_SCREEN_ONLINE_LOBBY: {
+        char items[4][64];
+        snprintf(items[0], sizeof(items[0]), "HOST UDP ROLLBACK MATCH (PORT %u)", (unsigned)game->cfg.net.port);
+        snprintf(items[1], sizeof(items[1]), "JOIN LOCAL / REMOTE HOST");
+        snprintf(items[2], sizeof(items[2]), "INPUT DELAY: %d FRAMES (< / >)", sim->options.net_input_delay);
+        snprintf(items[3], sizeof(items[3]), "BACK TO MAIN MENU");
+
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        draw_menu_backdrop(game);
+        draw_centered_text(r, 320.0f, 36.0f, 2.3f, OMK4_RGBA(255, 205, 45, 255), "ONLINE ROLLBACK NETPLAY");
+        omk4_renderer_draw_rect_2d(r, 80.0f, 110.0f, 480.0f, 260.0f, OMK4_RGBA(12, 8, 18, 220));
+        for (int i = 0; i < 4; i++) {
+            bool sel = (sim->online_cursor == i);
+            float y = 140.0f + (float)i * 46.0f;
+            if (sel) omk4_renderer_draw_rect_2d(r, 96.0f, y - 6.0f, 448.0f, 30.0f, OMK4_RGBA(160, 30, 24, 225));
+            draw_centered_text(r, 320.0f, y, 1.4f,
+                               sel ? OMK4_RGBA(255, 235, 80, 255) : OMK4_RGBA(225, 215, 205, 235),
+                               items[i]);
+        }
+        const char *st = game->net ? omk4_net_status(game->net)
+                                   : "CLI: --net-host <port>  OR  --net-join <host:port> --net-delay <N>";
+        draw_centered_text(r, 320.0f, 408.0f, 1.05f, OMK4_RGBA(140, 230, 255, 235), st);
+        omk4_renderer_end_2d(r);
+        break;
+    }
+
+    case OMK4_SCREEN_MOVIE_THEATER: {
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        if (sim->movie_playing && game->ecm_open && game->movie_tex) {
+            Omk4Rect dst = { 0.0f, 0.0f, 640.0f, 480.0f };
+            omk4_renderer_draw_sprite_2d(r, game->movie_tex, NULL, dst,
+                                         OMK4_RGBA(255, 255, 255, 255), false, false, OMK4_BLEND_OPAQUE);
+            draw_centered_text(r, 320.0f, 452.0f, 1.1f, OMK4_RGBA(240, 230, 180, 210),
+                               "PRESS START / SELECT TO STOP MOVIE");
+        } else {
+            draw_menu_backdrop(game);
+            draw_centered_text(r, 320.0f, 26.0f, 2.3f, OMK4_RGBA(255, 205, 45, 255), "ECM MOVIE THEATER");
+            uint32_t mcnt = 0u;
+            const Omk4MovieEntry *cat = omk4_movie_catalog(&mcnt);
+            omk4_renderer_draw_rect_2d(r, 90.0f, 76.0f, 460.0f, 344.0f, OMK4_RGBA(12, 8, 16, 215));
+            int32_t page_start = (sim->theater_cursor / 10) * 10;
+            for (int32_t i = 0; i < 10 && (uint32_t)(page_start + i) < mcnt; i++) {
+                int32_t idx = page_start + i;
+                bool sel = (idx == sim->theater_cursor);
+                float y = 92.0f + (float)i * 32.0f;
+                if (sel) omk4_renderer_draw_rect_2d(r, 102.0f, y - 4.0f, 436.0f, 25.0f, OMK4_RGBA(160, 32, 24, 220));
+                char row[80];
+                snprintf(row, sizeof(row), "[%s] %s (%s)", cat[idx].category, cat[idx].title, cat[idx].filename);
+                draw_centered_text(r, 320.0f, y, 1.2f,
+                                   sel ? OMK4_RGBA(255, 235, 80, 255) : OMK4_RGBA(225, 215, 205, 235),
+                                   row);
+            }
+            draw_centered_text(r, 320.0f, 442.0f, 1.05f, OMK4_RGBA(215, 205, 180, 210),
+                               "UP/DOWN: BROWSE 35 MOVIES   ENTER: PLAY   ESC: BACK");
+        }
+        omk4_renderer_end_2d(r);
+        break;
+    }
+
+    default:
+        break;
+    }
+
+    /* Optional Debug / Netcode Telemetry Overlay */
+    if (game->show_debug_hud || game->net) {
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+        char dbg[128];
+        if (game->net) {
+            Omk4NetStats ns;
+            omk4_net_get_stats(game->net, &ns);
+            snprintf(dbg, sizeof(dbg),
+                     "NET P%u RTT:%ums DLY:%u RB:%u DESYNC:%llu F:%llu",
+                     omk4_net_local_player(game->net) + 1u,
+                     ns.rtt_ms, ns.input_delay, ns.rollbacks_total,
+                     (unsigned long long)ns.desync_frame,
+                     (unsigned long long)sim->frame);
+        } else {
+            snprintf(dbg, sizeof(dbg), "F:%llu HASH:%016llx %s OVR:%u",
+                     (unsigned long long)sim->frame,
+                     (unsigned long long)game->last_hash,
+                     omk4_sim_screen_name((Omk4Screen)sim->screen),
+                     omk4_renderer_override_count(r));
+        }
+        omk4_renderer_draw_rect_2d(r, 6.0f, 2.0f, 628.0f, 13.0f, OMK4_RGBA(0, 0, 0, 165));
+        omk4_renderer_draw_text_2d(r, 12.0f, 4.0f, 1.0f, OMK4_RGBA(140, 245, 180, 240), dbg);
+        omk4_renderer_end_2d(r);
+    }
+
+    omk4_renderer_end_frame(r);
+    omk4_platform_swap_buffers(game->platform);
+    game->frames_rendered++;
+}
+
+/* ---- CLI Parsing & Lifecycle ---- */
+
+void omk4_game_default_launch_opts(Omk4GameLaunchOpts *opts)
+{
+    if (!opts) return;
+    memset(opts, 0, sizeof(*opts));
+    opts->net_port = OMK4_NET_DEFAULT_PORT;
+    opts->net_delay = 2u;
+    opts->net_max_rollback = 8u;
+    opts->seed = UINT64_C(0x199806244D4B3401);
+    opts->start_screen = -1;
+    opts->p1_fighter = (int)OMK4_FIGHTER_SCORPION;
+    opts->p2_fighter = (int)OMK4_FIGHTER_SUB_ZERO;
+    opts->stage_id = (int)OMK4_STAGE_TOMB;
+    opts->video_mode = -1;
+}
+
+static void print_usage(const char *prog)
+{
+    printf("OpenMK4 - Clean-room 64-bit Mortal Kombat 4 Engine\n"
+           "Usage: %s [options]\n\n"
+           "Assets & Config:\n"
+           "  --data-dir <dir>         Path containing FILESYS.DAT and *.ECM\n"
+           "  --cd-cue <path>          Path to MK4 CD .cue sheet for Red Book audio\n"
+           "  --config <path>          Path to openmk4.cfg\n"
+           "  --override-dir <dir>     Loose-file override directory\n\n"
+           "Video & Texture Packs:\n"
+           "  --classic                Classic 4:3 320x240 software look\n"
+           "  --glide                  Classic 4:3 640x480 Glide look\n"
+           "  --enhanced               Enhanced native 16:9 widescreen (default)\n"
+           "  --width <W> --height <H> Window / output resolution\n"
+           "  --fullscreen --scanlines --no-vsync\n"
+           "  --dump-textures <dir>    Export loaded MK4 textures as <hash>.png\n"
+           "  --texture-pack <dir>     Load replacement <hash>.png textures\n\n"
+           "Determinism, Traces & Headless Verification:\n"
+           "  --replay-trace <path>    Replay M6 script, M6 TSV, or OpenMK4 TSV\n"
+           "  --dump-trace <path>      Dump deterministic per-frame TSV + hashes\n"
+           "  --headless               Run without visible window / OS audio\n"
+           "  --headless-frames <N>    Step N frames then exit cleanly\n"
+           "  --screenshot <path.png>  Save final rendered frame as PNG\n"
+           "  --seed <hex_or_dec>      Match PRNG seed\n"
+           "  --start-screen <name>    boot|attract|menu|select|fight|options|theater\n"
+           "  --start-fight            Jump straight into active 3D fight\n"
+           "  --p1 <0..17> --p2 <0..17> --stage <0..11>\n\n"
+           "Deterministic Rollback Netcode:\n"
+           "  --net-host <port>        Host 2P rollback match on UDP port\n"
+           "  --net-join <host:port>   Join hosted 2P rollback match\n"
+           "  --net-relay <host:port>  Join via UDP relay server\n"
+           "  --net-room <code32>      Relay room code\n"
+           "  --net-delay <0..6>       Input delay frames (default 2)\n"
+           "  --net-rollback <0..12>   Max rollback frames (default 8)\n",
+           prog ? prog : "openmk4");
+}
+
+int omk4_game_parse_cli(Omk4GameLaunchOpts *opts, int argc, char **argv)
+{
+    if (!opts) return -1;
+    omk4_game_default_launch_opts(opts);
+
+    for (int i = 1; i < argc; i++) {
+        const char *arg = argv[i];
+        if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
+            print_usage(argv[0]);
+            return 1;
+        } else if (strcmp(arg, "--data-dir") == 0 && i + 1 < argc) {
+            opts->data_dir = argv[++i];
+        } else if (strcmp(arg, "--cd-cue") == 0 && i + 1 < argc) {
+            opts->cd_cue_path = argv[++i];
+        } else if (strcmp(arg, "--config") == 0 && i + 1 < argc) {
+            opts->config_path = argv[++i];
+        } else if (strcmp(arg, "--override-dir") == 0 && i + 1 < argc) {
+            opts->override_dir = argv[++i];
+        } else if (strcmp(arg, "--replay-trace") == 0 && i + 1 < argc) {
+            opts->replay_trace_path = argv[++i];
+        } else if (strcmp(arg, "--dump-trace") == 0 && i + 1 < argc) {
+            opts->dump_trace_path = argv[++i];
+        } else if (strcmp(arg, "--screenshot") == 0 && i + 1 < argc) {
+            opts->screenshot_path = argv[++i];
+        } else if (strcmp(arg, "--dump-textures") == 0 && i + 1 < argc) {
+            opts->dump_textures_dir = argv[++i];
+        } else if (strcmp(arg, "--texture-pack") == 0 && i + 1 < argc) {
+            opts->texture_pack_dir = argv[++i];
+        } else if (strcmp(arg, "--headless") == 0) {
+            opts->headless = true;
+        } else if (strcmp(arg, "--headless-frames") == 0 && i + 1 < argc) {
+            opts->headless = true;
+            opts->headless_frames = strtoull(argv[++i], NULL, 10);
+        } else if (strcmp(arg, "--seed") == 0 && i + 1 < argc) {
+            opts->seed = strtoull(argv[++i], NULL, 0);
+        } else if (strcmp(arg, "--classic") == 0) {
+            opts->video_mode = (int)OMK4_RENDER_CLASSIC_SW;
+        } else if (strcmp(arg, "--glide") == 0) {
+            opts->video_mode = (int)OMK4_RENDER_CLASSIC_GLIDE;
+        } else if (strcmp(arg, "--enhanced") == 0) {
+            opts->video_mode = (int)OMK4_RENDER_ENHANCED;
+        } else if (strcmp(arg, "--scanlines") == 0) {
+            opts->scanlines = true;
+        } else if (strcmp(arg, "--fullscreen") == 0) {
+            opts->fullscreen = true;
+        } else if (strcmp(arg, "--no-vsync") == 0) {
+            opts->no_vsync = true;
+        } else if (strcmp(arg, "--width") == 0 && i + 1 < argc) {
+            opts->window_width = atoi(argv[++i]);
+        } else if (strcmp(arg, "--height") == 0 && i + 1 < argc) {
+            opts->window_height = atoi(argv[++i]);
+        } else if (strcmp(arg, "--start-fight") == 0) {
+            opts->start_fight = true;
+        } else if (strcmp(arg, "--p1") == 0 && i + 1 < argc) {
+            opts->p1_fighter = atoi(argv[++i]);
+        } else if (strcmp(arg, "--p2") == 0 && i + 1 < argc) {
+            opts->p2_fighter = atoi(argv[++i]);
+        } else if (strcmp(arg, "--stage") == 0 && i + 1 < argc) {
+            opts->stage_id = atoi(argv[++i]);
+        } else if (strcmp(arg, "--start-screen") == 0 && i + 1 < argc) {
+            const char *sn = argv[++i];
+            if (strcmp(sn, "boot") == 0) opts->start_screen = (int)OMK4_SCREEN_BOOT_MOVIE;
+            else if (strcmp(sn, "attract") == 0) opts->start_screen = (int)OMK4_SCREEN_ATTRACT;
+            else if (strcmp(sn, "menu") == 0) opts->start_screen = (int)OMK4_SCREEN_MAIN_MENU;
+            else if (strcmp(sn, "select") == 0) opts->start_screen = (int)OMK4_SCREEN_CHAR_SELECT;
+            else if (strcmp(sn, "tower") == 0) opts->start_screen = (int)OMK4_SCREEN_TOWER;
+            else if (strcmp(sn, "vs") == 0) opts->start_screen = (int)OMK4_SCREEN_VS_SCREEN;
+            else if (strcmp(sn, "fight") == 0) opts->start_fight = true;
+            else if (strcmp(sn, "options") == 0) opts->start_screen = (int)OMK4_SCREEN_OPTIONS;
+            else if (strcmp(sn, "theater") == 0) opts->start_screen = (int)OMK4_SCREEN_MOVIE_THEATER;
+        } else if (strcmp(arg, "--net-host") == 0 && i + 1 < argc) {
+            opts->net_host = true;
+            opts->net_port = (uint16_t)strtoul(argv[++i], NULL, 10);
+        } else if (strcmp(arg, "--net-join") == 0 && i + 1 < argc) {
+            opts->net_join = true;
+            opts->net_address = argv[++i];
+        } else if (strcmp(arg, "--net-relay") == 0 && i + 1 < argc) {
+            opts->net_relay = true;
+            opts->net_address = argv[++i];
+        } else if (strcmp(arg, "--net-room") == 0 && i + 1 < argc) {
+            opts->net_room_code = (uint32_t)strtoul(argv[++i], NULL, 0);
+        } else if (strcmp(arg, "--net-delay") == 0 && i + 1 < argc) {
+            opts->net_delay = (uint32_t)strtoul(argv[++i], NULL, 10);
+        } else if (strcmp(arg, "--net-rollback") == 0 && i + 1 < argc) {
+            opts->net_max_rollback = (uint32_t)strtoul(argv[++i], NULL, 10);
+        } else {
+            fprintf(stderr, "openmk4: unknown or incomplete option '%s' (use --help)\n", arg);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+Omk4Game *omk4_game_create(const Omk4GameLaunchOpts *opts)
+{
+    Omk4Game *game = (Omk4Game *)calloc(1, sizeof(*game));
+    if (!game) return NULL;
+
+    if (opts) game->opts = *opts;
+    else omk4_game_default_launch_opts(&game->opts);
+
+    /* 1. Config load + CLI overrides */
+    omk4_config_set_defaults(&game->cfg);
+    if (game->opts.config_path && game->opts.config_path[0]) {
+        snprintf(game->cfg_path, sizeof(game->cfg_path), "%s", game->opts.config_path);
+        (void)omk4_config_load(&game->cfg, game->cfg_path);
+    }
+    if (game->opts.data_dir && game->opts.data_dir[0]) {
+        snprintf(game->cfg.data_dir, sizeof(game->cfg.data_dir), "%s", game->opts.data_dir);
+    } else if (!game->cfg.data_dir[0]) {
+        (void)omk4_fsys_discover_data_dir(NULL, game->cfg.data_dir, sizeof(game->cfg.data_dir));
+    }
+    if (game->opts.cd_cue_path && game->opts.cd_cue_path[0]) {
+        snprintf(game->cfg.cd_cue_path, sizeof(game->cfg.cd_cue_path), "%s", game->opts.cd_cue_path);
+    }
+    if (game->opts.override_dir && game->opts.override_dir[0]) {
+        snprintf(game->cfg.override_dir, sizeof(game->cfg.override_dir), "%s", game->opts.override_dir);
+    }
+    if (game->opts.dump_textures_dir && game->opts.dump_textures_dir[0]) {
+        snprintf(game->cfg.video.dump_textures_dir, sizeof(game->cfg.video.dump_textures_dir),
+                 "%s", game->opts.dump_textures_dir);
+        game->cfg.video.dump_textures = true;
+    }
+    if (game->opts.texture_pack_dir && game->opts.texture_pack_dir[0]) {
+        snprintf(game->cfg.video.texture_pack_dir, sizeof(game->cfg.video.texture_pack_dir),
+                 "%s", game->opts.texture_pack_dir);
+    }
+    if (game->opts.window_width > 0) game->cfg.video.width = (uint32_t)game->opts.window_width;
+    if (game->opts.window_height > 0) game->cfg.video.height = (uint32_t)game->opts.window_height;
+    if (game->opts.scanlines) game->cfg.video.scanlines = true;
+    if (game->opts.fullscreen) game->cfg.video.fullscreen = true;
+    if (game->opts.no_vsync) game->cfg.video.vsync = false;
+
+    /* 2. Open FILESYS.DAT + Animation Pack + CD-DA music (graceful if absent) */
+    if (game->cfg.data_dir[0] &&
+        omk4_fsys_open(&game->fsys, game->cfg.data_dir) == OMK4_OK) {
+        game->has_fsys = true;
+        if (game->cfg.override_dir[0]) {
+            omk4_fsys_set_override_dir(&game->fsys, game->cfg.override_dir);
+        }
+        if (omk4_anim_pack_load(&game->fsys, &game->anim_pack) == OMK4_OK) {
+            game->has_anim_pack = true;
+        }
+    }
+    if (omk4_cdmusic_init(&game->cd_music,
+                          game->cfg.data_dir[0] ? game->cfg.data_dir : NULL,
+                          game->cfg.cd_cue_path[0] ? game->cfg.cd_cue_path : NULL) == OMK4_OK) {
+        game->has_cd_music = true;
+    }
+
+    /* 3. Platform (SDL3 + OpenGL 3.3 Core), Input, Audio, Renderer */
+    Omk4PlatformConfig pcfg = omk4_platform_default_config();
+    pcfg.title = "OpenMK4";
+    pcfg.width = (int)(game->cfg.video.width ? game->cfg.video.width : 1280u);
+    pcfg.height = (int)(game->cfg.video.height ? game->cfg.video.height : 720u);
+    pcfg.fullscreen = game->cfg.video.fullscreen;
+    pcfg.headless = game->opts.headless;
+    pcfg.vsync = game->cfg.video.vsync;
+    pcfg.tick_hz = 60;
+
+    game->platform = omk4_platform_create(&pcfg);
+    if (!game->platform) {
+        fprintf(stderr, "openmk4: failed to initialize SDL3/OpenGL platform\n");
+        omk4_game_destroy(game);
+        return NULL;
+    }
+
+    game->input = omk4_input_create();
+    if (game->input) {
+        omk4_input_apply_config(game->input, &game->cfg);
+    }
+
+    Omk4AudioInitConfig acfg = omk4_audio_init_config_from_core(&game->cfg, game->opts.headless);
+    game->audio = omk4_audio_create(&acfg);
+    if (game->audio && game->has_cd_music) {
+        omk4_audio_attach_cdmusic(game->audio, &game->cd_music);
+    }
+
+    Omk4RendererConfig rcfg = omk4_renderer_config_from_core(&game->cfg);
+    if (game->opts.video_mode >= 0 && game->opts.video_mode <= 2) {
+        rcfg.mode = (Omk4RenderMode)game->opts.video_mode;
+    }
+    int dw = pcfg.width, dh = pcfg.height;
+    omk4_platform_get_drawable_size(game->platform, &dw, &dh);
+    if (dw > 0 && dh > 0) {
+        rcfg.window_width = dw;
+        rcfg.window_height = dh;
+    }
+    game->renderer = omk4_renderer_create(&rcfg, omk4_platform_get_gl_proc);
+    if (!game->renderer) {
+        fprintf(stderr, "openmk4: failed to create OpenGL 3.3 renderer\n");
+        omk4_game_destroy(game);
+        return NULL;
+    }
+
+    /* 4. Upload shared primitives & core UI assets from FILESYS.DAT */
+    create_shared_primitives(game);
+    game->movie_tex = omk4_renderer_create_dynamic_texture(
+        game->renderer, OMK4_ECM_VIDEO_WIDTH, OMK4_ECM_VIDEO_HEIGHT, OMK4_TEX_FILTER_LINEAR);
+    game->movie_rgba_buf = (uint8_t *)calloc(1, OMK4_ECM_VIDEO_WIDTH * OMK4_ECM_VIDEO_HEIGHT * 4u);
+
+    if (game->has_fsys) {
+        const Omk4UiManifest *ui = omk4_ui_manifest();
+        Omk4Texture tga;
+        memset(&tga, 0, sizeof(tga));
+        if (ui && ui->menu_tga &&
+            omk4_tga_load_from_fsys(&game->fsys, ui->menu_tga, false, &tga) == OMK4_OK) {
+            game->menu_bg_tex = omk4_renderer_upload_core_texture(
+                game->renderer, &tga, OMK4_TEX_FILTER_DEFAULT, false);
+            omk4_texture_free(&tga);
+        }
+        if (ui && ui->mk_logo_geo) (void)gpu_geo_load(game, ui->mk_logo_geo, &game->logo_geo);
+        (void)gpu_geo_load(game, "skbgnd_g.geo", &game->skbgnd_geo);
+        (void)gpu_geo_load(game, "share2_g.geo", &game->share2_geo);
+    }
+
+    /* 5. Initialize deterministic simulation */
+    omk4_sim_init(&game->sim, game->opts.seed);
+    game->sim.options.video_mode = (int32_t)rcfg.mode;
+    game->sim.options.scanlines = rcfg.scanlines ? 1 : 0;
+    game->sim.options.sfx_volume = (int32_t)game->cfg.audio.sfx_volume;
+    game->sim.options.music_volume = (int32_t)game->cfg.audio.music_volume;
+    game->sim.options.difficulty = (int32_t)game->cfg.difficulty;
+    game->sim.options.round_time_sec = (int32_t)game->cfg.round_time_sec;
+    game->sim.options.rounds_to_win = (int32_t)game->cfg.rounds_to_win;
+    game->sim.options.net_input_delay = (int32_t)game->opts.net_delay;
+
+    if (game->opts.start_fight || game->opts.net_host || game->opts.net_join || game->opts.net_relay) {
+        Omk4GameMode gm = (game->opts.net_host || game->opts.net_join || game->opts.net_relay)
+                              ? OMK4_MODE_ONLINE
+                              : OMK4_MODE_VERSUS;
+        omk4_sim_start_quick_fight(&game->sim, gm,
+                                   (Omk4FighterId)game->opts.p1_fighter,
+                                   (Omk4FighterId)game->opts.p2_fighter,
+                                   (Omk4StageId)game->opts.stage_id,
+                                   game->opts.seed);
+    } else if (game->opts.start_screen >= 0) {
+        omk4_sim_enter_screen(&game->sim, (Omk4Screen)game->opts.start_screen);
+    }
+
+    /* 6. Optional trace replay & dumper */
+    if (game->opts.replay_trace_path && game->opts.replay_trace_path[0]) {
+        if (!omk4_trace_load_file(game->opts.replay_trace_path, &game->replay)) {
+            fprintf(stderr, "openmk4: failed to load replay trace '%s'\n",
+                    game->opts.replay_trace_path);
+            omk4_game_destroy(game);
+            return NULL;
+        }
+        game->has_replay = true;
+    }
+    if (game->opts.dump_trace_path && game->opts.dump_trace_path[0]) {
+        if (!omk4_trace_dumper_open(&game->dumper, game->opts.dump_trace_path)) {
+            fprintf(stderr, "openmk4: failed to open dump trace '%s'\n",
+                    game->opts.dump_trace_path);
+            omk4_game_destroy(game);
+            return NULL;
+        }
+        game->has_dumper = true;
+    }
+
+    /* 7. Optional UDP rollback netcode session */
+    if (game->opts.net_host || game->opts.net_join || game->opts.net_relay) {
+        Omk4NetCallbacks ncb;
+        ncb.user_data = game;
+        ncb.save_state = net_cb_save;
+        ncb.load_state = net_cb_load;
+        ncb.step_frame = net_cb_step;
+        ncb.hash_state = net_cb_hash;
+        char err[128] = {0};
+        if (game->opts.net_host) {
+            game->net = omk4_net_host(NULL, game->opts.net_port,
+                                      game->opts.net_delay, game->opts.net_max_rollback,
+                                      OMK4_BUILD_IDENTITY, sizeof(Omk4SimState),
+                                      &ncb, err, sizeof(err));
+        } else if (game->opts.net_relay) {
+            game->net = omk4_net_join_relay(game->opts.net_address, game->opts.net_room_code,
+                                            game->opts.net_delay, game->opts.net_max_rollback,
+                                            OMK4_BUILD_IDENTITY, sizeof(Omk4SimState),
+                                            &ncb, err, sizeof(err));
+        } else {
+            game->net = omk4_net_join(game->opts.net_address,
+                                      game->opts.net_max_rollback,
+                                      OMK4_BUILD_IDENTITY, sizeof(Omk4SimState),
+                                      &ncb, err, sizeof(err));
+        }
+        if (!game->net) {
+            fprintf(stderr, "openmk4: netcode init failed: %s\n", err);
+            omk4_game_destroy(game);
+            return NULL;
+        }
+    }
+
+    game->last_hash = omk4_sim_hash(&game->sim);
+    return game;
+}
+
+static void handle_hotkeys(Omk4Game *game)
+{
+    if (!game->input) return;
+    uint32_t hk = omk4_input_get_hotkeys(game->input);
+    if (hk & OMK4_HOTKEY_FULLSCREEN) {
+        (void)omk4_platform_toggle_fullscreen(game->platform);
+    }
+    if (hk & OMK4_HOTKEY_TOGGLE_RENDER_MODE) {
+        Omk4RenderMode cur = omk4_renderer_get_mode(game->renderer);
+        Omk4RenderMode next = (Omk4RenderMode)(((int)cur + 1) % 3);
+        omk4_renderer_set_mode(game->renderer, next);
+        game->sim.options.video_mode = (int32_t)next;
+    }
+    if (hk & OMK4_HOTKEY_MUTE && game->audio) {
+        omk4_audio_set_muted(game->audio, !omk4_audio_is_muted(game->audio));
+    }
+    if (hk & OMK4_HOTKEY_DEBUG_HUD) {
+        game->show_debug_hud = !game->show_debug_hud;
+    }
+    if (hk & OMK4_HOTKEY_SCREENSHOT) {
+        (void)omk4_renderer_save_screenshot_png(game->renderer, "openmk4_screenshot.png");
+    }
+    if (hk & OMK4_HOTKEY_QUIT) {
+        omk4_platform_request_quit(game->platform);
+    }
+}
+
+bool omk4_game_step_and_render(Omk4Game *game)
+{
+    if (!game || !game->platform || !game->renderer) {
+        return false;
+    }
+
+    omk4_platform_poll_events(game->platform, game->input);
+    int nw = 0, nh = 0;
+    if (omk4_platform_was_resized(game->platform, &nw, &nh) && nw > 0 && nh > 0) {
+        omk4_renderer_resize(game->renderer, nw, nh);
+    }
+
+    if (game->input) {
+        omk4_input_update(game->input, (uint32_t)(game->sim.frame + 1u));
+        handle_hotkeys(game);
+    }
+
+    uint32_t p1 = game->input ? omk4_input_get_mask(game->input, 0) : 0u;
+    uint32_t p2 = game->input ? omk4_input_get_mask(game->input, 1) : 0u;
+    uint64_t expected_hash = 0u;
+    bool has_expected_hash = false;
+
+    if (game->has_replay) {
+        (void)omk4_trace_get_inputs(&game->replay, game->sim.frame + 1u,
+                                    &p1, &p2, &expected_hash, &has_expected_hash);
+    }
+
+    if (game->net) {
+        Omk4NetInput loc;
+        loc.buttons = (omk4_net_local_player(game->net) == 0u) ? p1 : p2;
+        (void)omk4_net_tick(game->net, loc);
+        if (omk4_net_is_over(game->net)) {
+            omk4_platform_request_quit(game->platform);
+        }
+    } else {
+        omk4_sim_step(&game->sim, p1, p2);
+        game->last_hash = omk4_sim_hash(&game->sim);
+        sync_audio_and_movies(game);
+        sync_options_to_subsystems(game);
+
+        if (has_expected_hash && game->last_hash != expected_hash) {
+            game->trace_mismatches++;
+        }
+        if (game->has_dumper) {
+            omk4_trace_dumper_write(&game->dumper, &game->sim, p1, p2);
+        }
+    }
+
+    render_frame(game);
+
+    if (game->sim.pending_quit) {
+        omk4_platform_request_quit(game->platform);
+    }
+    return !omk4_platform_should_quit(game->platform);
+}
+
+int omk4_game_run(Omk4Game *game)
+{
+    if (!game) return 1;
+
+    omk4_platform_pacer_reset(game->platform);
+    uint64_t limit = game->opts.headless_frames;
+    if (limit == 0u && game->opts.headless && game->has_replay) {
+        limit = game->replay.max_frame;
+    }
+
+    while (!omk4_platform_should_quit(game->platform)) {
+        int steps = omk4_platform_pacer_advance(game->platform, 4);
+        if (steps == 0) {
+            omk4_platform_pacer_wait_next_tick(game->platform);
+            continue;
+        }
+        for (int s = 0; s < steps; s++) {
+            if (!omk4_game_step_and_render(game)) {
+                break;
+            }
+            if (limit > 0u && game->sim.frame >= limit) {
+                omk4_platform_request_quit(game->platform);
+                break;
+            }
+        }
+    }
+
+    if (game->opts.screenshot_path && game->opts.screenshot_path[0]) {
+        if (game->frames_rendered == 0u) {
+            render_frame(game);
+        }
+        if (!omk4_game_save_screenshot(game, game->opts.screenshot_path)) {
+            fprintf(stderr, "openmk4: failed to save screenshot '%s'\n",
+                    game->opts.screenshot_path);
+            return 2;
+        }
+        game->screenshot_saved = true;
+    }
+
+    if (game->trace_mismatches > 0u) {
+        fprintf(stderr, "openmk4: trace determinism check FAILED (%u frame mismatches)\n",
+                game->trace_mismatches);
+        return 3;
+    }
+
+    if (game->net) {
+        Omk4NetStats ns;
+        omk4_net_get_stats(game->net, &ns);
+        if (ns.desync_frame != 0u) {
+            fprintf(stderr, "openmk4: netcode DESYNC detected at frame %llu\n",
+                    (unsigned long long)ns.desync_frame);
+            return 4;
+        }
+    }
+    return 0;
+}
+
+bool omk4_game_save_screenshot(Omk4Game *game, const char *path)
+{
+    if (!game || !game->renderer || !path || !path[0]) return false;
+    return omk4_renderer_save_screenshot_png(game->renderer, path);
+}
+
+const Omk4SimState *omk4_game_sim(const Omk4Game *game) { return game ? &game->sim : NULL; }
+Omk4SimState *omk4_game_sim_mut(Omk4Game *game) { return game ? &game->sim : NULL; }
+Omk4Renderer *omk4_game_renderer(Omk4Game *game) { return game ? game->renderer : NULL; }
+Omk4Input *omk4_game_input(Omk4Game *game) { return game ? game->input : NULL; }
+uint64_t omk4_game_last_hash(const Omk4Game *game) { return game ? game->last_hash : 0u; }
+uint32_t omk4_game_trace_mismatches(const Omk4Game *game) { return game ? game->trace_mismatches : 0u; }
+
+void omk4_game_destroy(Omk4Game *game)
+{
+    if (!game) return;
+
+    if (game->net) {
+        omk4_net_destroy(game->net);
+        game->net = NULL;
+    }
+    if (game->has_dumper) {
+        omk4_trace_dumper_close(&game->dumper);
+        game->has_dumper = false;
+    }
+    if (game->has_replay) {
+        omk4_trace_replay_free(&game->replay);
+        game->has_replay = false;
+    }
+    if (game->ecm_open) {
+        omk4_ecm_close(&game->ecm);
+        game->ecm_open = false;
+    }
+    free(game->movie_rgba_buf);
+
+    if (game->renderer) {
+        if (game->menu_bg_tex) omk4_renderer_destroy_texture(game->renderer, game->menu_bg_tex);
+        if (game->movie_tex) omk4_renderer_destroy_texture(game->renderer, game->movie_tex);
+        if (game->floor_mesh) omk4_renderer_destroy_mesh(game->renderer, game->floor_mesh);
+        if (game->box_mesh) omk4_renderer_destroy_mesh(game->renderer, game->box_mesh);
+        if (game->rock_mesh) omk4_renderer_destroy_mesh(game->renderer, game->rock_mesh);
+        gpu_geo_destroy(game->renderer, &game->share2_geo);
+        gpu_geo_destroy(game->renderer, &game->skbgnd_geo);
+        gpu_geo_destroy(game->renderer, &game->logo_geo);
+        gpu_geo_destroy(game->renderer, &game->select_geo);
+        gpu_geo_destroy(game->renderer, &game->vs_geo);
+        gpu_geo_destroy(game->renderer, &game->ladder_geo);
+        for (int i = 0; i < (int)OMK4_STAGE_COUNT; i++) {
+            gpu_geo_destroy(game->renderer, &game->stage_geos[i]);
+        }
+        for (int i = 0; i < (int)OMK4_FIGHTER_COUNT; i++) {
+            gpu_geo_destroy(game->renderer, &game->portrait_geos[i]);
+            for (int c = 0; c < 3; c++) {
+                gpu_geo_destroy(game->renderer, &game->fighter_geos[i][c]);
+            }
+        }
+        omk4_renderer_destroy(game->renderer);
+        game->renderer = NULL;
+    }
+
+    if (game->audio) {
+        omk4_audio_destroy(game->audio);
+        game->audio = NULL;
+    }
+    if (game->input) {
+        omk4_input_destroy(game->input);
+        game->input = NULL;
+    }
+    if (game->platform) {
+        omk4_platform_destroy(game->platform);
+        game->platform = NULL;
+    }
+    if (game->has_cd_music) {
+        omk4_cdmusic_shutdown(&game->cd_music);
+        game->has_cd_music = false;
+    }
+    if (game->has_anim_pack) {
+        omk4_anim_pack_free(&game->anim_pack);
+        game->has_anim_pack = false;
+    }
+    if (game->has_fsys) {
+        omk4_fsys_close(&game->fsys);
+        game->has_fsys = false;
+    }
+    free(game);
+}
