@@ -1,0 +1,389 @@
+/*
+ * OpenMK4 - Portable INI configuration (openmk4.cfg).
+ */
+#include "omk4_config.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *const k_action_names[OMK4_ACTION_COUNT] = {
+    "up",
+    "down",
+    "left",
+    "right",
+    "hp",
+    "lp",
+    "hk",
+    "lk",
+    "blk",
+    "run",
+    "start",
+    "select"
+};
+
+const char *omk4_action_name(Omk4Action action)
+{
+    if ((int)action < 0 || action >= OMK4_ACTION_COUNT) {
+        return "unknown";
+    }
+    return k_action_names[action];
+}
+
+static uint32_t clamp_u32(uint32_t v, uint32_t lo, uint32_t hi)
+{
+    if (v < lo) {
+        return lo;
+    }
+    if (v > hi) {
+        return hi;
+    }
+    return v;
+}
+
+static void copy_str(char *dst, size_t dst_cap, const char *src)
+{
+    if (dst == NULL || dst_cap == 0u) {
+        return;
+    }
+    if (src == NULL) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t n = strlen(src);
+    if (n >= dst_cap) {
+        n = dst_cap - 1u;
+    }
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static char *trim_inplace(char *s)
+{
+    while (*s != '\0' && isspace((unsigned char)*s)) {
+        ++s;
+    }
+    size_t len = strlen(s);
+    while (len > 0u && isspace((unsigned char)s[len - 1u])) {
+        s[--len] = '\0';
+    }
+    return s;
+}
+
+static bool parse_bool(const char *val)
+{
+    if (val == NULL) {
+        return false;
+    }
+    if (strcmp(val, "1") == 0 || strcmp(val, "true") == 0 || strcmp(val, "TRUE") == 0
+        || strcmp(val, "yes") == 0 || strcmp(val, "on") == 0) {
+        return true;
+    }
+    return false;
+}
+
+void omk4_config_set_defaults(Omk4Config *cfg)
+{
+    if (cfg == NULL) {
+        return;
+    }
+    memset(cfg, 0, sizeof(*cfg));
+
+    cfg->video.mode = OMK4_VIDEO_ENHANCED_16_9;
+    cfg->video.width = 1280u;
+    cfg->video.height = 720u;
+    cfg->video.classic_internal_width = 640u;
+    cfg->video.classic_internal_height = 480u;
+    cfg->video.fullscreen = false;
+    cfg->video.vsync = true;
+    cfg->video.integer_scale = false;
+    cfg->video.scanlines = false;
+    cfg->video.filter_mode = OMK4_FILTER_BILINEAR;
+    cfg->video.dump_textures = false;
+
+    cfg->audio.master_volume = 100u;
+    cfg->audio.sfx_volume = 90u;
+    cfg->audio.music_volume = 80u;
+    cfg->audio.voice_volume = 100u;
+    cfg->audio.muted = false;
+
+    /* Default P1 keyboard bindings (SDL3 USB HID scancodes):
+     * WASD + U(HP) I(LP) J(HK) K(LK) O(BLK) L(RUN) Return(START) RShift(SELECT). */
+    cfg->bindings[0].key_scancode[OMK4_ACT_UP]     = 26;  /* W */
+    cfg->bindings[0].key_scancode[OMK4_ACT_DOWN]   = 22;  /* S */
+    cfg->bindings[0].key_scancode[OMK4_ACT_LEFT]   = 4;   /* A */
+    cfg->bindings[0].key_scancode[OMK4_ACT_RIGHT]  = 7;   /* D */
+    cfg->bindings[0].key_scancode[OMK4_ACT_HP]     = 24;  /* U */
+    cfg->bindings[0].key_scancode[OMK4_ACT_LP]     = 12;  /* I */
+    cfg->bindings[0].key_scancode[OMK4_ACT_HK]     = 13;  /* J */
+    cfg->bindings[0].key_scancode[OMK4_ACT_LK]     = 14;  /* K */
+    cfg->bindings[0].key_scancode[OMK4_ACT_BLK]    = 18;  /* O */
+    cfg->bindings[0].key_scancode[OMK4_ACT_RUN]    = 15;  /* L */
+    cfg->bindings[0].key_scancode[OMK4_ACT_START]  = 40;  /* Return */
+    cfg->bindings[0].key_scancode[OMK4_ACT_SELECT] = 229; /* Right Shift */
+    cfg->bindings[0].gamepad_index = 0;
+
+    /* Default P2 keyboard bindings:
+     * Arrow keys + Numpad 7/8/4/5/9/6/Enter/0. */
+    cfg->bindings[1].key_scancode[OMK4_ACT_UP]     = 82;  /* Up */
+    cfg->bindings[1].key_scancode[OMK4_ACT_DOWN]   = 81;  /* Down */
+    cfg->bindings[1].key_scancode[OMK4_ACT_LEFT]   = 80;  /* Left */
+    cfg->bindings[1].key_scancode[OMK4_ACT_RIGHT]  = 79;  /* Right */
+    cfg->bindings[1].key_scancode[OMK4_ACT_HP]     = 95;  /* KP 7 */
+    cfg->bindings[1].key_scancode[OMK4_ACT_LP]     = 96;  /* KP 8 */
+    cfg->bindings[1].key_scancode[OMK4_ACT_HK]     = 92;  /* KP 4 */
+    cfg->bindings[1].key_scancode[OMK4_ACT_LK]     = 93;  /* KP 5 */
+    cfg->bindings[1].key_scancode[OMK4_ACT_BLK]    = 97;  /* KP 9 */
+    cfg->bindings[1].key_scancode[OMK4_ACT_RUN]    = 94;  /* KP 6 */
+    cfg->bindings[1].key_scancode[OMK4_ACT_START]  = 88;  /* KP Enter */
+    cfg->bindings[1].key_scancode[OMK4_ACT_SELECT] = 98;  /* KP 0 */
+    cfg->bindings[1].gamepad_index = 1;
+
+    /* Default SDL3 gamepad button indices (SDL_GAMEPAD_BUTTON_*):
+     * D-pad 11..14, West(2)=HP, North(3)=LP, East(1)=HK, South(0)=LK,
+     * RShoulder(10)=BLK, LShoulder(9)=RUN, Start(6)=START, Back(4)=SELECT. */
+    for (int p = 0; p < 2; ++p) {
+        cfg->bindings[p].pad_button[OMK4_ACT_UP]     = 11;
+        cfg->bindings[p].pad_button[OMK4_ACT_DOWN]   = 12;
+        cfg->bindings[p].pad_button[OMK4_ACT_LEFT]   = 13;
+        cfg->bindings[p].pad_button[OMK4_ACT_RIGHT]  = 14;
+        cfg->bindings[p].pad_button[OMK4_ACT_HP]     = 2;
+        cfg->bindings[p].pad_button[OMK4_ACT_LP]     = 3;
+        cfg->bindings[p].pad_button[OMK4_ACT_HK]     = 1;
+        cfg->bindings[p].pad_button[OMK4_ACT_LK]     = 0;
+        cfg->bindings[p].pad_button[OMK4_ACT_BLK]    = 10;
+        cfg->bindings[p].pad_button[OMK4_ACT_RUN]    = 9;
+        cfg->bindings[p].pad_button[OMK4_ACT_START]  = 6;
+        cfg->bindings[p].pad_button[OMK4_ACT_SELECT] = 4;
+    }
+
+    cfg->net.input_delay = 2u;
+    cfg->net.max_rollback = 8u;
+    cfg->net.port = 19980u;
+    cfg->net.relay_port = 19981u;
+    cfg->net.desync_check_interval = 30u;
+
+    cfg->difficulty = 2u;
+    cfg->round_time_sec = 99u;
+    cfg->rounds_to_win = 2u;
+}
+
+static void apply_binding_kv(Omk4PlayerBindings *b, const char *key, const char *val)
+{
+    if (strcmp(key, "gamepad_index") == 0) {
+        b->gamepad_index = (int32_t)strtol(val, NULL, 10);
+        return;
+    }
+    if (strncmp(key, "key_", 4u) == 0) {
+        const char *act = key + 4u;
+        for (int i = 0; i < OMK4_ACTION_COUNT; ++i) {
+            if (strcmp(act, k_action_names[i]) == 0) {
+                b->key_scancode[i] = (int32_t)strtol(val, NULL, 10);
+                return;
+            }
+        }
+    }
+    if (strncmp(key, "pad_", 4u) == 0) {
+        const char *act = key + 4u;
+        for (int i = 0; i < OMK4_ACTION_COUNT; ++i) {
+            if (strcmp(act, k_action_names[i]) == 0) {
+                b->pad_button[i] = (int32_t)strtol(val, NULL, 10);
+                return;
+            }
+        }
+    }
+}
+
+Omk4Result omk4_config_load(Omk4Config *cfg, const char *path)
+{
+    if (cfg == NULL || path == NULL || path[0] == '\0') {
+        return OMK4_ERR_INVALID_ARG;
+    }
+    omk4_config_set_defaults(cfg);
+
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return OMK4_ERR_NOT_FOUND;
+    }
+
+    char section[64] = "";
+    char line[2048];
+    while (fgets(line, (int)sizeof(line), fp) != NULL) {
+        char *s = trim_inplace(line);
+        if (s[0] == '\0' || s[0] == '#' || s[0] == ';') {
+            continue;
+        }
+        if (s[0] == '[') {
+            char *end = strchr(s + 1, ']');
+            if (end != NULL) {
+                *end = '\0';
+                copy_str(section, sizeof(section), trim_inplace(s + 1));
+            }
+            continue;
+        }
+        char *eq = strchr(s, '=');
+        if (eq == NULL) {
+            continue;
+        }
+        *eq = '\0';
+        char *key = trim_inplace(s);
+        char *val = trim_inplace(eq + 1);
+
+        if (strcmp(section, "general") == 0) {
+            if (strcmp(key, "data_dir") == 0) {
+                copy_str(cfg->data_dir, sizeof(cfg->data_dir), val);
+            } else if (strcmp(key, "cd_cue_path") == 0) {
+                copy_str(cfg->cd_cue_path, sizeof(cfg->cd_cue_path), val);
+            } else if (strcmp(key, "override_dir") == 0) {
+                copy_str(cfg->override_dir, sizeof(cfg->override_dir), val);
+            } else if (strcmp(key, "difficulty") == 0) {
+                cfg->difficulty = clamp_u32((uint32_t)strtoul(val, NULL, 10), 0u, 5u);
+            } else if (strcmp(key, "round_time_sec") == 0) {
+                cfg->round_time_sec = clamp_u32((uint32_t)strtoul(val, NULL, 10), 10u, 99u);
+            } else if (strcmp(key, "rounds_to_win") == 0) {
+                cfg->rounds_to_win = clamp_u32((uint32_t)strtoul(val, NULL, 10), 1u, 5u);
+            }
+        } else if (strcmp(section, "video") == 0) {
+            if (strcmp(key, "mode") == 0) {
+                if (strcmp(val, "classic") == 0 || strcmp(val, "0") == 0) {
+                    cfg->video.mode = OMK4_VIDEO_CLASSIC_4_3;
+                } else {
+                    cfg->video.mode = OMK4_VIDEO_ENHANCED_16_9;
+                }
+            } else if (strcmp(key, "width") == 0) {
+                cfg->video.width = clamp_u32((uint32_t)strtoul(val, NULL, 10), 320u, 7680u);
+            } else if (strcmp(key, "height") == 0) {
+                cfg->video.height = clamp_u32((uint32_t)strtoul(val, NULL, 10), 240u, 4320u);
+            } else if (strcmp(key, "classic_internal_width") == 0) {
+                cfg->video.classic_internal_width = clamp_u32((uint32_t)strtoul(val, NULL, 10), 320u, 1280u);
+            } else if (strcmp(key, "classic_internal_height") == 0) {
+                cfg->video.classic_internal_height = clamp_u32((uint32_t)strtoul(val, NULL, 10), 240u, 960u);
+            } else if (strcmp(key, "fullscreen") == 0) {
+                cfg->video.fullscreen = parse_bool(val);
+            } else if (strcmp(key, "vsync") == 0) {
+                cfg->video.vsync = parse_bool(val);
+            } else if (strcmp(key, "integer_scale") == 0) {
+                cfg->video.integer_scale = parse_bool(val);
+            } else if (strcmp(key, "scanlines") == 0) {
+                cfg->video.scanlines = parse_bool(val);
+            } else if (strcmp(key, "filter_mode") == 0) {
+                cfg->video.filter_mode = (strcmp(val, "nearest") == 0 || strcmp(val, "0") == 0)
+                                             ? OMK4_FILTER_NEAREST
+                                             : OMK4_FILTER_BILINEAR;
+            } else if (strcmp(key, "dump_textures") == 0) {
+                cfg->video.dump_textures = parse_bool(val);
+            } else if (strcmp(key, "texture_pack_dir") == 0) {
+                copy_str(cfg->video.texture_pack_dir, sizeof(cfg->video.texture_pack_dir), val);
+            } else if (strcmp(key, "dump_textures_dir") == 0) {
+                copy_str(cfg->video.dump_textures_dir, sizeof(cfg->video.dump_textures_dir), val);
+            }
+        } else if (strcmp(section, "audio") == 0) {
+            if (strcmp(key, "master_volume") == 0) {
+                cfg->audio.master_volume = clamp_u32((uint32_t)strtoul(val, NULL, 10), 0u, 100u);
+            } else if (strcmp(key, "sfx_volume") == 0) {
+                cfg->audio.sfx_volume = clamp_u32((uint32_t)strtoul(val, NULL, 10), 0u, 100u);
+            } else if (strcmp(key, "music_volume") == 0) {
+                cfg->audio.music_volume = clamp_u32((uint32_t)strtoul(val, NULL, 10), 0u, 100u);
+            } else if (strcmp(key, "voice_volume") == 0) {
+                cfg->audio.voice_volume = clamp_u32((uint32_t)strtoul(val, NULL, 10), 0u, 100u);
+            } else if (strcmp(key, "muted") == 0) {
+                cfg->audio.muted = parse_bool(val);
+            }
+        } else if (strcmp(section, "p1_controls") == 0) {
+            apply_binding_kv(&cfg->bindings[0], key, val);
+        } else if (strcmp(section, "p2_controls") == 0) {
+            apply_binding_kv(&cfg->bindings[1], key, val);
+        } else if (strcmp(section, "net") == 0) {
+            if (strcmp(key, "input_delay") == 0) {
+                cfg->net.input_delay = clamp_u32((uint32_t)strtoul(val, NULL, 10), 0u, 6u);
+            } else if (strcmp(key, "max_rollback") == 0) {
+                cfg->net.max_rollback = clamp_u32((uint32_t)strtoul(val, NULL, 10), 1u, 12u);
+            } else if (strcmp(key, "port") == 0) {
+                cfg->net.port = (uint16_t)clamp_u32((uint32_t)strtoul(val, NULL, 10), 1u, 65535u);
+            } else if (strcmp(key, "relay_port") == 0) {
+                cfg->net.relay_port = (uint16_t)clamp_u32((uint32_t)strtoul(val, NULL, 10), 1u, 65535u);
+            } else if (strcmp(key, "desync_check_interval") == 0) {
+                cfg->net.desync_check_interval = clamp_u32((uint32_t)strtoul(val, NULL, 10), 1u, 600u);
+            } else if (strcmp(key, "relay_host") == 0) {
+                copy_str(cfg->net.relay_host, sizeof(cfg->net.relay_host), val);
+            }
+        }
+    }
+
+    fclose(fp);
+    return OMK4_OK;
+}
+
+Omk4Result omk4_config_save(const Omk4Config *cfg, const char *path)
+{
+    if (cfg == NULL || path == NULL || path[0] == '\0') {
+        return OMK4_ERR_INVALID_ARG;
+    }
+    FILE *fp = fopen(path, "wb");
+    if (fp == NULL) {
+        return OMK4_ERR_IO;
+    }
+
+    fprintf(fp, "# OpenMK4 configuration file\n\n");
+    fprintf(fp, "[general]\n");
+    fprintf(fp, "data_dir = %s\n", cfg->data_dir);
+    fprintf(fp, "cd_cue_path = %s\n", cfg->cd_cue_path);
+    fprintf(fp, "override_dir = %s\n", cfg->override_dir);
+    fprintf(fp, "difficulty = %u\n", cfg->difficulty);
+    fprintf(fp, "round_time_sec = %u\n", cfg->round_time_sec);
+    fprintf(fp, "rounds_to_win = %u\n\n", cfg->rounds_to_win);
+
+    fprintf(fp, "[video]\n");
+    fprintf(fp, "mode = %s\n",
+            (cfg->video.mode == OMK4_VIDEO_CLASSIC_4_3) ? "classic" : "enhanced");
+    fprintf(fp, "width = %u\n", cfg->video.width);
+    fprintf(fp, "height = %u\n", cfg->video.height);
+    fprintf(fp, "classic_internal_width = %u\n", cfg->video.classic_internal_width);
+    fprintf(fp, "classic_internal_height = %u\n", cfg->video.classic_internal_height);
+    fprintf(fp, "fullscreen = %d\n", cfg->video.fullscreen ? 1 : 0);
+    fprintf(fp, "vsync = %d\n", cfg->video.vsync ? 1 : 0);
+    fprintf(fp, "integer_scale = %d\n", cfg->video.integer_scale ? 1 : 0);
+    fprintf(fp, "scanlines = %d\n", cfg->video.scanlines ? 1 : 0);
+    fprintf(fp, "filter_mode = %s\n",
+            (cfg->video.filter_mode == OMK4_FILTER_NEAREST) ? "nearest" : "bilinear");
+    fprintf(fp, "dump_textures = %d\n", cfg->video.dump_textures ? 1 : 0);
+    fprintf(fp, "texture_pack_dir = %s\n", cfg->video.texture_pack_dir);
+    fprintf(fp, "dump_textures_dir = %s\n\n", cfg->video.dump_textures_dir);
+
+    fprintf(fp, "[audio]\n");
+    fprintf(fp, "master_volume = %u\n", cfg->audio.master_volume);
+    fprintf(fp, "sfx_volume = %u\n", cfg->audio.sfx_volume);
+    fprintf(fp, "music_volume = %u\n", cfg->audio.music_volume);
+    fprintf(fp, "voice_volume = %u\n", cfg->audio.voice_volume);
+    fprintf(fp, "muted = %d\n\n", cfg->audio.muted ? 1 : 0);
+
+    for (int p = 0; p < 2; ++p) {
+        fprintf(fp, "[p%d_controls]\n", p + 1);
+        fprintf(fp, "gamepad_index = %d\n", cfg->bindings[p].gamepad_index);
+        for (int i = 0; i < OMK4_ACTION_COUNT; ++i) {
+            fprintf(fp, "key_%s = %d\n", k_action_names[i], cfg->bindings[p].key_scancode[i]);
+        }
+        for (int i = 0; i < OMK4_ACTION_COUNT; ++i) {
+            fprintf(fp, "pad_%s = %d\n", k_action_names[i], cfg->bindings[p].pad_button[i]);
+        }
+        fprintf(fp, "\n");
+    }
+
+    fprintf(fp, "[net]\n");
+    fprintf(fp, "input_delay = %u\n", cfg->net.input_delay);
+    fprintf(fp, "max_rollback = %u\n", cfg->net.max_rollback);
+    fprintf(fp, "port = %u\n", (unsigned)cfg->net.port);
+    fprintf(fp, "relay_host = %s\n", cfg->net.relay_host);
+    fprintf(fp, "relay_port = %u\n", (unsigned)cfg->net.relay_port);
+    fprintf(fp, "desync_check_interval = %u\n", cfg->net.desync_check_interval);
+
+    if (ferror(fp) != 0) {
+        fclose(fp);
+        return OMK4_ERR_IO;
+    }
+    if (fclose(fp) != 0) {
+        return OMK4_ERR_IO;
+    }
+    return OMK4_OK;
+}
