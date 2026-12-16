@@ -38,8 +38,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build pkg-config libvorbis-dev xvfb \
-            libgl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
-            libxi-dev libxfixes-dev libxss-dev libwayland-dev libxkbcommon-dev \
+            libgl-dev libegl-dev libdrm-dev libgbm-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+            libxi-dev libxfixes-dev libxss-dev libxtst-dev libxinerama-dev \
+            libwayland-dev libxkbcommon-dev libdecor-0-dev \
             libdbus-1-dev libudev-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
             python3
 
@@ -199,7 +201,7 @@ jobs:
 
   build-macos:
     name: Package macOS arm64
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 

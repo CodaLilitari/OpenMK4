@@ -96,7 +96,16 @@ static void test_real_m6_tsv_if_present(const char *path)
 
 static void test_dump_and_replay_roundtrip(void)
 {
-    const char *tmp_path = "/tmp/openmk4_test_trace_roundtrip.tsv";
+    char tmp_path[512];
+#if defined(_WIN32)
+    const char *td = getenv("TEMP");
+    if (!td || !td[0]) td = getenv("TMP");
+    if (!td || !td[0]) td = ".";
+#else
+    const char *td = getenv("TMPDIR");
+    if (!td || !td[0]) td = "/tmp";
+#endif
+    snprintf(tmp_path, sizeof(tmp_path), "%s/openmk4_test_trace_roundtrip.tsv", td);
     Omk4SimState sim;
     omk4_sim_start_quick_fight(&sim, OMK4_MODE_VERSUS,
                                OMK4_FIGHTER_SCORPION, OMK4_FIGHTER_SUB_ZERO,
