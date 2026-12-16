@@ -5,6 +5,8 @@ OpenMK4 is developed by Andrei Kiralv with AI collaborators, credited by name:
 
   Red (Claude, by Anthropic): game plan, prior-art survey, repository setup and
   documentation
+  Muse Code (muse-wonder-full-1.0, by Meta): Phase 0 survey (CD and GOG
+  hashes, data/known-files.json, docs/binary-notes.md, tools/mk4_inspect.py)
 
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenMK4 AI Attribution Addendum

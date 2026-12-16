@@ -1,0 +1,613 @@
+{
+  "_comment": "SHA-256 fingerprints of known Mortal Kombat 4 (PC) builds. Hashes only; no game data is stored in this repository. Generated 2026-12-16 from the Phase 0 CD/GOG survey manifests with live re-hash spot checks; see docs/binary-notes.md. CD DIRECTX/ (278 files) and GOG __redist/ + tmp/ installer machinery are deliberately not fingerprinted here.",
+  "installers": {
+    "6f7418d47477da4fbd70e691cd3d387967d2571446dffe4d45cedbd4abb505da": {
+      "name": "setup_mortal_kombat_4_2.1_gog_v2_(94595).exe",
+      "source": "GOG offline installer, Mortal Kombat 4 2.1 GOG v2 (GOG game ID 1752794474, Inno Setup data 5.6.2)",
+      "size": 413788392,
+      "md5": "d22a69b93ed38a70d4b5f90b57538fbd"
+    },
+    "2fb75ba5a6469b32106c81f1af0404d43102d353e8e2e166d4fcd5e76b5b5a82": {
+      "name": "Mortal Kombat 4 (USA).zip",
+      "source": "1998 US PC CD as a Redump-style image zip (15 cue/bin tracks: track 1 MODE1/2352 data, tracks 2-15 audio)",
+      "size": 506458433
+    },
+    "ff722e368e7f6c832f34e36f2501350971cdd4c3809d97366bab38eb2d8ba2cc": {
+      "name": "Mortal Kombat 4 (USA).cue",
+      "source": "Cue sheet kept beside the CD image zip",
+      "size": 1722
+    }
+  },
+  "files": {
+    "2ac1a5ebc5b097432bf20a4f172fa2816fef1fbe67b0c95dad6596d724c70000": {
+      "name": "Mortal Kombat 4 (USA) (Track 01).bin",
+      "build": "cd-1998-us",
+      "note": "CD image MODE1/2352 data track (ISO 9660 volume MK4); 141912 raw 2352-byte sectors",
+      "size": 333777024
+    },
+    "0b5fe62243f7eccef35f3e64ded2a5638024fed213a5a0e2f30f1d0dd8b08f70": {
+      "name": "Mortal Kombat 4 (USA) (Track 02).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 6904 raw 2352-byte sectors",
+      "size": 16238208
+    },
+    "ce2c8ca7fd752c01f48fcc08cd79b11ee5e365422c4bfb7eaeb42a0ef440cb06": {
+      "name": "Mortal Kombat 4 (USA) (Track 03).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 6903 raw 2352-byte sectors",
+      "size": 16235856
+    },
+    "c1a71325224f285b485535e55818995198965bf6c4e68897aaf26f4bf1bc8e22": {
+      "name": "Mortal Kombat 4 (USA) (Track 04).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 6903 raw 2352-byte sectors",
+      "size": 16235856
+    },
+    "3a482adf140ec24ac770b63a0d8a7e0c9a9a5e6bb495d451a4a9f882a0cb0fa5": {
+      "name": "Mortal Kombat 4 (USA) (Track 05).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 6902 raw 2352-byte sectors",
+      "size": 16233504
+    },
+    "0dc801966753e28eff6168c82f5b1b1292128899222f7d1c05e35e992677d7dd": {
+      "name": "Mortal Kombat 4 (USA) (Track 06).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 6902 raw 2352-byte sectors",
+      "size": 16233504
+    },
+    "655346910a68a3d1b5ef39ebb4c27ef506bc95f0799ec2f2201a65125f41df75": {
+      "name": "Mortal Kombat 4 (USA) (Track 07).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 6902 raw 2352-byte sectors",
+      "size": 16233504
+    },
+    "1ff1197bd748df414f1f4ae4ace559cc135c6e3e37d0f5effb0de2131debdbe8": {
+      "name": "Mortal Kombat 4 (USA) (Track 08).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 6903 raw 2352-byte sectors",
+      "size": 16235856
+    },
+    "539109f9ed05e8f40f88a944ee38eaeae8e5d2e7d005f0334ebe7dc11e39baeb": {
+      "name": "Mortal Kombat 4 (USA) (Track 09).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 9152 raw 2352-byte sectors",
+      "size": 21525504
+    },
+    "d38b90bedcb71cc890c941e12ad9bac70e886d949af511ffdf76f6da51ed9100": {
+      "name": "Mortal Kombat 4 (USA) (Track 10).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 1252 raw 2352-byte sectors",
+      "size": 2944704
+    },
+    "ffcdb54a7ef51a4f4aeea8372b1611f78cb31d7c6149c1170f9e2b9287b45e71": {
+      "name": "Mortal Kombat 4 (USA) (Track 11).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 4200 raw 2352-byte sectors",
+      "size": 9878400
+    },
+    "423398f01d7d384d7116e68add5001d064b5bbba3cdc2dc6d581fa0ebf7ec412": {
+      "name": "Mortal Kombat 4 (USA) (Track 12).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 6903 raw 2352-byte sectors",
+      "size": 16235856
+    },
+    "c8f4ffa86d382c289a48870c82634bf5616129a98ba0375e14c4a6ea4dd7bf5b": {
+      "name": "Mortal Kombat 4 (USA) (Track 13).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 6902 raw 2352-byte sectors",
+      "size": 16233504
+    },
+    "647c3e05dc81aec5b6d14e546c04958d598a1b1518a477b36c68af6de4ad044e": {
+      "name": "Mortal Kombat 4 (USA) (Track 14).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 6902 raw 2352-byte sectors",
+      "size": 16233504
+    },
+    "692da18bfa2a54d985b85fd038a4189a20bae2be909cf4192f504027c5f025fb": {
+      "name": "Mortal Kombat 4 (USA) (Track 15).bin",
+      "build": "cd-1998-us",
+      "note": "CD image CD audio track; 6901 raw 2352-byte sectors",
+      "size": 16231152
+    },
+    "ff722e368e7f6c832f34e36f2501350971cdd4c3809d97366bab38eb2d8ba2cc": {
+      "name": "Mortal Kombat 4 (USA).cue",
+      "build": "cd-1998-us",
+      "note": "Cue sheet inside the CD image zip (15 tracks)",
+      "size": 1722
+    },
+    "f1e838875e3e3c600e55f9e4c06bd40157e719fd93430a2f52280f606dc68365": {
+      "name": "3DFX/GRTVGR.EXE",
+      "build": "cd-1998-us",
+      "note": "On the 1998 CD; not in the GOG package",
+      "size": 1590896
+    },
+    "ee1ca1215b6622c953b72f8698a6fe68cf7493eeed101b65210f929e5aeb56fa": {
+      "name": "AUTORUN.INF",
+      "build": "cd-1998-us",
+      "note": "On the 1998 CD; not in the GOG package",
+      "size": 50
+    },
+    "e1f2973038df1c73eee048d6821f460df6714accfc5d9914797658252c6abfbd": {
+      "name": "DATA/B_FUJIN.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3201160,
+      "md5": "c3dbab5802113a2248630bd4f85dde7d"
+    },
+    "d3a223767173d771bf438ef63b64236a98fe6d3a3ce455015eabebf8666dac53": {
+      "name": "DATA/B_GORO.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3222952,
+      "md5": "7a4289b83fc955b2b93fffd6b05115ae"
+    },
+    "daf8832ecf2f4739dcf0e1361199306f628d9b71f2ca11bf64b39bade6e5ccf3": {
+      "name": "DATA/B_JAREK.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3127576,
+      "md5": "3cbe428579f12ebb0b88b63a08ccfc7b"
+    },
+    "45d50c5bdf332eebf200373b531fdaa026c80c34e0c0b9e556dafc729ff4ca88": {
+      "name": "DATA/B_JAX.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3217792,
+      "md5": "9ada8412c554e0fb4720ec1867e3d26d"
+    },
+    "37756e17a241707699826b4d54b5fb317aab39bb22b932a37286c966c728212e": {
+      "name": "DATA/B_JNCAGE.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3154536,
+      "md5": "b4c3a0686adb769fc81de2e41cde93e7"
+    },
+    "570cbd1486b7e15f8bda38c93d41ade73a79a66f183d87e1eae2fd66b51b5a9d": {
+      "name": "DATA/B_KAI.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3037020,
+      "md5": "9d5b7d1bdf736d90ac9cd3da3cedc8b1"
+    },
+    "95addf407f5d57e295d9d6912a2a3eb9f10bc9199ca43d1b99c5df48282d6c12": {
+      "name": "DATA/B_LUKANG.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3183784,
+      "md5": "60486f1cb172576746064f537022e4da"
+    },
+    "2243de336093a2a2bd77a3990e136d248ff454eaf51700796470cf7216b0c2f8": {
+      "name": "DATA/B_QUANCH.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3102256,
+      "md5": "ee47cefeae4870f238c0c5f83655b9af"
+    },
+    "977becf688c6090e2b0241c17d7f6d7645a362c7d808ac37278e7861d8c4b8a5": {
+      "name": "DATA/B_RAIDEN.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3384872,
+      "md5": "702d1d35a033924b5ee37dd3da6de643"
+    },
+    "48922f98d1dccac3b9fa73b8a4b26f0001d17179c9876b753857f796e84a59b5": {
+      "name": "DATA/B_REIKO.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3019300,
+      "md5": "c2d5f363811d6cb05a059d9ed547d2ec"
+    },
+    "d128f1fe39173381d792142646efd2bcd566ce1df4d9dd36de1472064dd27618": {
+      "name": "DATA/B_REPTLE.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3115236,
+      "md5": "e86d39a6db63634a9f2a39dbefd9474c"
+    },
+    "9ea2136dd891665303898d854f9d19e7175ca321d3e67403066af96af3a80475": {
+      "name": "DATA/B_SCORPN.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3118984,
+      "md5": "5e5195c3860b67bfa09d6b8ecf5c8d8f"
+    },
+    "00a82f84d4e7707abd62b5b6b5abe58b8d9797cd0ee80a2b01b337b656a86be8": {
+      "name": "DATA/B_SHINOK.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3090752,
+      "md5": "7addd644b8e22a40c19d1392580cafe3"
+    },
+    "7b99d68f3e2057f80bf65309dc4df5fe06fe53202839a0320dec67a16a76748b": {
+      "name": "DATA/B_SONYAB.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3122876,
+      "md5": "06bbaf9c3e5fab90103727ee6e832859"
+    },
+    "9bfc8f7d7d84a469f153b9de681e32b00dffc83484fa981ce403b52aa2f26278": {
+      "name": "DATA/B_SUBZRO.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3219648,
+      "md5": "f46ebb6b1db4b81993551f1376c8f6c1"
+    },
+    "3f80195392714f0832a8573a2159d7afd468cd098cd6d125db6c662fee1f2695": {
+      "name": "DATA/B_TANYA.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3184488,
+      "md5": "451801f2a97bb29d1ad2db4d406610bf"
+    },
+    "af1c35a9d68161b433016a56b8834e551638b1c6d99730fc11c6ded3b6c3f1e7": {
+      "name": "DATA/E_FUJIN.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 13513340,
+      "md5": "c5f15c940a6e6c55276898b21da1641a"
+    },
+    "26b5818c784a9c8711a09f64f6c3e67d25a645e9471e2a369a811f6f380c4c47": {
+      "name": "DATA/E_JAREK.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 3030436,
+      "md5": "3028108688501791be64b377459a4351"
+    },
+    "e5eb70476fdfa3c5e9690941a2b36c7097307e8fd6d9ffcf1e0a9f5463b7080a": {
+      "name": "DATA/E_JAX.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 6800540,
+      "md5": "6f18736684e5a8d4da32c516c908ca07"
+    },
+    "c2b38b809b6a3d7f3c8fa9a0b404003508c319dc63160cbf5a10c3bd3c57a659": {
+      "name": "DATA/E_JNCAGE.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 9432032,
+      "md5": "d00bceac4d8a3e1fcf94069c800db465"
+    },
+    "9922e52eac322d952fd1afab9552d3f4cb9500ed48dc885f0d5b4577c357aa83": {
+      "name": "DATA/E_KAI.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 9312544,
+      "md5": "7daf3245cb90fa2f17c73d00845bc045"
+    },
+    "8faf2da5718f5f7ae12578442065f6b00c1899cffec6465434469b4088c73086": {
+      "name": "DATA/E_LUKANG.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 11474092,
+      "md5": "268360d0150e122ab561e2a5a8c001fd"
+    },
+    "2a6a597271ba2e6f185214f99d9e05ee52c43f136d5c9330495b869538bd1d22": {
+      "name": "DATA/E_QUANCH.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 16067652,
+      "md5": "6680e1d7e297978617ca43f16ceb81bb"
+    },
+    "f6af9d1e7f7a9db5cf3a11ca9967595dad8baca52ae8e43ef5b34e8426b8dcd4": {
+      "name": "DATA/E_RAIDEN.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 10866460,
+      "md5": "803fd6b01a837235907a4ef1024212fb"
+    },
+    "08504b34d04aa95a5b9e286720b685d1938786917c2d96f875ba31d8ab62abe5": {
+      "name": "DATA/E_REIKO.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 8205292,
+      "md5": "e45375980f2160ec0037e6cb539d9c12"
+    },
+    "5e9146b782ce57ba764e452555bfdd8011ee7355e43bc000fcd922054d7538ef": {
+      "name": "DATA/E_REPTLE.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 18029992,
+      "md5": "7a145cf1dcb5977c55f618f279c1772d"
+    },
+    "373193ed195b5adbacfd7c52f147751b57cdf76d8e9ce26798416da79397c145": {
+      "name": "DATA/E_SCORPN.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 13609168,
+      "md5": "9be12cff6e01670c4d182936b2c61aef"
+    },
+    "c7b890cf48d341893c0d7ce14c145461b9d0a2d70b28561601b725828dd23f2c": {
+      "name": "DATA/E_SHINOK.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 9516808,
+      "md5": "21d0403a5a170238cf6d6e365f4c7a4f"
+    },
+    "e383777faa3d1f315ea4c00a81813967cdee809c587d3ffbf7cdb1f99cde2075": {
+      "name": "DATA/E_SONYAB.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 10524732,
+      "md5": "d61f34567a2dd6c6e1ed870a14691cd0"
+    },
+    "52e73ba1ea7ce61c5ae2884534739c9dcb345ef802e0ba9c763e9270b0b180fd": {
+      "name": "DATA/E_SUBZRO.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 15882208,
+      "md5": "1b442c7880f9ae1c2da3e54c56fdaf28"
+    },
+    "4958c0fa0138aa6193f2aed0262e1eea0cc3ecc785ffa7708e1bcd6ad029ced9": {
+      "name": "DATA/E_TANYA.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 14482652,
+      "md5": "f4855bc60c18f530c70157c8b89db69f"
+    },
+    "5c35fe36267039f5fc3aec4f52a8160f62e62f6dc289704174ff62f59c976d4f": {
+      "name": "DATA/FILESYS.DAT",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 24099408,
+      "md5": "bb0973a54a849063e00f96f0f6cfd1e7"
+    },
+    "45791cdf120f825d422b51be96ce856395808dca43c5f983aed33541fa9140f5": {
+      "name": "DATA/MK4.EXE",
+      "build": "cd-1998-us",
+      "note": "CD MK4.EXE, PE timestamp 1998-06-19T14:41:50Z, entry VA 0x4C56D0; see docs/binary-notes.md",
+      "size": 1182720,
+      "md5": "a2559924cb8d704907c9517818bb850d"
+    },
+    "97302ec111abcb9c153061af2dc3e2201d84b238d431a066f8372e2e6a8f0e8e": {
+      "name": "DATA/M_EURO.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 1344072,
+      "md5": "980ff900184598e322ff9b570955b1a7"
+    },
+    "80a6363b78439f1f5fb21a59ee0c994fd67778667121f62a9bca7988e113abb2": {
+      "name": "DATA/M_INTRO.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 16794084,
+      "md5": "f7edc1b9f3e856c06fe6e9b015060b91"
+    },
+    "adee8eca99ad0a70e3fa5faab3773eb5492b19cd76dae6a4632cfe4b77949c0b": {
+      "name": "DATA/M_KOMERC.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 5118432,
+      "md5": "6149c8fc199c0622946e613f26d8f1cb"
+    },
+    "a49414ebb73eb58f066ce0ba31cb84f4b37730c0b35326dcb55f06604225f2bd": {
+      "name": "DATA/M_MIDWAY.ECM",
+      "build": "cd-1998-us+gog-2.1-v2",
+      "note": "Byte-identical in CD DATA/ and GOG install root; see docs/binary-notes.md",
+      "size": 1836520,
+      "md5": "08189e15ec513d2b85af324cff07c3b9"
+    },
+    "0fdb7d312b6111ec5cbc112740dc0b0207125a7c276bcc0dd6a586af14b418d8": {
+      "name": "SETUP.EXE",
+      "build": "cd-1998-us",
+      "note": "On the 1998 CD; not in the GOG package",
+      "size": 435200
+    },
+    "ee349a252fc5d6790cc324ac0ba2fb9ca35ab62bf0c682bfd7d5fd0a106d8235": {
+      "name": "mk4.exe",
+      "build": "gog-2.1-v2",
+      "note": "GOG mk4.exe, PE timestamp 1998-06-18T19:37:43Z, entry VA 0x4C5240; see docs/binary-notes.md",
+      "size": 1168896,
+      "md5": "fe9c5c4890f7b451e65248b7dfe7d24e"
+    },
+    "a83b09612ec017eef5c690b7165bf2aa0216f67ef2234e60a632a467eda4bd8a": {
+      "name": "Music/Track02.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 3274569,
+      "md5": "70ac59f4c9e12ade687b2ed83e9eed3f"
+    },
+    "ef2f99947adb4dcd1825b4b45ce8402028d0cfbb3fe95093d0832075fe64706d": {
+      "name": "Music/Track03.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 3208460,
+      "md5": "8eae783ef5be5a773916169e4cfacc98"
+    },
+    "ae844611d0d4995221b6527631ec82aea843cdfb1e6d80d14cb0e5e19c13ae74": {
+      "name": "Music/Track04.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 3367030,
+      "md5": "2cf894ec553e7252f02a13efa473df7e"
+    },
+    "fc56bfe79a914b5f03536d27cfa5e4cd11cdcb779a4bb99fa58d3654bedb1045": {
+      "name": "Music/Track05.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 3644881,
+      "md5": "be344086504e17494629a1a98035ebb7"
+    },
+    "5a8dd78761174fcc9bb8a912aadb10e5ad456e19f503c61e5e0d9b2a80c773e8": {
+      "name": "Music/Track06.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 3425303,
+      "md5": "872ab93d68ce0d8de56869355dafaf78"
+    },
+    "387ed6b7b3f97846e2e395538c2dfc2a1170684546fc81efc0869e48ef4695da": {
+      "name": "Music/Track07.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 3434087,
+      "md5": "1a6ef6badbcbe2425e740b212e60e107"
+    },
+    "6ed544182bf055d94c091daf429fe8a4df12d6edf7ce8d9abd2546a7369b21d0": {
+      "name": "Music/Track08.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 3537305,
+      "md5": "83b2a9bb5e932fb56bdd93fad1502283"
+    },
+    "33b6c5357b4e5254ce009fcc2585206b914048b49a284582fa7791934f2d2b62": {
+      "name": "Music/Track09.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 4970269,
+      "md5": "cf96ca1670a6f6958959dc25093c2823"
+    },
+    "6b3870eea5e7d4de45d1b682a9e11c41ecc23b27b9b8e176f2a868bfe1787f4a": {
+      "name": "Music/Track10.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 582525,
+      "md5": "725b572d78640afec76542d7d893676f"
+    },
+    "d4273bb77273f4593f06b294b0f88f25614bfbcf5503d05c07835a808ac4e910": {
+      "name": "Music/Track11.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 2081836,
+      "md5": "52d0833a294e89adee75d6b111fc939a"
+    },
+    "9ca060ca09b3bd2483d81ae32996e1f94b32cb5d37c10e67aa77e6140b3bb582": {
+      "name": "Music/Track12.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 3392963,
+      "md5": "d3ccffe160022667f6c895e3a1b1c893"
+    },
+    "4ca9b9e45bacf279a67610783973e525e134b6ef47fa521816553a0b526f9ce0": {
+      "name": "Music/Track13.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 3334327,
+      "md5": "45c2ea7d78084720c82cce4c09ff6383"
+    },
+    "76a863b3e88861bf814f3b4399065d1ba5dc456b30e01097fab29d12e42fb69f": {
+      "name": "Music/Track14.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 3359168,
+      "md5": "121003debf95bbdee57bddc817d58555"
+    },
+    "4e4eb9c67abb99321eeb7bcfffe3017d487062f24e270cd8f1c20f7eefb1daf8": {
+      "name": "Music/Track15.ogg",
+      "build": "gog-2.1-v2",
+      "note": "GOG OGG music served by _INMM.dll; CD-DA correspondence by name/order only (not byte-checked)",
+      "size": 2966400,
+      "md5": "5ba5b9797be1fe26c6c537783ac3a6f9"
+    },
+    "262c70749ac24b4d3691e39767d3e01b5b4957b9b82768186e5faa58f395ceba": {
+      "name": "3DfxSpl2.dll",
+      "build": "gog-2.1-v2",
+      "note": "3Dfx splash DLL shipped by GOG (COFF 1999-10-16)",
+      "size": 1105408,
+      "md5": "08a1b06fe2fee5a1e3b33f1d71b84705"
+    },
+    "6a946c4e2e3950f3d7c8414fb955671f856adb1cadab853cdd4ad7068cfeb8e7": {
+      "name": "_inmm.dll",
+      "build": "gog-2.1-v2",
+      "note": "GOG WinMM wrapper 1.0.0.1318; the GOG exe imports its WinMM names from here",
+      "size": 141824,
+      "md5": "0afe93474bec263265332ad3f1c648a5"
+    },
+    "11aea6ea42f31434cf7a731654072e4ff593d989d8c170033a4f9eccde0007da": {
+      "name": "dinput.dll",
+      "build": "gog-2.1-v2",
+      "note": "GOG Input wrapper 1.1.0.1713",
+      "size": 873472,
+      "md5": "c3967169cbe578b36e870caa3db471a2"
+    },
+    "68388eb878d9c8b674be711f84f8a7635fea269878d7a7f01e1eb7b6b5a0e2cf": {
+      "name": "glide2x.dll",
+      "build": "gog-2.1-v2",
+      "note": "nGlide Glide wrapper (poses as 3Dfx Glide 2.61.00.0658)",
+      "size": 1107456,
+      "md5": "41eca1488e2235d8d328b38ee5ba210a"
+    },
+    "36e237b5d98c259eb9c03ee7ec91943a0a58c61ff675f52914c4a1f7cd2894e1": {
+      "name": "goggame-1752794474.hashdb",
+      "build": "gog-2.1-v2",
+      "note": "GOG file hash database (ZIP container)",
+      "size": 1993,
+      "md5": "919b71aaa990a71a3d66473950adbaa5"
+    },
+    "fd7aefc80c42ce81e40669d18e153b9cd71a254cbfcb08312cf82267cae01dce": {
+      "name": "goggame-1752794474.info",
+      "build": "gog-2.1-v2",
+      "note": "GOG Galaxy metadata (buildId 60134674203711184)",
+      "size": 1211,
+      "md5": "90838cba95c22977bd7ee35a2cd355cd"
+    },
+    "667c398a51e670b315fdbbde9702d935fe0affb1026e363a9f521e6258499ff6": {
+      "name": "goggame-1752794474.script",
+      "build": "gog-2.1-v2",
+      "note": "GOG install script (registry actions)",
+      "size": 2214,
+      "md5": "c7db8a47cfb3e2d8780a2bac883466f1"
+    },
+    "a1364061f11f81ab5bf25cae2d5a404eab123b345d139a3f96b85f520bcf798f": {
+      "name": "goginput.ini",
+      "build": "gog-2.1-v2",
+      "note": "GOG input wrapper configuration",
+      "size": 38585,
+      "md5": "d46f369beac7446e91a4457e6c53f2c4"
+    },
+    "385780848dddd4eaba9ff03b11fbecd03a48ea0d6e75ae442ea7a3af42069037": {
+      "name": "libogg.dll",
+      "build": "gog-2.1-v2",
+      "note": "Ogg library for the _INMM music path",
+      "size": 295424,
+      "md5": "f828b8cf942f712352be16b25ecb6da5"
+    },
+    "e98853f7f73eaeebd4be44c1ae89c336c68ab9545b9cea43b6ccd366ea392c16": {
+      "name": "libvorbis.dll",
+      "build": "gog-2.1-v2",
+      "note": "Vorbis library for the _INMM music path",
+      "size": 777216,
+      "md5": "a95d45d009088815acb47913ff379a38"
+    },
+    "31f9cccef294fc1505b68e127988b8bba8cc38486772a74de5114a61dbcc7edf": {
+      "name": "libvorbisfile.dll",
+      "build": "gog-2.1-v2",
+      "note": "VorbisFile library for the _INMM music path",
+      "size": 112640,
+      "md5": "501bf16013acf610b0125a98e1c84105"
+    },
+    "b12a2145e88d65c935f95abd468f1c44cbd8275ae02af63e722bda35f142fbac": {
+      "name": "manual.pdf",
+      "build": "gog-2.1-v2",
+      "note": "Manual PDF shipped by GOG",
+      "size": 701796,
+      "md5": "b3867b1f72ab4f850201808b147a8411"
+    },
+    "e26c5c513680467265ea6741d7dfb982e3c30cc0c41e596fd5ea8eb0eb7d55f7": {
+      "name": "nglide_config.exe",
+      "build": "gog-2.1-v2",
+      "note": "nGlide Configurator (Zeus Software)",
+      "size": 454656,
+      "md5": "78b744a71d26e60f7b157313f670d352"
+    },
+    "3c38531c65f665e1cc08f87d8ad3589da20a3a191e40111b9ae598dbc0edcbbf": {
+      "name": "nglide_config.ini",
+      "build": "gog-2.1-v2",
+      "note": "nGlide configuration as shipped by GOG",
+      "size": 87,
+      "md5": "69f317eb90ee0137a3f213700f47fbec"
+    },
+    "fa3f76893dc8a460799d7080e800bd559bfb7a8410abc7b4ba66961fe22e37ad": {
+      "name": "nglide_readme.txt",
+      "build": "gog-2.1-v2",
+      "note": "nGlide readme as shipped by GOG",
+      "size": 24713,
+      "md5": "d9cfa5db8bb27d06e7ae810d3fe531fd"
+    },
+    "415ea0593ec9e0d1d119bd52221a49754d8ccc82a9f60523dc51d3b504e6e1e5": {
+      "name": "Readme.txt",
+      "build": "gog-2.1-v2",
+      "note": "Sold Out Software Readme V.2.1 ENGLISH (line 7)",
+      "size": 10814,
+      "md5": "bebe9c608d5d4bc1935fdf74d10279d1"
+    }
+  }
+}

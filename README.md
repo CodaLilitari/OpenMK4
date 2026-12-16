@@ -2,9 +2,9 @@
 
 OpenMK4 is a reverse-engineering and reimplementation project for **Mortal Kombat 4** on the PC (Eurocom and Midway, 1998). The goal is to run it natively and well on modern machines, in the spirit of [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2) and our own [OpenOutwars](https://github.com/CodaLilitari/OpenOutwars).
 
-**Can I play it yet?** No. This is day one (16 December 2026): the repository, the [game plan](docs/game-plan.md) and the [handoff](docs/handoff.md) exist, and no code has been written.
+**Can I play it yet?** No. Phase 0 (survey) is done (16 December 2026): both the 1998 CD and GOG's release have been unpacked and hashed, and their executables compared in [binary notes](docs/binary-notes.md), checked by `python tools/mk4_inspect.py <install-folder-or-.cue>`. Headline finding: **neither executable on hand is mk4decomp's build** — the CD's `MK4.EXE` has MD5 `a2559924…` and GOG's has `fe9c5c48…`, not `a3d2bf7f…` — so the reference-executable recommendation (CD primary, GOG comparison) waits for Andrei's decision before any symbol work starts.
 
-[Game plan](docs/game-plan.md) · [Developer handoff](docs/handoff.md) · [Rules for contributors](AGENTS.md)
+[Game plan](docs/game-plan.md) · [Developer handoff](docs/handoff.md) · [Binary notes](docs/binary-notes.md) · [Rules for contributors](AGENTS.md)
 
 ## Why another MK4 project
 
@@ -31,6 +31,7 @@ This repository contains code, documentation and file hashes only: no executable
 
 - **Andrei Kiralv**: project lead
 - **Red** (Claude, by Anthropic): game plan, prior-art survey, repository setup and documentation
+- **Muse Code** (muse-wonder-full-1.0, by Meta): Phase 0 survey — CD/GOG unpacking and hashes, `data/known-files.json`, [binary notes](docs/binary-notes.md), `tools/mk4_inspect.py` and its tests
 
 ## License
 
