@@ -28,6 +28,8 @@ While planning [OpenMKGold](https://github.com/CodaLilitari/OpenMKGold), Andrei 
 
 ## Next, in order
 
+Steps 1 to 3 are handed to Muse Code in [handoff-muse-2026-12-16.md](handoff-muse-2026-12-16.md).
+
 1. **Hash both executables.** Pull `MK4.EXE` from the CD image's data track and from the GOG installer (`innoextract -e -d mk4-gog setup_mortal_kombat_4_2.1_gog_v2_(94595).exe`), outside any checkout. Record SHA-256 and MD5 for every file in `data/known-files.json`, and list what GOG added (wrappers, patched files, OGG music).
 2. **Choose the reference** (question 1) and write it into [AGENTS.md](../AGENTS.md#addresses).
 3. **`tools/mk4_inspect.py`**: read-only report of an install, CD image or GOG installer against `data/known-files.json`.
