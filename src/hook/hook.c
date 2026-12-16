@@ -96,6 +96,17 @@ void *omk4_patch_jump(void *target, void *replacement, SIZE_T stolen_len)
     if (!tramp)
         return NULL;
     memcpy(tramp, t, stolen_len);
+    /* If the stolen prologue is a single 5-byte relative CALL (0xE8) or
+     * JMP (0xE9), relocate its displacement to remain valid from tramp. */
+    if (stolen_len == 5 && (tramp[0] == 0xE8 || tramp[0] == 0xE9)) {
+        int32_t orig_rel;
+        const uint8_t *orig_dest;
+        int32_t new_rel;
+        memcpy(&orig_rel, t + 1, 4);
+        orig_dest = (t + 5) + orig_rel;
+        new_rel = (int32_t)(orig_dest - (tramp + 5));
+        memcpy(tramp + 1, &new_rel, 4);
+    }
     write_rel_jump(tramp + stolen_len, t + stolen_len);
     FlushInstructionCache(GetCurrentProcess(), tramp, stolen_len + 5);
 
@@ -129,6 +140,27 @@ void *omk4_install_detour(DWORD csv_va, const char *csv_name,
     else
         omk4_log("openmk4-hook: detour %s (%08x) FAILED to patch", csv_name, csv_va);
     return tramp;
+}
+
+void *omk4_install_detour_checked(DWORD csv_va, const char *csv_name,
+                                   void *replacement, SIZE_T stolen_len,
+                                   const uint8_t *expected_prologue,
+                                   SIZE_T expected_len)
+{
+    uintptr_t runtime;
+
+    if (!omk4_gate_check()) {
+        omk4_log("openmk4-hook: detour %s (%08x) refused by gate", csv_name, csv_va);
+        return NULL;
+    }
+    runtime = (uintptr_t)GetModuleHandleA(NULL) + (csv_va - OMK4_CD_IMAGE_BASE);
+    if (expected_prologue && expected_len > 0 &&
+        memcmp((const void *)runtime, expected_prologue, expected_len) != 0) {
+        omk4_log("openmk4-hook: detour %s (%08x) REFUSED: prologue mismatch",
+                 csv_name, csv_va);
+        return NULL;
+    }
+    return omk4_install_detour(csv_va, csv_name, replacement, stolen_len);
 }
 
 BOOL omk4_install_iat_hook(DWORD iat_va, const char *name,
@@ -281,7 +313,12 @@ void omk4_on_host_ready(const char *trigger)
         return;
     omk4_log("openmk4-hook: active via %s; running gate", trigger ? trigger : "?");
     if (omk4_gate_check()) {
-        install_hkcu_registry_fallback();
+        if (omk4_rep_need_reg_iat_shim()) {
+            install_hkcu_registry_fallback();
+        } else {
+            omk4_log("openmk4-hook: HKLM->HKCU registry IAT shim retired "
+                     "(handled natively by Config_* replacements; set OMK4_REG_IAT_SHIM=1 to force)");
+        }
         omk4_install_mci_cue_if_configured();
         omk4_install_trace_if_configured();
         omk4_install_replacements();

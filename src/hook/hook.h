@@ -6,6 +6,7 @@
 #define OMK4_HOOK_H
 
 #include <windows.h>
+#include <stdint.h>
 
 /* CD build MK4.EXE, SHA-256 (data/known-files.json). */
 #define OMK4_CD_EXE_SHA256 \
@@ -39,6 +40,13 @@ void *omk4_patch_jump(void *target, void *replacement, SIZE_T stolen_len);
  * omk4_gate_check passes. */
 void *omk4_install_detour(DWORD csv_va, const char *csv_name,
                            void *replacement, SIZE_T stolen_len);
+
+/* Gated installer with runtime prologue verification: refuses to patch
+ * if the live bytes at csv_va do not exactly match expected_prologue. */
+void *omk4_install_detour_checked(DWORD csv_va, const char *csv_name,
+                                   void *replacement, SIZE_T stolen_len,
+                                   const uint8_t *expected_prologue,
+                                   SIZE_T expected_len);
 
 /* Gated IAT slot patcher: replaces a single 32-bit import slot in the
  * host exe, storing the previous function pointer in *orig_out. */
