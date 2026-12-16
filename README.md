@@ -2,8 +2,9 @@
 
 OpenMK4 is a clean-room reverse-engineering and reimplementation project for **Mortal Kombat 4** on the PC (Eurocom and Midway, 1998), built in the spirit of [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2) and [OpenOutwars](https://github.com/CodaLilitari/OpenOutwars).
 
-**Can I play it yet?** **Yes.** All four phases (Phases 0–4) are implemented and verified as of 16 December 2026:
-- **Standalone 64-bit C11 engine (`openmk4`)**: runs natively on **Linux x86_64** and **Windows x86_64** with SDL3, OpenGL 3.3 Core, Classic 4:3 (320×240 software / 640×480 Glide + scanlines) and Enhanced 16:9 widescreen rendering, 64-bit FNV-1a hash custom texture packs, rebindable keyboard/mouse/gamepad controls, 32-voice ESF/ECM/CD-DA audio mixing (loose `.wav`/`.ogg` or direct Red Book `.cue`/`.bin`), deterministic 64-bit simulation with trace dump/replay, and controller-only UDP rollback netcode + relay.
+**Can I play it yet?** **Yes.** All four phases (Phases 0–4) are implemented, verified, and packaged for **Windows (x64)**, **Linux (x64)**, and **macOS (Apple Silicon arm64)**:
+- **Prebuilt Releases**: Download the latest release for your OS from [GitHub Releases](https://github.com/CodaLilitari/OpenMK4/releases) — no copyrighted game files are bundled. Launch `openmk4` and use the built-in **Asset Setup GUI** (native OS folder/file picker, or drag-and-drop) to point at your own 1998 PC CD install, GOG install, or `.cue`/`.iso`/`.bin` disk image.
+- **Standalone 64-bit C11 engine (`openmk4`)**: runs natively on **Windows**, **Linux**, and **macOS** with SDL3, OpenGL 3.3 Core, built-in ISO-9660 + `.cue`/`.bin` asset importer, Classic 4:3 (320×240 software / 640×480 Glide + scanlines) and Enhanced 16:9 widescreen rendering, 64-bit FNV-1a hash custom texture packs, rebindable keyboard/mouse/gamepad controls, 32-voice ESF/ECM/CD-DA audio mixing (loose `.wav`/`.ogg` or direct Red Book `.cue`/`.bin`), deterministic 64-bit simulation with trace dump/replay, and controller-only UDP rollback netcode + relay.
 - **Phase 2 Hook-and-Replace (`src/hook/dsound.dll`)**: **66 active C detours** (plus superseded `DeobfuscateConfig` core) running inside the unmodified 1998 CD `MK4.EXE` (SHA-256 `45791cdf…40f5`), retiring the legacy `ADVAPI32` HKLM→HKCU IAT shim in active mode, passing **105/105** `test_harness.exe` unit checks and matching both M6 Arcade (`bf5ff831…`) and 2P Versus (`08ed60cb…`) live fight traces byte-for-byte in shadow and active modes ([replacements](docs/replacements.md)).
 
 [Game plan](docs/game-plan.md) · [Developer handoff](docs/handoff.md) · [Binary notes](docs/binary-notes.md) · [File formats](docs/file-formats.md) · [Traces](docs/traces.md) · [Replacements](docs/replacements.md) · [Rules for contributors](AGENTS.md)
@@ -24,6 +25,10 @@ All standalone screenshots below were rendered directly from the user's own 1998
 | --- | --- |
 | ![OpenMK4 Live 512x512 HD Texture Pack Override](docs/screenshots/openmk4-texture-pack.png) | ![OpenMK4 Two-Process UDP Rollback Netplay](docs/screenshots/openmk4-netplay-rollback.png) |
 
+| First-Run & In-Game Asset / Disk-Image Setup GUI (`F6`) |
+| --- |
+| ![OpenMK4 Asset Setup GUI](docs/screenshots/openmk4-asset-setup.png) |
+
 <details>
 <summary>Phase 2 live hook-and-replace inside unmodified 1998 CD MK4.EXE</summary>
 
@@ -32,6 +37,18 @@ All standalone screenshots below were rendered directly from the user's own 1998
 *Unmodified 1998 CD `MK4.EXE` running under HKCU via `src/hook/` (`dsound.dll`), with deterministic trace capture and 66 active C replacements verified byte-identical against M6 Arcade and 2P Versus traces.*
 
 </details>
+
+## Downloads & Quick Start
+
+Prebuilt release packages for **Windows x64** (`.zip`, including `openmk4.exe`, runtime DLLs, and optional `hook\dsound.dll`), **Linux x64** (`.tar.gz` with bundled `libSDL3.so.0`), and **macOS arm64** (`.dmg` + `.tar.gz` containing `OpenMK4.app`) are published on [GitHub Releases](https://github.com/CodaLilitari/OpenMK4/releases).
+
+### Selecting Your Original Game Assets (GUI)
+No game assets are bundled with OpenMK4. On first launch — or anytime by pressing **`F6`** from the Main Menu / Options (or passing `--setup`) — the **Asset Setup GUI** lets you supply your own copy:
+- **Browse Install Folder…**: Native OS folder picker for an original 1998 PC CD install, a [GOG](https://www.gog.com/game/mortal_kombat_4) install, or a mounted/extracted MK4 CD-ROM (`DATA/FILESYS.DAT`). Validated in-place without copying files.
+- **Browse Disk Image… (`.cue` / `.iso` / `.bin` / `FILESYS.DAT`)**: Native OS file picker backed by OpenMK4's clean-room ISO-9660 & MODE1/MODE2 `.cue`/`.bin` extractor. Extracts `FILESYS.DAT` and all `*.ECM` movies into your per-user OpenMK4 data folder with a live progress bar while preserving the `.cue` link for Red Book CD-DA audio tracks.
+- **Drag & Drop**: Drag any MK4 install folder or `.cue`/`.iso`/`.bin` disk image directly onto the OpenMK4 window.
+- **Auto-Detect / Manual Path**: Scans standard local and GOG install locations or lets you paste (`Ctrl+V` / `Cmd+V`) a path manually.
+- Your chosen `data_dir` and `cd_cue_path` are saved automatically to `openmk4.cfg` in your user config directory (`%APPDATA%\OpenMK4\OpenMK4\` on Windows, `~/Library/Application Support/OpenMK4/OpenMK4/` on macOS, `~/.local/share/OpenMK4/OpenMK4/` on Linux, or `./openmk4.cfg` when present for portable installs).
 
 ## Building & Running
 
@@ -47,13 +64,24 @@ cmake --build /tmp/openmk4-build-linux
 ctest --test-dir /tmp/openmk4-build-linux --output-on-failure
 ```
 
-Run `openmk4` pointing at your own MK4 CD install or GOG directory:
+Run `openmk4` (opens the Asset Setup GUI on first run, or point directly at a folder or `.cue`/`.iso` disk image):
 
 ```bash
+/tmp/openmk4-build-linux/src/game/openmk4
+# or pass an install folder / disk image directly:
 /tmp/openmk4-build-linux/src/game/openmk4 --data-dir /path/to/mk4/install
 ```
 
-### Windows (x86_64, MinGW-w64 cross-compile)
+### macOS (Apple Silicon / Intel, Homebrew SDL3)
+
+```bash
+brew install sdl3 libvorbis pkg-config cmake ninja
+cmake -S . -B /tmp/openmk4-build-macos -G Ninja -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+cmake --build /tmp/openmk4-build-macos
+/tmp/openmk4-build-macos/src/game/openmk4
+```
+
+### Windows (x86_64, MinGW-w64 native or cross-compile)
 
 Core, deterministic simulation, and rollback netcode targets build with zero external dependencies; pass an SDL3 MinGW dev archive (`-DOMK4_SDL3_PREFIX=...`) or explicit SDL3 include directory + `SDL3.dll` to build the full standalone `openmk4.exe`:
 
@@ -68,7 +96,7 @@ cmake --build /tmp/openmk4-build-win64
 
 ### Common CLI Flags
 
-- **Assets & Config**: `--data-dir <dir>` (or `OPENMK4_DATA_DIR`), `--cd-cue <path>`, `--config <path>`, `--override-dir <dir>`
+- **Assets & Config**: `--data-dir <dir|img>` (folder or `.cue`/`.iso`/`.bin`, or `OPENMK4_DATA_DIR`), `--cd-cue <path>`, `--config <path>`, `--override-dir <dir>`, `--setup` (open Asset Setup GUI)
 - **Video & Texture Packs**: `--classic` (320×240 4:3), `--glide` (640×480 4:3), `--enhanced` (native 16:9 widescreen), `--width <W> --height <H>`, `--fullscreen`, `--scanlines`, `--no-vsync`, `--dump-textures <dir>`, `--texture-pack <dir>`
 - **Determinism & Traces**: `--replay-trace <path>`, `--dump-trace <path>`, `--headless`, `--headless-frames <N>`, `--screenshot <path.png>`, `--seed <hex|dec>`, `--start-screen <boot|attract|menu|select|fight|options|theater>`, `--start-fight`, `--p1 <0..17> --p2 <0..17> --stage <0..11>`
 - **Rollback Netplay**: `--net-host <port>`, `--net-join <host:port>`, `--net-relay <host:port>`, `--net-room <code32>`, `--net-delay <0..6>`, `--net-rollback <1..12>`
@@ -85,8 +113,8 @@ Builds `dsound.dll` + `test_harness.exe` under MSVC x86 `/W4 /WX` and runs all 1
 
 | Module | Target | Responsibility |
 | --- | --- | --- |
-| `src/core/` | `omk4_core` | Portable C11 decoders: `FILESYS.DAT` + loose overrides (`omk4_fsys`), ESF + CD 89-entry IMA-ADPCM (`omk4_esf`), ECM 15fps EDL+MPC video & audio (`omk4_ecm`), `.TGA`/`.GEO`/`.AP0`+`.AP1` + 18-fighter/12-stage/UI manifests (`omk4_assets`), `openmk4.cfg` (`omk4_config`), Red Book `.cue`/`.bin` + `.wav`/`.ogg` streaming (`omk4_cdmusic`) |
-| `src/platform/` | `omk4_platform` | SDL3 window + GL 3.3 context + 60 Hz pacer (`omk4_platform`), keyboard/mouse/gamepad + rebinding + trace/rollback input override (`omk4_input`), 32-voice ESF/ECM/CD-DA audio mixer + headless fallback (`omk4_audio`) |
+| `src/core/` | `omk4_core` | Portable C11 decoders: `FILESYS.DAT` + loose overrides (`omk4_fsys`), ESF + CD 89-entry IMA-ADPCM (`omk4_esf`), ECM 15fps EDL+MPC video & audio (`omk4_ecm`), `.TGA`/`.GEO`/`.AP0`+`.AP1` + 18-fighter/12-stage/UI manifests (`omk4_assets`), `openmk4.cfg` (`omk4_config`), Red Book `.cue`/`.bin` + `.wav`/`.ogg` streaming (`omk4_cdmusic`), ISO-9660 + MODE1/MODE2 `.cue`/`.bin` + folder asset importer (`omk4_importer`) |
+| `src/platform/` | `omk4_platform` | SDL3 window + GL 3.3 Core (Linux/Windows/macOS) + 60 Hz pacer + native OS file/folder dialogs + drag-and-drop + pref paths (`omk4_platform`), keyboard/mouse/gamepad + rebinding + trace/rollback input override (`omk4_input`), 32-voice ESF/ECM/CD-DA audio mixer + headless fallback (`omk4_audio`) |
 | `src/render/` | `omk4_render` | Dynamic GL 3.3 loader (`omk4_gl`), pure-C11 PNG/PPM codec (`omk4_png`), 3D `.GEO` + 2D HUD/ECM renderer with Classic/Glide/Enhanced modes & 64-bit hash texture packs (`omk4_renderer`) |
 | `src/net/` | `omk4_net` | Controller-only UDP rollback netcode (0–6f delay, up to 12f rollback, snapshot re-sim, checksum desync detection) + lightweight UDP relay/lobby |
 | `src/game/` | `omk4_sim`, `omk4_game`, `openmk4` | Pure deterministic 16.16 fixed-point MK4 fight state machine (`omk4_sim`, `omk4_moves`, `omk4_trace`), full menus/select/tower/theater/3D combat presentation (`omk4_game`), CLI entry (`src/main.c`) |

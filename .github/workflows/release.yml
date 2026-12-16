@@ -1,0 +1,408 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+env:
+  SDL3_VERSION: "3.4.22"
+
+jobs:
+  build-linux:
+    name: Package Linux x64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config libvorbis-dev xvfb \
+            libgl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+            libxi-dev libxfixes-dev libxss-dev libwayland-dev libxkbcommon-dev \
+            libdbus-1-dev libudev-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            python3
+
+      - name: Cache SDL3 ${{ env.SDL3_VERSION }}
+        id: cache-sdl3
+        uses: actions/cache@v4
+        with:
+          path: /tmp/sdl3-install
+          key: sdl3-linux-x64-${{ env.SDL3_VERSION }}
+
+      - name: Build SDL3 ${{ env.SDL3_VERSION }}
+        if: steps.cache-sdl3.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch release-${{ env.SDL3_VERSION }} https://github.com/libsdl-org/SDL.git /tmp/sdl3-src
+          cmake -S /tmp/sdl3-src -B /tmp/sdl3-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/tmp/sdl3-install \
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DBUILD_SHARED_LIBS=ON
+          cmake --build /tmp/sdl3-build -j
+          cmake --install /tmp/sdl3-build
+
+      - name: Build & test OpenMK4
+        run: |
+          cmake -S . -B /tmp/openmk4-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH=/tmp/sdl3-install \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,-rpath,\$ORIGIN"
+          cmake --build /tmp/openmk4-linux -j
+          LD_LIBRARY_PATH="/tmp/sdl3-install/lib:${LD_LIBRARY_PATH:-}" \
+            ctest --test-dir /tmp/openmk4-linux --output-on-failure
+          python3 -m unittest discover -s tests
+
+      - name: Stage Linux x64 release archive
+        run: |
+          TAG="${{ steps.tag.outputs.name }}"
+          STAGE="/tmp/pkg/openmk4-${TAG}-linux-x64"
+          mkdir -p "$STAGE"
+          cp /tmp/openmk4-linux/src/game/openmk4 "$STAGE/openmk4"
+          strip "$STAGE/openmk4"
+          cp -L /tmp/sdl3-install/lib/libSDL3.so.0 "$STAGE/libSDL3.so.0"
+          cp LICENSE NOTICE README.md "$STAGE/"
+          cat > "$STAGE/QUICKSTART.txt" <<'EOF'
+          OpenMK4 (Linux x64)
+          ===================
+          1. Run ./openmk4
+          2. On first launch, the Asset Setup GUI opens automatically.
+             Select your own original Mortal Kombat 4 PC CD install folder,
+             GOG install folder, or CD disk image (.cue / .iso / .bin), or
+             drag and drop it onto the OpenMK4 window.
+          3. Press F6 anytime from the Main Menu or Options to change game assets.
+
+          No copyrighted game files are bundled with OpenMK4.
+          EOF
+          mkdir -p /tmp/release-artifacts
+          tar -C /tmp/pkg -czf "/tmp/release-artifacts/openmk4-${TAG}-linux-x64.tar.gz" "openmk4-${TAG}-linux-x64"
+          ls -lh /tmp/release-artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x64
+          path: /tmp/release-artifacts/*
+
+  build-windows:
+    name: Package Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-sdl3
+            mingw-w64-x86_64-libvorbis
+
+      - name: Build & test standalone 64-bit OpenMK4 (MinGW-w64)
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B /tmp/openmk4-win64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc"
+          cmake --build /tmp/openmk4-win64 -j
+          ctest --test-dir /tmp/openmk4-win64 --output-on-failure -E "omk4_render_gl|game_headless_smoke"
+
+      - name: Build & test Phase 2 CD hook (MSVC x86)
+        shell: cmd
+        run: src\hook\build.bat test
+
+      - name: Stage Windows x64 release zip
+        shell: msys2 {0}
+        run: |
+          TAG="${{ steps.tag.outputs.name }}"
+          STAGE="/tmp/pkg/openmk4-${TAG}-windows-x64"
+          mkdir -p "$STAGE/hook"
+          cp /tmp/openmk4-win64/src/game/openmk4.exe "$STAGE/openmk4.exe"
+          strip "$STAGE/openmk4.exe"
+          # Bundle all required MinGW64 runtime DLLs (SDL3, vorbis, ogg, winpthread)
+          ldd "$STAGE/openmk4.exe" | awk '/\/mingw64\/bin\// {print $3}' | sort -u | while read -r dll; do
+            cp -v "$dll" "$STAGE/"
+          done
+          # Transitive DLL dependencies from copied MinGW64 DLLs
+          for pass in 1 2; do
+            for existing in "$STAGE"/*.dll; do
+              ldd "$existing" | awk '/\/mingw64\/bin\// {print $3}' | sort -u | while read -r dll; do
+                base="$(basename "$dll")"
+                if [ ! -f "$STAGE/$base" ]; then
+                  cp -v "$dll" "$STAGE/"
+                fi
+              done
+            done
+          done
+          # Include Phase 2 32-bit CD proxy hook
+          cp build/hook/dsound.dll "$STAGE/hook/dsound.dll"
+          cp src/hook/README.md "$STAGE/hook/README.md"
+          cp LICENSE NOTICE README.md "$STAGE/"
+          cat > "$STAGE/QUICKSTART.txt" <<'EOF'
+          OpenMK4 (Windows x64)
+          =====================
+          1. Double-click openmk4.exe.
+          2. On first launch, the Asset Setup GUI opens automatically.
+             Click "Browse Install Folder..." to pick your original Mortal Kombat 4
+             PC CD or GOG install folder, or click "Browse Disk Image..." to select
+             a .cue / .iso / .bin disk image (or drag and drop it onto the window).
+          3. Press F6 anytime from the Main Menu or Options to change game assets.
+
+          Optional Phase 2 CD Hook (hook\dsound.dll):
+             Drop into an unmodified 1998 US CD MK4.EXE directory to run the
+             66-detour C subsystem replacements inside original MK4.EXE.
+
+          No copyrighted game files are bundled with OpenMK4.
+          EOF
+          mkdir -p "$GITHUB_WORKSPACE/release-artifacts"
+          SRC_WIN="$(cygpath -w "$STAGE")"
+          DST_WIN="$(cygpath -w "$GITHUB_WORKSPACE/release-artifacts/openmk4-${TAG}-windows-x64.zip")"
+          powershell.exe -NoProfile -Command "Compress-Archive -Path '$SRC_WIN' -DestinationPath '$DST_WIN' -Force"
+          ls -lh "$GITHUB_WORKSPACE/release-artifacts/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: ${{ github.workspace }}/release-artifacts/*
+
+  build-macos:
+    name: Package macOS arm64
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install SDL3, libvorbis, CMake, Ninja
+        run: brew install sdl3 libvorbis pkg-config cmake ninja
+
+      - name: Build & test OpenMK4
+        run: |
+          cmake -S . -B /tmp/openmk4-macos -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+          cmake --build /tmp/openmk4-macos -j
+          ctest --test-dir /tmp/openmk4-macos --output-on-failure -E "omk4_render_gl|game_headless_smoke"
+
+      - name: Bundle OpenMK4.app + DMG + tar.gz
+        run: |
+          TAG="${{ steps.tag.outputs.name }}"
+          VER="${TAG#v}"
+          STAGE="/tmp/pkg/openmk4-${TAG}-macos-arm64"
+          APP="$STAGE/OpenMK4.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
+          cp /tmp/openmk4-macos/src/game/openmk4 "$APP/Contents/MacOS/openmk4"
+          strip -x "$APP/Contents/MacOS/openmk4"
+
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>en</string>
+            <key>CFBundleExecutable</key>
+            <string>openmk4</string>
+            <key>CFBundleIdentifier</key>
+            <string>org.openmk4.OpenMK4</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>OpenMK4</string>
+            <key>CFBundleDisplayName</key>
+            <string>OpenMK4</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VER}</string>
+            <key>CFBundleVersion</key>
+            <string>${VER}</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          # Recursively bundle non-system dylibs (SDL3, vorbisfile, vorbis, ogg) and rewrite install names
+          python3 - "$APP/Contents/MacOS/openmk4" "$APP/Contents/Frameworks" <<'PY'
+          import os, shutil, subprocess, sys
+
+          exe_path, fw_dir = sys.argv[1], sys.argv[2]
+
+          def otool_deps(path):
+              out = subprocess.check_output(["otool", "-L", path], text=True)
+              deps = []
+              for line in out.splitlines()[1:]:
+                  dep = line.strip().split(" (", 1)[0]
+                  if dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/") or dep.startswith("@rpath/"):
+                      deps.append(dep)
+              return deps
+
+          def resolve_dep(dep, parent_path):
+              if dep.startswith("@rpath/"):
+                  base = dep[len("@rpath/"):]
+                  for prefix in ["/opt/homebrew/lib", "/usr/local/lib", os.path.dirname(parent_path)]:
+                      cand = os.path.join(prefix, base)
+                      if os.path.exists(cand):
+                          return os.path.realpath(cand)
+              return os.path.realpath(dep)
+
+          copied = {}
+          queue = [exe_path]
+          seen = set()
+
+          while queue:
+              cur = queue.pop(0)
+              if cur in seen:
+                  continue
+              seen.add(cur)
+              for dep in otool_deps(cur):
+                  base = os.path.basename(dep)
+                  dst = os.path.join(fw_dir, base)
+                  if base not in copied:
+                      real_src = resolve_dep(dep, cur)
+                      shutil.copy2(real_src, dst)
+                      os.chmod(dst, 0o755)
+                      subprocess.check_call(["install_name_tool", "-id", f"@executable_path/../Frameworks/{base}", dst])
+                      copied[base] = dst
+                      queue.append(dst)
+                  subprocess.check_call(["install_name_tool", "-change", dep, f"@executable_path/../Frameworks/{base}", cur])
+
+          # Verify zero Homebrew paths remain
+          for target in [exe_path] + list(copied.values()):
+              leftover = otool_deps(target)
+              if leftover:
+                  raise SystemExit(f"Unbundled dylibs remain in {target}: {leftover}")
+          print("Bundled frameworks cleanly:", sorted(copied.keys()))
+          PY
+
+          codesign --force --deep --sign - "$APP"
+          cp LICENSE NOTICE README.md "$STAGE/"
+          cat > "$STAGE/QUICKSTART.txt" <<'EOF'
+          OpenMK4 (macOS Apple Silicon arm64)
+          ===================================
+          1. Drag OpenMK4.app to /Applications (or run it directly).
+             If macOS warns about an unsigned app, Control-click OpenMK4.app -> Open.
+          2. On first launch, the Asset Setup GUI opens automatically.
+             Select your original Mortal Kombat 4 PC CD install folder, GOG install
+             folder, or CD disk image (.cue / .iso / .bin), or drag & drop it onto
+             the OpenMK4 window.
+          3. Press F6 anytime from the Main Menu or Options to change game assets.
+
+          No copyrighted game files are bundled with OpenMK4.
+          EOF
+
+          mkdir -p /tmp/release-artifacts
+          tar -C /tmp/pkg -czf "/tmp/release-artifacts/openmk4-${TAG}-macos-arm64.tar.gz" "openmk4-${TAG}-macos-arm64"
+
+          # Create DMG with /Applications drop link
+          DMG_STAGE="/tmp/dmg-stage"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE"
+          cp -R "$APP" "$DMG_STAGE/OpenMK4.app"
+          cp "$STAGE/QUICKSTART.txt" "$STAGE/LICENSE" "$STAGE/NOTICE" "$DMG_STAGE/"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "OpenMK4 ${TAG}" -srcfolder "$DMG_STAGE" -ov -format UDZO \
+            "/tmp/release-artifacts/openmk4-${TAG}-macos-arm64.dmg"
+          ls -lh /tmp/release-artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: /tmp/release-artifacts/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [ build-linux, build-windows, build-macos ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/all-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd /tmp/all-artifacts
+          sha256sum openmk4-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: "OpenMK4 ${{ steps.tag.outputs.name }}"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## OpenMK4 ${{ steps.tag.outputs.name }} — Standalone 64-bit Mortal Kombat 4 Engine
+
+            Cross-platform release builds for **Windows (x64)**, **Linux (x64)**, and **macOS (Apple Silicon arm64)**.
+
+            ### Quick Start (Bring Your Own Game Data)
+            No copyrighted Mortal Kombat 4 game files are included.
+            1. Download and extract the build for your OS below (or open the `.dmg` on macOS).
+            2. Launch **`openmk4`** — the **Asset Setup GUI** opens automatically on first run.
+            3. Click **Browse Install Folder...** (original 1998 PC CD install, GOG install, or mounted CD-ROM), click **Browse Disk Image...** (`.cue` / `.iso` / `.bin`), or simply **drag & drop** your folder or disk image onto the OpenMK4 window.
+            4. Disk images (`.cue`/`.iso`/`.bin`) automatically extract `FILESYS.DAT` and all `*.ECM` movies into your user data directory while linking Red Book CD-DA audio tracks from the `.cue` sheet.
+            5. Press **`F6`** anytime from the Main Menu or Options to switch install folders or disk images.
+
+            ### Highlights
+            - **Standalone 64-bit SDL3 + OpenGL 3.3 Engine**: Native Classic 4:3 (320x240 SW / 640x480 Glide + scanlines) and Enhanced Hor+ 16:9 HD widescreen, 32-voice ESF/ECM/CD-DA audio mixer, keyboard/mouse/gamepad rebinding, and 64-bit hash `--dump-textures` / `--texture-pack` HD texture replacement.
+            - **Deterministic Rollback Netcode**: Controller-only UDP rollback + relay server with configurable delay, rollback window, and periodic state checksum desync detection.
+            - **GUI Asset & Disk-Image Importer**: Native OS folder/file dialogs (`SDL_ShowOpenFolderDialog` / `SDL_ShowOpenFileDialog`), built-in clean-room ISO-9660 + MODE1/MODE2 `.cue`/`.bin` extractor, drag-and-drop, and per-user config persistence.
+            - **Windows Phase 2 Hook (`hook/dsound.dll`)**: Included in the Windows x64 zip — 66 shadow- and active-verified C replacements for unmodified 1998 US CD `MK4.EXE`.
+          files: /tmp/all-artifacts/*
