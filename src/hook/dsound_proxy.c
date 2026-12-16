@@ -65,16 +65,18 @@ typedef HRESULT (WINAPI *DirectSoundCreate_fn)(const void *guid, void **out, voi
 
 __declspec(dllexport) HRESULT WINAPI DirectSoundCreate(const void *guid, void **out, void *outer)
 {
-    static volatile LONG hooked;
+    static volatile LONG logged_dsc;
+    HRESULT hr;
     ensure_real();
-    if (InterlockedExchange(&hooked, 1) == 0) {
-        omk4_log("openmk4-hook: dsound proxy live; running gate");
-        if (omk4_gate_check())
-            omk4_install_all_detours();
-    }
+    omk4_on_host_ready("DirectSoundCreate");
     if (!g_pDirectSoundCreate)
         return E_FAIL; /* real dsound.dll could not be loaded */
-    return ((DirectSoundCreate_fn)g_pDirectSoundCreate)(guid, out, outer);
+    hr = ((DirectSoundCreate_fn)g_pDirectSoundCreate)(guid, out, outer);
+    if (InterlockedExchange(&logged_dsc, 1) == 0) {
+        omk4_log("openmk4-hook: DirectSoundCreate forwarded -> HRESULT 0x%08lx (obj=%p)",
+                 (unsigned long)hr, out ? *out : NULL);
+    }
+    return hr;
 }
 
 /* The other eleven exports: resolve, then jump with the caller's
@@ -124,7 +126,9 @@ HRESULT __stdcall DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv)
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 {
     (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH)
+    if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(inst);
+        omk4_arm_winmain_bootstrap();
+    }
     return TRUE;
 }

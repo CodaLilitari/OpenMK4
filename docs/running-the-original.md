@@ -1,88 +1,89 @@
-# Running the original (M4 — blocked on one registry value)
+# Running the original (M4 — verified live, HKCU-only)
 
-Status: **the install folder is ready, but the game stops at its own
-install check**. Everything below is measured on this PC (Windows,
-medium-integrity shell); the one remaining step needs an elevated
-registry write to HKLM, which the Phase 1 handoff reserves for
-Andrei's go-ahead. Nothing system-wide has been changed.
+Status: **both copies run on this PC without admin elevation, HKLM writes,
+or modifying either executable on disk.** Everything below is measured on
+Windows 11 from a medium-integrity shell. Nothing system-wide has been
+changed.
 
-## The install folder
+## The two copies
 
-`E:\OpenMK4-work\install\` holds a straight copy of the CD's `DATA\`
-contents (37 files, 271,626,416 bytes): `MK4.EXE` (SHA-256
-`45791cdf…40f5`, re-verified after copying), `FILESYS.DAT` and the 35
-`.ECM` movies. The CD's `SETUP.EXE` was not run.
+- **1998 CD build (reference):** `E:\OpenMK4-work\install\` holds a straight
+  copy of the CD's `DATA\` contents (37 files, 271,626,416 bytes): `MK4.EXE`
+  (SHA-256 `45791cdf…40f5`, unmodified on disk), `FILESYS.DAT` and the 35
+  `.ECM` movies. The extracted 15-track CD image (`Mortal Kombat 4 (USA).cue`
+  plus `Track 01..15.bin`) lives in `E:\OpenMK4-work\cd\image\`.
+- **GOG 2.1 v2 build (comparison target):** `E:\OpenMK4-work\gog\` holds the
+  `innoextract` extraction of `setup_mortal_kombat_4_2.1_gog_v2_(94595).exe`.
+  Inspection of `gog\mk4.exe` confirms its three registry calls push
+  `0x80000001` (`HKEY_CURRENT_USER`) at `gog:0x004AC9BC`, `gog:0x004AD0A9`
+  and `gog:0x004AD1A4`, and never push `0x80000002` (`HKEY_LOCAL_MACHINE`).
+  With `HKCU\Software\GT Interactive\Mortal Kombat 4\1.00` populated from
+  `goggame-1752794474.script` (`Path` + 588-byte `Config` blob whose
+  deobfuscated checksum matches `0xBCBD7A15`), `gog\mk4.exe` launches and
+  runs natively (nGlide + `_inmm.dll` OGG music).
 
-## The check that stops it
+## How the CD build runs under HKCU only
 
-Launching `MK4.EXE` from that folder opens the game's window and
-immediately blocks on its dialog (class `#32770`, title
-"Mortal Kombat 4 Error"):
+In the CD build (`45791cdf…40f5`), the three registry calls push
+`0x80000002` (`HKEY_LOCAL_MACHINE`):
 
-> Mortal Kombat 4 is not installed.
-> Run SETUP from the CD.
+- `CheckInstallPath` (`0x004AC9F0`, `push 0x80000002` at `0x004ACA0C`,
+  `call [0x004D000C]` `RegOpenKeyExA`) reads `Path` from
+  `Software\GT Interactive\Mortal Kombat 4\1.00` and `SetCurrentDirectoryA`s
+  into it.
+- `ValidateInstall` (`0x004AD010`, `push 0x80000002` at `0x004AD0F9`,
+  `call [0x004D000C]` `RegOpenKeyExA`) verifies `DRIVE_FIXED`, then reads the
+  588-byte `Config` blob (falling back to `ResetConfigToDefaults` when
+  absent or invalid).
+- `Config_SaveToRegistry` (`0x004AD1B0`, `push 0x80000002` at `0x004AD1F4`,
+  `call [0x004D0000]` `RegCreateKeyExA`) saves settings back to the same key.
 
-Evidence trail:
+As proven in the earlier pass, Windows UAC registry virtualization does not
+serve an HKCU VirtualStore key to a read-only HKLM open when the HKLM key
+does not exist. Instead of requiring an elevated HKLM write, the M5
+`dsound.dll` proxy ([src/hook/](../src/hook/)) bootstraps at CD `WinMain`
+(`0x004C4050`, outside the loader lock), verifies the host exe against
+SHA-256 `45791cdf…40f5`, and installs a transparent IAT fallback on
+`RegOpenKeyExA` (`0x004D000C`) and `RegCreateKeyExA` (`0x004D0000`): real
+HKLM is tried first, and only on `ERROR_FILE_NOT_FOUND` or
+`ERROR_ACCESS_DENIED` for `Software\GT Interactive\Mortal Kombat 4*` does it
+retry against `HKEY_CURRENT_USER`.
 
-- `CheckInstallPath` (CD `0x004AC9F0`, `likely` in
-  [symbols/mk4_cd.csv](../symbols/mk4_cd.csv)) calls
-  `RegOpenKeyExA(0x80000002, "Software\\GT Interactive\\Mortal Kombat 4\\1.00", …)`
-  — `0x80000002` is `HKEY_LOCAL_MACHINE`, pushed at `0x004ACA0C`; the
-  key string is at `0x004F2700`. It then reads the `Path` value and
-  `SetCurrentDirectoryA`s into it. There is no HKCU fallback in the CD
-  build, so the handoff's "registry under HKCU only" cannot be met as
-  stated for this build.
-- The gate is three-stage (`ValidateInstall`, CD `0x004AD010`):
-  stage 1 is the lookup above; stage 2 rejects non-`DRIVE_FIXED`
-  exe drives; stage 3 reads a 588-byte `Config` value from the same
-  key and hash-checks it, falling back to defaults on mismatch
-  (mk4decomp's `analysis/notes/install.md` maps the same chain for its
-  build). We are stopped at stage 1; stages 2–3 are untested here.
-- All four candidate keys are absent on this PC (queried
-  `HKLM\SOFTWARE\GT Interactive\…`, `…\Wow6432Node\…`, and both HKCU
-  spellings — nothing).
+Set the per-user key once:
 
-## The HKCU-only route, tried and disproven
-
-A 1998 32-bit exe reads HKLM through two compatibility layers —
-Wow6432Node redirection and UAC registry virtualization (per-user,
-under `HKCU\Software\Classes\VirtualStore`) — so one route stays
-within HKCU in principle. It doesn't work, proved twice:
-
-1. Seeded `VirtualStore\MACHINE\SOFTWARE\Wow6432Node\GT Interactive\
-   Mortal Kombat 4\1.00\Path` (and the no-Wow6432Node spelling) under
-   HKCU: the game shows the same dialog.
-2. A 15-line 32-bit probe (MSVC x86, no manifest) confirms
-   `TokenVirtualizationEnabled = 1` yet
-   `RegOpenKeyExA(HKLM, …)` still returns `ERROR_FILE_NOT_FOUND`:
-   a key that exists only in the VirtualStore is not served to a
-   read-only open. The seeded keys were removed again.
-
-## The one step that unblocks it
-
-Create, elevated, exactly:
-
-```
-HKLM\SOFTWARE\Wow6432Node\GT Interactive\Mortal Kombat 4\1.00
-    Path    REG_SZ    E:\OpenMK4-work\install
+```bat
+reg add "HKCU\Software\GT Interactive\Mortal Kombat 4\1.00" /v Path /t REG_SZ /d "E:\OpenMK4-work\install" /f
 ```
 
-(`reg add` from an administrator shell; the 32-bit game is redirected
-to the Wow6432Node view automatically.) The game's own
-`Config_SaveToRegistry` (CD `0x004AD1B0`, confirmed) also writes its
-588-byte `Config` value to this key when settings are saved; running
-unelevated, that write may virtualize into the per-user VirtualStore
-or fail quietly — to be observed on the first successful run, not
-assumed. The alternative is running the CD's `SETUP.EXE` elevated
-(unknown further changes; decline its DirectX 5 / 3dfx offers).
+## Observed behaviour past stage 1
 
-## Still unknown (next time)
+Tested with `E:\OpenMK4-work\OpenMK4\build\hook\dsound.dll` copied beside
+`E:\OpenMK4-work\install\MK4.EXE` and no `Config` value in HKCU:
 
-- Behavior past stage 1: the fixed-drive check (E: is fixed, fine)
-  and the missing-`Config` path.
-- Which renderer comes up by default (software vs DirectDraw/Glide)
-  and whether the 1998 DirectDraw path is happy on this Windows —
-  the window at 330×273 behind the dialog tells us nothing yet.
-- The separate exe-integrity self-check (`Helper_ComputeExeHash`,
-  run at audio init): our M5 hook must leave the exe file untouched.
-  It does — detours are in-memory only.
+1. **ValidateInstall (stages 1–3):** `RegOpenKeyExA` fails on HKLM (`2`),
+   succeeds via HKCU (`0`), `GetDriveTypeA("E:\\")` passes `DRIVE_FIXED`, and
+   the missing `Config` value cleanly takes the `ResetConfigToDefaults` path.
+2. **Renderer default:** `Gfx_Init` (`0x004B37A0`) brings up **Renderer 4**
+   (GDI windowed software renderer, `Renderer4_PresentFrame` at `0x004B1D50`
+   via `SetDIBitsToDevice`) in a 330×273 window (320×240 client area). It
+   renders cleanly on Windows 11 with no DirectDraw or Glide wrapper needed.
+3. **Audio & EXE integrity self-check:** `Helper_ComputeExeHash` reads the
+   unmodified `MK4.EXE` from disk and passes; `DirectSoundCreate` forwards
+   through the proxy with `HRESULT 0x00000000`.
+4. **CD audio TOC check (`AppInit_Misc8`, `0x004C3EA0`):** without a CD
+   inserted, `AppInit_Misc8` queries `mciSendCommandA` (`0x004D023C`) for a
+   15-track disc matching the CD's track lengths (`0, 92×7, 122, 16, 56,
+   92×3, 90` s ± 5 s), clears `g_cdValidFlag` (`0x004FDCFC`), opens the
+   window titled `Mortal Kombat 4 - Demo Mode`, and displays the in-game
+   `INSERT THE GAME CD / RESCAN CD / DEMO MODE / EXIT GAME` dialog.
+5. **Full mode from the user's own CUE/BIN image:** setting
+   `OMK4_CD_CUE=E:\OpenMK4-work\cd\image\Mortal Kombat 4 (USA).cue` activates
+   the read-only CUE/BIN MCI TOC provider (`src/hook/mci_cue.c`), which reads
+   the actual `.cue` and `.bin` byte sizes on disk (15 tracks: Track 01
+   `MODE1/2352`, Tracks 02–15 `AUDIO` matching the CD lengths). `AppInit_Misc8`
+   passes, the window title is `Mortal Kombat 4` (full mode), and the game
+   proceeds straight into the Midway logo and intro cinematics.
+6. **Negative gate check:** dropping the same `dsound.dll` beside
+   `E:\OpenMK4-work\gog\mk4.exe` logs `host exe SHA-256 ee349a25… is not the
+   CD build; refusing detours` and forwards `DirectSoundCreate` with
+   `HRESULT 0x00000000` untouched.

@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "hook.h"
+#include "mci_cue.h"
 #include "sha256.h"
 
 static int failures;
@@ -115,6 +116,44 @@ int main(int argc, char **argv)
     check(tramp != NULL, "patch_jump returns trampoline");
     victim_original = (victim_fn)tramp;
     check(victim() == 42, "victim after detour (41 via trampoline + 1)");
+
+    /* Registry subkey filter used by the HKLM->HKCU fallback shim. */
+    check(omk4_is_mk4_reg_subkey("Software\\GT Interactive\\Mortal Kombat 4\\1.00") == TRUE,
+          "reg filter matches MK4 1.00");
+    check(omk4_is_mk4_reg_subkey("SOFTWARE\\gt interactive\\Mortal Kombat 4") == TRUE,
+          "reg filter case-insensitive root");
+    check(omk4_is_mk4_reg_subkey("Software\\GT Interactive\\Mortal Kombat 40") == FALSE,
+          "reg filter rejects prefix collision");
+    check(omk4_is_mk4_reg_subkey("Software\\Microsoft\\Windows") == FALSE,
+          "reg filter rejects unrelated key");
+    check(omk4_is_mk4_reg_subkey(NULL) == FALSE,
+          "reg filter rejects NULL");
+
+    /* CUE TOC parser against a tiny synthetic temp directory (no game files). */
+    {
+        char tmpdir[MAX_PATH], cuep[MAX_PATH], bin1[MAX_PATH], bin2[MAX_PATH];
+        FILE *f;
+        struct omk4_cd_toc toc;
+        static uint8_t zero_sec[2352 * 75]; /* 1 second of raw CD sectors */
+        GetTempPathA(MAX_PATH, tmpdir);
+        snprintf(cuep, sizeof(cuep), "%somk4_test.cue", tmpdir);
+        snprintf(bin1, sizeof(bin1), "%somk4_t1.bin", tmpdir);
+        snprintf(bin2, sizeof(bin2), "%somk4_t2.bin", tmpdir);
+        f = fopen(bin1, "wb"); if (f) { fwrite(zero_sec, 1, sizeof(zero_sec), f); fclose(f); }
+        f = fopen(bin2, "wb"); if (f) { fwrite(zero_sec, 1, sizeof(zero_sec), f); fwrite(zero_sec, 1, sizeof(zero_sec), f); fclose(f); }
+        f = fopen(cuep, "w");
+        if (f) {
+            fputs("FILE \"omk4_t1.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n"
+                  "FILE \"omk4_t2.bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n", f);
+            fclose(f);
+        }
+        check(omk4_cue_load(cuep, &toc) == TRUE, "cue parser loads synthetic CUE");
+        check(toc.count == 2 && toc.tracks[0].is_audio == 0 && toc.tracks[0].seconds == 1,
+              "cue track 1 data 1s");
+        check(toc.tracks[1].is_audio == 1 && toc.tracks[1].seconds == 2,
+              "cue track 2 audio 2s");
+        DeleteFileA(cuep); DeleteFileA(bin1); DeleteFileA(bin2);
+    }
 
     printf(failures ? "%d CHECK(S) FAILED\n" : "ALL CHECKS PASSED\n", failures);
     return failures ? 1 : 0;

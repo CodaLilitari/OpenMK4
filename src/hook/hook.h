@@ -10,7 +10,13 @@
 /* CD build MK4.EXE, SHA-256 (data/known-files.json). */
 #define OMK4_CD_EXE_SHA256 \
     "45791cdf120f825d422b51be96ce856395808dca43c5f983aed33541fa9140f5"
-#define OMK4_CD_IMAGE_BASE 0x00400000u
+#define OMK4_CD_IMAGE_BASE        0x00400000u
+#define OMK4_CD_ENTRY_RVA         0x000C56D0u
+#define OMK4_CD_SIZE_OF_IMAGE     0x00BA0000u
+#define OMK4_CD_WINMAIN_VA        0x004C4050u /* symbols/mk4_cd.csv: WinMain */
+#define OMK4_CD_IAT_REGCREATE_VA  0x004D0000u /* ADVAPI32!RegCreateKeyExA */
+#define OMK4_CD_IAT_REGOPEN_VA    0x004D000Cu /* ADVAPI32!RegOpenKeyExA */
+#define OMK4_CD_IAT_MCISEND_VA    0x004D023Cu /* WINMM!mciSendCommandA */
 
 /* Append one line to openmk4-hook.log beside the host exe (and to the
  * debugger output). Safe to call before omk4_gate_check. */
@@ -33,6 +39,28 @@ void *omk4_patch_jump(void *target, void *replacement, SIZE_T stolen_len);
  * omk4_gate_check passes. */
 void *omk4_install_detour(DWORD csv_va, const char *csv_name,
                            void *replacement, SIZE_T stolen_len);
+
+/* Gated IAT slot patcher: replaces a single 32-bit import slot in the
+ * host exe, storing the previous function pointer in *orig_out. */
+BOOL omk4_install_iat_hook(DWORD iat_va, const char *name,
+                           void *replacement, void **orig_out);
+
+/* Called from DllMain(DLL_PROCESS_ATTACH) with loader lock held:
+ * uses only in-memory PE header inspection and kernel32 memory ops to
+ * place a bootstrap trampoline at CD WinMain (0x004C4050) if the host
+ * header matches the CD build. Full SHA-256 verification and detour
+ * installation happen when WinMain begins (outside loader lock). */
+void omk4_arm_winmain_bootstrap(void);
+
+/* Idempotent entry point called from WinMain bootstrap (before
+ * ValidateInstall) or from DirectSoundCreate (when loaded dynamically):
+ * verifies the CD SHA-256 gate, installs the HKLM->HKCU fallback shim
+ * for the MK4 registry key, and installs the detour table. */
+void omk4_on_host_ready(const char *trigger);
+
+/* True when subkey targets the MK4 install key
+ * ("Software\\GT Interactive\\Mortal Kombat 4..."), case-insensitive. */
+BOOL omk4_is_mk4_reg_subkey(const char *subkey);
 
 /* Install every entry in the detour table (hook.c). M5 ships the
  * table empty; M6/M7 add rows. Logs what it did. */
