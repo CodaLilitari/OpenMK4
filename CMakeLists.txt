@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(OpenMK4
-    VERSION 1.1.0
+    VERSION 1.1.1
     DESCRIPTION "OpenMK4 - Clean-room portable 64-bit Mortal Kombat 4 engine"
     LANGUAGES C
 )

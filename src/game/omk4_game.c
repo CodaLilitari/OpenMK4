@@ -51,6 +51,11 @@ typedef struct Omk4GpuGeo {
     uint32_t           primary_submesh_count;
     Omk4Vec3           bbox_min;
     Omk4Vec3           bbox_max;
+    /* Measured MK4-space joint sockets (derived from Pelvis/Torso vertices). */
+    bool               sockets_valid;
+    Omk4Vec3           neck_pos;
+    Omk4Vec3           shoulder_l_pos;
+    Omk4Vec3           hip_l_pos;
 } Omk4GpuGeo;
 
 struct Omk4Game {
@@ -470,7 +475,7 @@ static bool gpu_geo_load_ex(Omk4Game *game, const char *geo_filename, Omk4GpuGeo
 
                 /* Smooth fighter limb normals so specular & rim lighting look sculpted. */
                 if (!is_stage && sm->block_type == 1u) {
-                    omk4_renderer_smooth_mesh_normals(verts, dst, 0.45f);
+                    omk4_renderer_smooth_mesh_normals(verts, dst, 0.25f);
                 }
 
                 if (out->batch_count >= batch_cap) {
@@ -516,6 +521,59 @@ static bool gpu_geo_load_ex(Omk4Game *game, const char *geo_filename, Omk4GpuGeo
             out->floor_tex_page = 0u;
             out->floor_uv[0] = 0.0f; out->floor_uv[1] = 0.0f;
             out->floor_uv[2] = 1.0f; out->floor_uv[3] = 1.0f;
+        }
+    } else if (geo.submesh_count >= 2u &&
+               geo.submeshes[0].block_type == 1u &&
+               geo.submeshes[1].block_type == 1u &&
+               geo.submeshes[0].vertices != NULL &&
+               geo.submeshes[1].vertices != NULL) {
+        /* Measure exact anatomical neck, shoulder, and hip sockets in MK4 units
+         * directly from Pelvis (sub[0]) and Torso (sub[1]) vertex centroids. */
+        const Omk4GeoSubmesh *pel = &geo.submeshes[0];
+        const Omk4GeoSubmesh *tor = &geo.submeshes[1];
+        double ny = 0.0, nz = 0.0;
+        uint32_t nc = 0u;
+        double sx = 0.0, sy = 0.0, sz = 0.0;
+        uint32_t sc = 0u;
+        for (uint32_t vi = 0u; vi < tor->vertex_count; vi++) {
+            const Omk4GeoVertex *v = &tor->vertices[vi];
+            if (v->py < tor->bbox_min.y + 18.0f && fabsf(v->px) < 28.0f) {
+                ny += (double)v->py;
+                nz += (double)v->pz;
+                nc++;
+            }
+            if (v->px > tor->bbox_max.x - 16.0f) {
+                sx += (double)v->px;
+                sy += (double)v->py;
+                sz += (double)v->pz;
+                sc++;
+            }
+        }
+        double hx = 0.0, hy = 0.0, hz = 0.0;
+        uint32_t hc = 0u;
+        for (uint32_t vi = 0u; vi < pel->vertex_count; vi++) {
+            const Omk4GeoVertex *v = &pel->vertices[vi];
+            if (v->px > pel->bbox_max.x * 0.35f && v->py > pel->bbox_max.y * 0.45f) {
+                hx += (double)v->px;
+                hy += (double)v->py;
+                hz += (double)v->pz;
+                hc++;
+            }
+        }
+        if (nc > 0u && sc > 0u && hc > 0u) {
+            float avg_sx = (float)(sx / (double)sc) * 0.86f;
+            float max_sx = (tor->bbox_max.x > 82.0f) ? 80.0f : 68.0f;
+            if (avg_sx > max_sx) avg_sx = max_sx;
+            out->neck_pos.x = 0.0f;
+            out->neck_pos.y = (float)(ny / (double)nc) - 2.0f;
+            out->neck_pos.z = (float)(nz / (double)nc);
+            out->shoulder_l_pos.x = avg_sx;
+            out->shoulder_l_pos.y = (float)(sy / (double)sc);
+            out->shoulder_l_pos.z = (float)(sz / (double)sc);
+            out->hip_l_pos.x = (float)(hx / (double)hc) * 0.86f;
+            out->hip_l_pos.y = (float)(hy / (double)hc) * 0.90f;
+            out->hip_l_pos.z = (float)(hz / (double)hc);
+            out->sockets_valid = true;
         }
     }
 
@@ -1722,17 +1780,6 @@ static uint64_t net_cb_hash(void *ud)
 
 /* ---- 3D Stage & Fighter Rendering ---- */
 
-/* Helper: compose a local rotation + translation matrix in column-major OpenGL order. */
-static void mat4_tr_xyz(float out[16],
-                        float tx, float ty, float tz,
-                        float rx, float ry, float rz)
-{
-    float p[3] = { tx, ty, tz };
-    float r[3] = { rx, ry, rz };
-    float s[3] = { 1.0f, 1.0f, 1.0f };
-    omk4_mat4_trs(out, p, r, s);
-}
-
 typedef struct Omk4StageMood {
     float scale;
     float sky_rgb[3];
@@ -1947,50 +1994,322 @@ static void render_stage_3d(Omk4Game *game, int32_t stage_id, float darken, floa
 typedef struct Omk4FighterRigMap {
     int8_t limb[15];       /* Primary submesh indices for the 15 humanoid bones */
     int8_t head_acc;       /* Optional head accessory (hat / hair / ponytail), -1 if none */
+    int8_t pelvis_acc;     /* Optional pelvis accessory (ninja front loincloth/tabard), -1 if none */
     bool   wide_hat;       /* Lift wide-brimmed hat onto crown of head (Raiden) */
     bool   has_extra_arms; /* Goro's second pair of arms */
     int8_t extra_arm[6];   /* Lower L_arm (3) + Lower R_arm (3) primary submesh indices */
 } Omk4FighterRigMap;
 
-/* Verified per-fighter primary (block_type==1) submesh mapping across all 18 MK4 kombatants. */
+/* Verified per-fighter primary (block_type==1) submesh mapping across all 18 MK4 kombatants.
+ * Bone order: 0:Pelvis, 1:Torso, 2:Head,
+ *   3..5:L_Arm(+X side: upper/fore/hand), 6..8:R_Arm(-X side: upper/fore/hand),
+ *   9..11:L_Leg(+X side: thigh/shin/foot), 12..14:R_Leg(-X side: thigh/shin/foot). */
 static const Omk4FighterRigMap k_fighter_rigs[OMK4_FIGHTER_COUNT] = {
     /* 0: Kai (me_geo.geo, 17 prim; skips 2-tri markers 3 & 10) */
-    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 11,12,13, 14,15,16 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 11,12,13, 14,15,16 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
     /* 1: Raiden (ra_geo.geo, 17 prim; sub[3]=straw hat) */
-    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 10,11,12, 13,14,15 },  3, true,  false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 10,11,12, 13,14,15 },  3, -1, true,  false, {-1,-1,-1,-1,-1,-1} },
     /* 2: Shinnok (sh_geo.geo, 15 prim; feet are 17 tris) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
     /* 3: Liu Kang (lk_geo.geo, 16 prim; sub[3]=hair/headband) */
-    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 10,11,12, 13,14,15 },  3, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 10,11,12, 13,14,15 },  3, -1, false, false, {-1,-1,-1,-1,-1,-1} },
     /* 4: Reptile (re_geo.geo, 18 prim; sub[2..5]=4 head variants) */
-    { { 0, 1, 2,  6, 7, 8,  9,10,11, 12,13,14, 15,16,17 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
-    /* 5: Scorpion (sc_geo.geo, 21 prim; sub[9..14]=back cloth) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 15,16,17, 18,19,20 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  6, 7, 8,  9,10,11, 12,13,14, 15,16,17 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    /* 5: Scorpion (sc_geo.geo, 21 prim; sub[9]=front loincloth) */
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 15,16,17, 18,19,20 }, -1,  9, false, false, {-1,-1,-1,-1,-1,-1} },
     /* 6: Jax (jx_geo.geo, 15 prim) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
-    /* 7: Reiko (ns_geo.geo, 18 prim; skips wrist cuffs 6,10 & tabard 11) */
-    { { 0, 1, 2,  3, 4, 5,  7, 8, 9, 12,13,14, 15,16,17 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    /* 7: Reiko (ns_geo.geo, 18 prim; sub[11]=front tabard, skips wrist cuffs 6,10) */
+    { { 0, 1, 2,  3, 4, 5,  7, 8, 9, 12,13,14, 15,16,17 }, -1, 11, false, false, {-1,-1,-1,-1,-1,-1} },
     /* 8: Johnny Cage (jc_geo.geo, 15 prim) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
     /* 9: Jarek (ja_geo.geo, 15 prim) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
     /* 10: Tanya (ta_geo.geo, 16 prim; UNIQUE: L_arm=2..4, Head=5, Ponytail=6, R_arm=7..9) */
-    { { 0, 1, 5,  2, 3, 4,  7, 8, 9, 10,11,12, 13,14,15 },  6, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 5,  2, 3, 4,  7, 8, 9, 10,11,12, 13,14,15 },  6, -1, false, false, {-1,-1,-1,-1,-1,-1} },
     /* 11: Fujin (wg_geo.geo, 27 prim; sub[3..14]=flowing hair sway frames, neutral=3) */
-    { { 0, 1, 2, 15,16,17, 18,19,20, 21,22,23, 24,25,26 },  3, false, false, {-1,-1,-1,-1,-1,-1} },
-    /* 12: Sub-Zero (sz_geo.geo, 18 prim; skips tabard 9 & boot straps 13,17) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 10,11,12, 14,15,16 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2, 15,16,17, 18,19,20, 21,22,23, 24,25,26 },  3, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    /* 12: Sub-Zero (sz_geo.geo, 18 prim; sub[9]=front tabard, skips boot straps 13,17) */
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 10,11,12, 14,15,16 }, -1,  9, false, false, {-1,-1,-1,-1,-1,-1} },
     /* 13: Quan Chi (qc_geo.geo, 15 prim) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8,  9,10,11, 12,13,14 }, -1, -1, false, false, {-1,-1,-1,-1,-1,-1} },
     /* 14: Sonya (sb_geo.geo, 27 prim; sub[3..14]=ponytail sway frames, centered neutral=4) */
-    { { 0, 1, 2, 15,16,17, 18,19,20, 21,22,23, 24,25,26 },  4, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2, 15,16,17, 18,19,20, 21,22,23, 24,25,26 },  4, -1, false, false, {-1,-1,-1,-1,-1,-1} },
     /* 15: Goro (go_geo.geo, 22 prim; sub[3]=ponytail, 4..9=upper arms, 10..15=lower arms!) */
-    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 16,17,18, 19,20,21 },  3, false, true,  {10,11,12, 13,14,15} },
-    /* 16: Noob Saibot (nns_geo.geo, 16 prim; skips tabard 9) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 10,11,12, 13,14,15 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
-    /* 17: Meat (sc_g_geo.geo, 21 prim; sub[9..14]=back cloth) */
-    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 15,16,17, 18,19,20 }, -1, false, false, {-1,-1,-1,-1,-1,-1} },
+    { { 0, 1, 2,  4, 5, 6,  7, 8, 9, 16,17,18, 19,20,21 },  3, -1, false, true,  {10,11,12, 13,14,15} },
+    /* 16: Noob Saibot (nns_geo.geo, 16 prim; sub[9]=front tabard) */
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 10,11,12, 13,14,15 }, -1,  9, false, false, {-1,-1,-1,-1,-1,-1} },
+    /* 17: Meat (sc_g_geo.geo, 21 prim; sub[9]=front loincloth) */
+    { { 0, 1, 2,  3, 4, 5,  6, 7, 8, 15,16,17, 18,19,20 }, -1,  9, false, false, {-1,-1,-1,-1,-1,-1} },
 };
+
+/* Verified per-fighter MK4.EXE (.AP0/.AP1) idle stance and walk clip IDs
+ * (extracted directly from MK4.EXE animation dispatch tables 0x004db67c..0x004db7ec). */
+typedef struct Omk4FighterAnimIds {
+    uint16_t idle;
+    uint16_t walk_fwd;
+    uint16_t walk_back;
+} Omk4FighterAnimIds;
+
+static const Omk4FighterAnimIds k_fighter_anim_ids[OMK4_FIGHTER_COUNT] = {
+    { 288u, 265u, 270u }, /*  0: Kai */
+    { 291u, 267u, 272u }, /*  1: Raiden */
+    { 283u, 267u, 272u }, /*  2: Shinnok */
+    { 287u, 266u, 271u }, /*  3: Liu Kang */
+    { 289u, 268u, 273u }, /*  4: Reptile (authentic low predatory stance) */
+    { 290u, 269u, 274u }, /*  5: Scorpion */
+    { 284u, 265u, 270u }, /*  6: Jax */
+    { 284u, 267u, 272u }, /*  7: Reiko */
+    { 291u, 267u, 272u }, /*  8: Johnny Cage */
+    { 284u, 267u, 272u }, /*  9: Jarek */
+    { 439u, 267u, 272u }, /* 10: Tanya */
+    { 291u, 267u, 272u }, /* 11: Fujin */
+    { 292u, 267u, 272u }, /* 12: Sub-Zero */
+    { 283u, 267u, 272u }, /* 13: Quan Chi */
+    { 439u, 267u, 272u }, /* 14: Sonya */
+    { 587u, 590u, 589u }, /* 15: Goro (24-node 4-armed clips) */
+    { 284u, 267u, 272u }, /* 16: Noob Saibot */
+    { 283u, 267u, 272u }, /* 17: Meat */
+};
+
+/* MK4.EXE BuildRotMatrix_OrderC (0x4b2bc0) with Direct BAM angle negation:
+ *   M = Rx(-e.x) * Ry(-e.y) * Rz(-e.z)
+ * Used for the Pelvis root bone (anim bone b02). */
+static void mat4_mk4_rot_c(float out[16], Omk4Vec3 e)
+{
+    float rx[16], ry[16], rz[16], tmp[16];
+    omk4_mat4_rotate_x(rx, -e.x);
+    omk4_mat4_rotate_y(ry, -e.y);
+    omk4_mat4_rotate_z(rz, -e.z);
+    omk4_mat4_mul(tmp, rx, ry);
+    omk4_mat4_mul(out, tmp, rz);
+}
+
+/* MK4.EXE BuildRotMatrix_OrderB (0x4b2e40) with Direct BAM angle negation:
+ *   M = Rz(-e.z) * Ry(-e.y) * Rx(-e.x)
+ * Used for all child bones (torso, head, arms, legs, and Goro lower arms). */
+static void mat4_mk4_rot_b(float out[16], Omk4Vec3 e)
+{
+    float rx[16], ry[16], rz[16], tmp[16];
+    omk4_mat4_rotate_z(rz, -e.z);
+    omk4_mat4_rotate_y(ry, -e.y);
+    omk4_mat4_rotate_x(rx, -e.x);
+    omk4_mat4_mul(tmp, rz, ry);
+    omk4_mat4_mul(out, tmp, rx);
+}
+
+/* Gimbal-lock-free rotation matrix blend between adjacent 30fps mocap frames using
+ * linear column interpolation + Gram-Schmidt orthonormalization. Prevents 180-degree
+ * Euler flip pops when the Pelvis sits near ry = +/-90 deg. */
+static void mat4_blend_rot_orthonormal(float out[16],
+                                       const float a[16],
+                                       const float b[16],
+                                       float t)
+{
+    if (t <= 0.001f) {
+        memcpy(out, a, 16u * sizeof(float));
+        return;
+    }
+    if (t >= 0.999f) {
+        memcpy(out, b, 16u * sizeof(float));
+        return;
+    }
+    float u = 1.0f - t;
+    float c0[3] = {
+        a[0] * u + b[0] * t,
+        a[1] * u + b[1] * t,
+        a[2] * u + b[2] * t
+    };
+    float c1[3] = {
+        a[4] * u + b[4] * t,
+        a[5] * u + b[5] * t,
+        a[6] * u + b[6] * t
+    };
+    float len0 = sqrtf(c0[0] * c0[0] + c0[1] * c0[1] + c0[2] * c0[2]);
+    if (len0 < 1e-5f) {
+        memcpy(out, a, 16u * sizeof(float));
+        return;
+    }
+    c0[0] /= len0; c0[1] /= len0; c0[2] /= len0;
+
+    float d01 = c0[0] * c1[0] + c0[1] * c1[1] + c0[2] * c1[2];
+    c1[0] -= c0[0] * d01;
+    c1[1] -= c0[1] * d01;
+    c1[2] -= c0[2] * d01;
+    float len1 = sqrtf(c1[0] * c1[0] + c1[1] * c1[1] + c1[2] * c1[2]);
+    if (len1 < 1e-5f) {
+        memcpy(out, a, 16u * sizeof(float));
+        return;
+    }
+    c1[0] /= len1; c1[1] /= len1; c1[2] /= len1;
+
+    /* Right-handed third axis c2 = c0 x c1 */
+    float c2[3] = {
+        c0[1] * c1[2] - c0[2] * c1[1],
+        c0[2] * c1[0] - c0[0] * c1[2],
+        c0[0] * c1[1] - c0[1] * c1[0]
+    };
+
+    omk4_mat4_identity(out);
+    out[0] = c0[0]; out[1] = c0[1]; out[2]  = c0[2];
+    out[4] = c1[0]; out[5] = c1[1]; out[6]  = c1[2];
+    out[8] = c2[0]; out[9] = c2[1]; out[10] = c2[2];
+}
+
+static void mat4_transform_pt(const float m[16], const float p[3], float out[3])
+{
+    out[0] = m[0] * p[0] + m[4] * p[1] + m[8]  * p[2] + m[12];
+    out[1] = m[1] * p[0] + m[5] * p[1] + m[9]  * p[2] + m[13];
+    out[2] = m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14];
+}
+
+/* Select the authentic MK4 .AP0/.AP1 animation clip ID and playback policy
+ * for a fighter's current combat state and active move. */
+static uint16_t select_mk4_anim_clip(int32_t fighter_id,
+                                     const Omk4FighterSim *f,
+                                     bool *out_loop,
+                                     bool *out_sync_duration,
+                                     bool *out_hold_end)
+{
+    int32_t fid = (fighter_id >= 0 && fighter_id < (int32_t)OMK4_FIGHTER_COUNT) ? fighter_id : 0;
+    const Omk4FighterAnimIds *ids = &k_fighter_anim_ids[fid];
+    bool is_goro = (fid == (int32_t)OMK4_FIGHTER_GORO);
+
+    *out_loop = true;
+    *out_sync_duration = false;
+    *out_hold_end = false;
+
+    if (!f) {
+        return ids->idle;
+    }
+
+    switch ((Omk4FighterAction)f->state) {
+    case OMK4_FSTATE_IDLE:
+    case OMK4_FSTATE_SIDESTEP:
+    case OMK4_FSTATE_FROZEN:
+        return ids->idle;
+    case OMK4_FSTATE_WALK_FWD:
+        return ids->walk_fwd;
+    case OMK4_FSTATE_WALK_BACK:
+        return ids->walk_back;
+    case OMK4_FSTATE_RUN:
+        return is_goro ? 590u : 295u;
+    case OMK4_FSTATE_CROUCH:
+        return is_goro ? 602u : 219u;
+    case OMK4_FSTATE_BLOCK_HIGH:
+        return is_goro ? 587u : 211u;
+    case OMK4_FSTATE_BLOCK_LOW:
+        return is_goro ? 603u : 221u;
+    case OMK4_FSTATE_JUMP:
+        *out_loop = false;
+        *out_hold_end = true;
+        return is_goro ? 591u : 249u;
+    case OMK4_FSTATE_ATTACK:
+    case OMK4_FSTATE_SPECIAL:
+    case OMK4_FSTATE_THROW:
+    case OMK4_FSTATE_WEAPON_DRAW:
+    case OMK4_FSTATE_PROP_PICKUP:
+    case OMK4_FSTATE_FATALITY_ACT:
+        *out_loop = false;
+        *out_sync_duration = true;
+        if (f->state == OMK4_FSTATE_THROW || f->active_move == OMK4_MOVE_THROW) {
+            return is_goro ? 596u : 227u;
+        }
+        if (f->state == OMK4_FSTATE_SPECIAL) {
+            return is_goro ? 596u : 238u;
+        }
+        switch ((Omk4MoveId)f->active_move) {
+        case OMK4_MOVE_UPPERCUT:
+        case OMK4_MOVE_COMBO_LAUNCHER:
+            return is_goro ? 600u : 293u;
+        case OMK4_MOVE_HIGH_KICK:
+            return is_goro ? 598u : 64u;
+        case OMK4_MOVE_LOW_KICK:
+        case OMK4_MOVE_CROUCH_KICK:
+            return is_goro ? 598u : 61u;
+        case OMK4_MOVE_SWEEP:
+            return is_goro ? 598u : 62u;
+        case OMK4_MOVE_ROUNDHOUSE:
+        case OMK4_MOVE_COMBO_FINISHER:
+            return is_goro ? 598u : 313u;
+        case OMK4_MOVE_JUMP_KICK:
+            return is_goro ? 598u : 55u;
+        case OMK4_MOVE_JUMP_PUNCH:
+            return is_goro ? 593u : 59u;
+        case OMK4_MOVE_LOW_PUNCH:
+        case OMK4_MOVE_CROUCH_PUNCH:
+            return is_goro ? 592u : 242u;
+        case OMK4_MOVE_HIGH_PUNCH:
+        case OMK4_MOVE_WEAPON_LIGHT:
+        case OMK4_MOVE_WEAPON_HEAVY:
+        case OMK4_MOVE_PROP_THROW:
+        default:
+            return is_goro ? 593u : 233u;
+        }
+    case OMK4_FSTATE_HITSTUN:
+    case OMK4_FSTATE_BLOCKSTUN:
+    case OMK4_FSTATE_THROWN:
+        *out_loop = false;
+        *out_sync_duration = true;
+        return is_goro ? 605u : 262u;
+    case OMK4_FSTATE_LAUNCHED:
+        *out_loop = false;
+        *out_sync_duration = true;
+        return is_goro ? 601u : 186u;
+    case OMK4_FSTATE_KNOCKDOWN:
+    case OMK4_FSTATE_KO:
+        *out_loop = false;
+        *out_sync_duration = (f->state == OMK4_FSTATE_KNOCKDOWN);
+        *out_hold_end = true;
+        return is_goro ? 601u : 183u;
+    case OMK4_FSTATE_GETUP:
+        *out_loop = false;
+        *out_sync_duration = true;
+        return is_goro ? 602u : 219u;
+    case OMK4_FSTATE_DIZZY:
+    case OMK4_FSTATE_FATALITY_VICTIM:
+        return is_goro ? 608u : 116u;
+    case OMK4_FSTATE_VICTORY:
+        *out_loop = false;
+        *out_hold_end = true;
+        return is_goro ? 609u : 111u;
+    default:
+        return ids->idle;
+    }
+}
+
+/* Fallback MK4-space skeletal pose used only if FILESYS.DAT / .AP0+.AP1 are absent
+ * (e.g., headless CI unit tests without retail assets). Matches MK4's exact OrderC/OrderB
+ * bone conventions with feet flat on the ground and fists raised in guard. */
+static void make_fallback_mk4_pose(Omk4AnimPose *out_pose)
+{
+    static const float d2r = OMK4_PI / 180.0f;
+    memset(out_pose, 0, sizeof(*out_pose));
+    out_pose->bone_count = 15u;
+    /* b02: Pelvis (OrderC: open 3/4 stance facing +Z_mk4 with chest toward +X_mk4) */
+    out_pose->bone_euler_rad[2].x = -175.0f * d2r;
+    out_pose->bone_euler_rad[2].y =   75.0f * d2r;
+    out_pose->bone_euler_rad[2].z =  175.0f * d2r;
+    /* b00: Torso slight twist toward opponent; b01: Head looking at opponent */
+    out_pose->bone_euler_rad[0].y =  -35.0f * d2r;
+    out_pose->bone_euler_rad[1].y =  -15.0f * d2r;
+    /* b03/b05: Left arm (+X) guard; b04/b06: Right arm (-X) guard */
+    out_pose->bone_euler_rad[3].x =  -25.0f * d2r;
+    out_pose->bone_euler_rad[3].z = -150.0f * d2r;
+    out_pose->bone_euler_rad[5].x =  -85.0f * d2r;
+    out_pose->bone_euler_rad[4].x =  -35.0f * d2r;
+    out_pose->bone_euler_rad[4].z =  150.0f * d2r;
+    out_pose->bone_euler_rad[6].x =  -95.0f * d2r;
+    /* b09..b14: Wide martial-arts stance legs with flat soles */
+    out_pose->bone_euler_rad[9].x  =  -20.0f * d2r;
+    out_pose->bone_euler_rad[9].z  = -170.0f * d2r;
+    out_pose->bone_euler_rad[11].x =   30.0f * d2r;
+    out_pose->bone_euler_rad[13].x =  -95.0f * d2r;
+    out_pose->bone_euler_rad[10].x =   10.0f * d2r;
+    out_pose->bone_euler_rad[10].z =  170.0f * d2r;
+    out_pose->bone_euler_rad[12].x =   25.0f * d2r;
+    out_pose->bone_euler_rad[14].x =  -95.0f * d2r;
+}
 
 static void draw_submesh_batches(Omk4Renderer *r,
                                  const Omk4GpuGeo *fg,
@@ -2026,151 +2345,34 @@ static void render_fighter_3d(Omk4Game *game,
     const Omk4FighterCombatProfile *prof = omk4_fighter_combat_profile((Omk4FighterId)fighter_id);
 
     float pos[3];
-    float yaw = override_yaw;
-    float root_pitch = 0.0f;
-    float root_roll = 0.0f;
-    float pelvis_y_add = 0.0f;
-    float pelvis_y_mul = 1.0f;
-    float pelvis_y_override = -1.0f;
+    float facing_sign = 1.0f;
+    float extra_yaw = override_yaw;
     float mk_scale = 0.00335f * scale_mult;
     if (fighter_id == (int32_t)OMK4_FIGHTER_GORO) {
         mk_scale *= 1.12f;
     }
+
     uint32_t tint = OMK4_RGBA(255, 255, 255, 255);
     Omk4BlendMode blend = OMK4_BLEND_OPAQUE;
-
-    /* Procedural articulated martial-arts bone angles (radians) for the 15-bone skeleton:
-     *   0:pelvis, 1:torso, 2:head,
-     *   3..5:L_arm(upper/fore/hand), 6..8:R_arm(upper/fore/hand),
-     *   9..11:L_leg(thigh/shin/foot), 12..14:R_leg(thigh/shin/foot) */
-    float brx[15] = {0};
-    float bry[15] = {0};
-    float brz[15] = {0};
-
-    /* Default fighting guard pose (naturally seated shoulders, bent guard forearms, flexed knees) */
-    brx[3] = -0.35f; brz[3] =  0.08f; brx[4] = -1.25f; /* Left guard arm */
-    brx[6] = -0.48f; brz[6] = -0.08f; brx[7] = -1.35f; /* Right guard arm */
-    brx[9] = -0.18f; brx[10] = 0.28f;                  /* Left stance leg */
-    brx[12] = 0.16f; brx[13] = 0.22f;                  /* Right stance leg */
 
     if (f) {
         pos[0] = OMK4_FP_TO_F(f->x);
         pos[1] = OMK4_FP_TO_F(f->y);
         pos[2] = OMK4_FP_TO_F(f->z);
-        /* Local +Z is front; yaw=+PI/2 faces +X (right), yaw=-PI/2 faces -X (left). */
-        yaw = (f->facing >= 0) ? (OMK4_PI * 0.44f) : (-OMK4_PI * 0.44f);
+        facing_sign = (f->facing >= 0) ? 1.0f : -1.0f;
+        extra_yaw = 0.0f;
 
-        float t = (float)f->anim_frame * 0.16f;
-        switch ((Omk4FighterAction)f->state) {
-        case OMK4_FSTATE_IDLE:
-            pelvis_y_add += 0.022f * sinf(t);
-            brx[3] = -0.35f + 0.08f * sinf(t);
-            brx[6] = -0.48f - 0.08f * sinf(t);
-            break;
-        case OMK4_FSTATE_WALK_FWD:
-        case OMK4_FSTATE_WALK_BACK: {
-            float cyc = sinf(t * 1.6f);
-            pelvis_y_add += 0.035f * fabsf(cyc);
-            brx[9] = -0.45f * cyc;  brx[10] = 0.35f + 0.25f * fabsf(cyc);
-            brx[12] = 0.45f * cyc;  brx[13] = 0.35f + 0.25f * fabsf(cyc);
-            brx[3] = -0.55f + 0.30f * cyc;
-            brx[6] = -0.55f - 0.30f * cyc;
-            break;
-        }
-        case OMK4_FSTATE_RUN: {
-            float cyc = sinf(t * 2.5f);
-            root_pitch = 0.22f;
-            pelvis_y_add += 0.045f * fabsf(cyc);
-            brx[9] = -0.75f * cyc;  brx[10] = 0.55f;
-            brx[12] = 0.75f * cyc;  brx[13] = 0.55f;
-            brx[3] = -0.45f + 0.65f * cyc;
-            brx[6] = -0.45f - 0.65f * cyc;
-            break;
-        }
-        case OMK4_FSTATE_CROUCH:
-        case OMK4_FSTATE_BLOCK_LOW:
-            pelvis_y_mul = 0.62f;
-            brx[9] = -1.05f; brx[10] = 1.45f;
-            brx[12] = -0.95f; brx[13] = 1.35f;
-            if (f->state == OMK4_FSTATE_BLOCK_LOW) {
-                brx[3] = -1.10f; brx[4] = -1.35f;
-                brx[6] = -1.10f; brx[7] = -1.35f;
-            }
-            break;
-        case OMK4_FSTATE_BLOCK_HIGH:
-            root_pitch = -0.08f;
-            brx[3] = -1.15f; brz[3] = 0.25f; brx[4] = -1.40f;
-            brx[6] = -1.15f; brz[6] = -0.25f; brx[7] = -1.40f;
-            break;
-        case OMK4_FSTATE_JUMP:
-            brx[9] = -0.85f; brx[10] = 1.10f;
-            brx[12] = -0.55f; brx[13] = 0.80f;
-            brx[3] = -1.0f; brx[6] = -1.0f;
-            break;
-        case OMK4_FSTATE_ATTACK:
-        case OMK4_FSTATE_SPECIAL:
-        case OMK4_FSTATE_THROW: {
-            float dur = (f->state_duration > 0) ? (float)f->state_duration : 18.0f;
-            float phase = sinf(OMK4_PI * ((float)f->state_frame / dur));
-            if (f->active_move == OMK4_MOVE_UPPERCUT) {
-                bry[1] = 0.45f * phase;
-                brx[6] = -2.35f * phase; brx[7] = -0.25f;
-                pelvis_y_add += 0.14f * phase;
-            } else if (f->active_move == OMK4_MOVE_HIGH_KICK ||
-                       f->active_move == OMK4_MOVE_LOW_KICK ||
-                       f->active_move == OMK4_MOVE_ROUNDHOUSE ||
-                       f->active_move == OMK4_MOVE_SWEEP ||
-                       f->active_move == OMK4_MOVE_JUMP_KICK) {
-                root_pitch = -0.22f * phase;
-                brx[12] = -1.55f * phase;
-                brx[13] = 0.10f;
-            } else {
-                /* Punch / Special / Throw forward thrust */
-                bry[1] = 0.35f * phase;
-                brx[6] = -1.55f * phase; brx[7] = -0.15f;
-                brx[3] = -1.25f * phase; brx[4] = -0.35f;
-            }
-            pos[0] += (float)f->facing * 0.12f * phase;
-            break;
-        }
-        case OMK4_FSTATE_HITSTUN:
-        case OMK4_FSTATE_BLOCKSTUN:
-            root_pitch = -0.30f;
-            brx[2] = -0.35f;
-            brx[3] = -0.30f; brx[6] = -0.30f;
-            if ((f->state_frame & 2) != 0) {
-                tint = OMK4_RGBA(255, 165, 165, 255);
-            }
-            break;
-        case OMK4_FSTATE_FROZEN:
+        if ((f->state == OMK4_FSTATE_HITSTUN || f->state == OMK4_FSTATE_BLOCKSTUN) &&
+            (f->state_frame & 2) != 0) {
+            tint = OMK4_RGBA(255, 165, 165, 255);
+        } else if (f->state == OMK4_FSTATE_FROZEN) {
             tint = OMK4_RGBA(95, 215, 255, 255);
-            break;
-        case OMK4_FSTATE_LAUNCHED:
-            root_pitch = -0.95f - 0.10f * (float)f->state_frame;
-            break;
-        case OMK4_FSTATE_KNOCKDOWN:
-        case OMK4_FSTATE_KO:
-            root_pitch = -1.52f;
-            pelvis_y_override = 0.22f;
-            break;
-        case OMK4_FSTATE_DIZZY:
-            root_roll = 0.20f * sinf(t * 1.1f);
-            brx[3] = -0.15f; brx[4] = -0.35f;
-            brx[6] = -0.15f; brx[7] = -0.35f;
-            break;
-        case OMK4_FSTATE_VICTORY:
-            yaw = 0.0f; /* Face camera proudly! */
-            brx[3] = -2.65f; brz[3] = -0.30f; brx[4] = -0.25f;
-            brx[6] = -2.65f; brz[6] =  0.30f; brx[7] = -0.25f;
-            break;
-        case OMK4_FSTATE_FATALITY_VICTIM:
-            root_roll = 0.30f * sinf(t * 2.0f);
+        } else if (f->state == OMK4_FSTATE_FATALITY_VICTIM) {
             tint = OMK4_RGBA(255, 85, 85, 255);
-            break;
-        default:
-            break;
+        } else if (f->state == OMK4_FSTATE_VICTORY) {
+            /* Turn winning fighter proudly toward the camera. */
+            extra_yaw = (f->facing >= 0) ? -0.62f : 0.62f;
         }
-
         if (f->invisible_frames > 0) {
             tint = OMK4_RGBA(150, 255, 170, 55);
             blend = OMK4_BLEND_ALPHA;
@@ -2179,21 +2381,26 @@ static void render_fighter_3d(Omk4Game *game,
         pos[0] = override_pos[0];
         pos[1] = override_pos[1];
         pos[2] = override_pos[2];
+        /* On Character Select, P1 stands on the left facing right-3/4 (+1) and
+         * P2 stands on the right facing left-3/4 (-1), both opening toward camera. */
+        facing_sign = (pos[0] > 0.0f) ? -1.0f : 1.0f;
     } else {
         pos[0] = pos[1] = pos[2] = 0.0f;
     }
 
     const float shadow_light[3] = { 0.25f, 1.0f, 0.35f };
     bool do_shadow = draw_shadow && (!f || f->invisible_frames == 0);
+    bool have_hand_world = false;
+    float hand_r_world[16];
+    omk4_mat4_identity(hand_r_world);
 
     if (fg && fg->loaded && fg->batch_count > 0u) {
-        /* Collect unique primary (block_type==1) submeshes with exact bounding boxes. */
+        /* Collect unique primary (block_type==1) submeshes with exact 3D bounding boxes. */
         uint16_t prim_ids[32];
         uint32_t prim_tris[32];
-        float    prim_miny[32];
-        float    prim_maxy[32];
-        float    prim_minx[32];
-        float    prim_maxx[32];
+        float    prim_minx[32], prim_maxx[32];
+        float    prim_miny[32], prim_maxy[32];
+        float    prim_minz[32], prim_maxz[32];
         uint32_t prim_cnt = 0u;
         bool has_primary = (fg->primary_submesh_count > 0u);
         for (uint32_t i = 0u; i < fg->batch_count; i++) {
@@ -2207,28 +2414,34 @@ static void render_fighter_3d(Omk4Game *game,
                 if (prim_cnt >= 32u) continue;
                 prim_ids[prim_cnt]  = gb->submesh_idx;
                 prim_tris[prim_cnt] = gb->tri_count;
-                prim_miny[prim_cnt] = gb->bbox_min.y;
-                prim_maxy[prim_cnt] = gb->bbox_max.y;
                 prim_minx[prim_cnt] = gb->bbox_min.x;
                 prim_maxx[prim_cnt] = gb->bbox_max.x;
+                prim_miny[prim_cnt] = gb->bbox_min.y;
+                prim_maxy[prim_cnt] = gb->bbox_max.y;
+                prim_minz[prim_cnt] = gb->bbox_min.z;
+                prim_maxz[prim_cnt] = gb->bbox_max.z;
                 prim_cnt++;
             } else {
                 prim_tris[slot] += gb->tri_count;
-                if (gb->bbox_min.y < prim_miny[slot]) prim_miny[slot] = gb->bbox_min.y;
-                if (gb->bbox_max.y > prim_maxy[slot]) prim_maxy[slot] = gb->bbox_max.y;
                 if (gb->bbox_min.x < prim_minx[slot]) prim_minx[slot] = gb->bbox_min.x;
                 if (gb->bbox_max.x > prim_maxx[slot]) prim_maxx[slot] = gb->bbox_max.x;
+                if (gb->bbox_min.y < prim_miny[slot]) prim_miny[slot] = gb->bbox_min.y;
+                if (gb->bbox_max.y > prim_maxy[slot]) prim_maxy[slot] = gb->bbox_max.y;
+                if (gb->bbox_min.z < prim_minz[slot]) prim_minz[slot] = gb->bbox_min.z;
+                if (gb->bbox_max.z > prim_maxz[slot]) prim_maxz[slot] = gb->bbox_max.z;
             }
         }
 
-        /* Resolve exact 15 humanoid limbs + optional head accessory + Goro lower arms. */
+        /* Resolve exact 15 humanoid limbs + optional accessories + Goro lower arms. */
         uint16_t limb_sub[15];
         uint32_t limb_slot[15];
         uint32_t limb_count = 0u;
         int32_t  head_acc_sub = -1;
+        int32_t  pelvis_acc_sub = -1;
         bool     head_acc_wide_hat = false;
         bool     has_extra_arms = false;
         uint16_t extra_arm_sub[6] = {0};
+        uint32_t extra_arm_slot[6] = {0};
 
         const Omk4FighterRigMap *rig = (fighter_id >= 0 && fighter_id < (int32_t)OMK4_FIGHTER_COUNT)
                                            ? &k_fighter_rigs[fighter_id]
@@ -2254,6 +2467,9 @@ static void render_fighter_3d(Omk4Game *game,
                 head_acc_sub = (int32_t)prim_ids[rig->head_acc];
                 head_acc_wide_hat = rig->wide_hat;
             }
+            if (rig->pelvis_acc >= 0 && (uint32_t)rig->pelvis_acc < prim_cnt) {
+                pelvis_acc_sub = (int32_t)prim_ids[rig->pelvis_acc];
+            }
             if (rig->has_extra_arms) {
                 bool extra_ok = true;
                 for (uint32_t k = 0u; k < 6u; k++) {
@@ -2261,7 +2477,8 @@ static void render_fighter_3d(Omk4Game *game,
                         extra_ok = false;
                         break;
                     }
-                    extra_arm_sub[k] = prim_ids[rig->extra_arm[k]];
+                    extra_arm_slot[k] = (uint32_t)rig->extra_arm[k];
+                    extra_arm_sub[k]  = prim_ids[rig->extra_arm[k]];
                 }
                 has_extra_arms = extra_ok;
             }
@@ -2287,109 +2504,236 @@ static void render_fighter_3d(Omk4Game *game,
             }
         }
 
-        /* Compute per-fighter joint sockets directly from measured .GEO bounding boxes so
-         * slender fighters (Tanya, Sonya), athletic ninjas (Scorpion, Sub-Zero), and massive
-         * bosses (Quan Chi, Goro) all have flush shoulders, hips, elbows, knees, and grounded soles. */
-        float pelvis_half_x = (limb_count > 0u) ? (0.5f * (prim_maxx[limb_slot[0]] - prim_minx[limb_slot[0]]) * mk_scale) : (0.16f * scale_mult);
-        float torso_half_x  = (limb_count > 1u) ? (0.5f * (prim_maxx[limb_slot[1]] - prim_minx[limb_slot[1]]) * mk_scale) : (0.24f * scale_mult);
-        float torso_h       = (limb_count > 1u && prim_miny[limb_slot[1]] < -40.0f)
-                                  ? (-prim_miny[limb_slot[1]] * mk_scale) : (0.48f * scale_mult);
-        float uarm_len      = (limb_count > 3u && prim_miny[limb_slot[3]] < -30.0f)
-                                  ? (-prim_miny[limb_slot[3]] * mk_scale) : (0.27f * scale_mult);
-        float farm_len      = (limb_count > 4u && prim_miny[limb_slot[4]] < -30.0f)
-                                  ? (-prim_miny[limb_slot[4]] * mk_scale) : (0.25f * scale_mult);
-        float thigh_len     = (limb_count > 9u && prim_miny[limb_slot[9]] < -40.0f)
-                                  ? (-prim_miny[limb_slot[9]] * mk_scale) : (0.42f * scale_mult);
-        float shin_len      = (limb_count > 10u && prim_miny[limb_slot[10]] < -40.0f)
-                                  ? (-prim_miny[limb_slot[10]] * mk_scale) : (0.45f * scale_mult);
-        float foot_drop     = (limb_count > 11u && prim_miny[limb_slot[11]] < -20.0f)
-                                  ? (-prim_miny[limb_slot[11]] * mk_scale) : (0.19f * scale_mult);
+        /* Decode authentic MK4 .AP0/.AP1 motion-capture clip (two adjacent frames blended
+         * smoothly via orthonormal matrix interpolation to run at 60 Hz without gimbal pops). */
+        Omk4AnimPose pose0, pose1;
+        float blend_t = 0.0f;
+        bool has_anim = false;
+        if (game->has_anim_pack && game->anim_pack.clip_count > 0u) {
+            bool loop_clip = true;
+            bool sync_dur = false;
+            bool hold_end = false;
+            uint16_t clip_id = select_mk4_anim_clip(fighter_id, f, &loop_clip, &sync_dur, &hold_end);
+            const Omk4AnimClipInfo *ci = omk4_anim_clip_info(&game->anim_pack, clip_id);
+            if (!ci || ci->frame_count == 0u) {
+                clip_id = k_fighter_anim_ids[0].idle;
+                ci = omk4_anim_clip_info(&game->anim_pack, clip_id);
+            }
+            if (ci && ci->frame_count > 0u) {
+                uint32_t fcnt = ci->frame_count;
+                float fpos = 0.0f;
+                if (!f) {
+                    /* Character Select idle breathing (~30fps mocap); offset P2 phase slightly */
+                    uint32_t phase_off = (facing_sign < 0.0f) ? 14u : 0u;
+                    fpos = (float)(game->sim.frame + phase_off) * 0.45f;
+                } else if (f->state == OMK4_FSTATE_FROZEN) {
+                    fpos = 0.0f;
+                } else if (sync_dur && f->state_duration > 0) {
+                    float u = (float)f->state_frame / (float)f->state_duration;
+                    if (u < 0.0f) u = 0.0f;
+                    if (u > 1.0f) u = 1.0f;
+                    fpos = u * (float)(fcnt > 1u ? (fcnt - 1u) : 0u);
+                } else {
+                    float rate = (f->state == OMK4_FSTATE_RUN) ? 0.65f : 0.48f;
+                    int32_t tick = loop_clip ? f->anim_frame : f->state_frame;
+                    if (tick < 0) tick = 0;
+                    fpos = (float)tick * rate;
+                }
 
-        float sh_x   = torso_half_x * 0.72f;
-        float sh_y   = torso_h * 0.77f;
-        float neck_y = torso_h * 0.94f;
-        float hip_x  = pelvis_half_x * 0.62f;
-        float hip_y  = -0.095f * scale_mult;
-        float uarm_d = -uarm_len * 0.89f;
-        float farm_d = -farm_len * 0.88f;
-        float th_d   = -thigh_len * 0.93f;
-        float shn_d  = -shin_len * 0.90f;
+                uint32_t fr0 = 0u;
+                uint32_t fr1 = 0u;
+                if (fcnt > 1u) {
+                    if (loop_clip) {
+                        float wrapped = fmodf(fpos, (float)fcnt);
+                        if (wrapped < 0.0f) wrapped += (float)fcnt;
+                        fr0 = (uint32_t)floorf(wrapped) % fcnt;
+                        fr1 = (fr0 + 1u) % fcnt;
+                        blend_t = wrapped - floorf(wrapped);
+                    } else if (hold_end) {
+                        float max_f = (float)(fcnt - 1u);
+                        if (fpos >= max_f) {
+                            fr0 = fr1 = fcnt - 1u;
+                            blend_t = 0.0f;
+                        } else {
+                            fr0 = (uint32_t)floorf(fpos);
+                            fr1 = (fr0 + 1u < fcnt) ? (fr0 + 1u) : fr0;
+                            blend_t = fpos - floorf(fpos);
+                        }
+                    } else {
+                        float max_f = (float)(fcnt - 1u);
+                        if (fpos > max_f) fpos = max_f;
+                        fr0 = (uint32_t)floorf(fpos);
+                        fr1 = (fr0 + 1u < fcnt) ? (fr0 + 1u) : fr0;
+                        blend_t = fpos - floorf(fpos);
+                    }
+                }
 
-        /* Ground standing soles cleanly on Y = 0.0 */
-        float stand_pelvis_y = (-hip_y) + (-th_d) * 0.97f + (-shn_d) * 0.98f + foot_drop * 0.68f;
-        float pelvis_y = (pelvis_y_override >= 0.0f)
-                             ? (pelvis_y_override * scale_mult)
-                             : (stand_pelvis_y * pelvis_y_mul + pelvis_y_add);
-
-        /* Optional subtle .AP0/.AP1 skeletal animation modulation */
-        Omk4AnimPose pose;
-        bool has_pose = false;
-        if (f && game->has_anim_pack && game->anim_pack.clip_count > 0u) {
-            uint16_t clip_idx = (uint16_t)(f->anim_clip % (int32_t)game->anim_pack.clip_count);
-            uint16_t clip_id = game->anim_pack.clips[clip_idx].id;
-            uint32_t fcnt = game->anim_pack.clips[clip_idx].frame_count;
-            uint32_t aframe = (fcnt > 0u) ? ((uint32_t)f->anim_frame % fcnt) : 0u;
-            if (omk4_anim_decode_frame(&game->anim_pack, clip_id, aframe, &pose) == OMK4_OK) {
-                has_pose = true;
+                if (omk4_anim_decode_frame(&game->anim_pack, clip_id, fr0, &pose0) == OMK4_OK) {
+                    if (fr1 == fr0 ||
+                        omk4_anim_decode_frame(&game->anim_pack, clip_id, fr1, &pose1) != OMK4_OK) {
+                        pose1 = pose0;
+                        blend_t = 0.0f;
+                    }
+                    has_anim = true;
+                }
             }
         }
+        if (!has_anim) {
+            make_fallback_mk4_pose(&pose0);
+            pose1 = pose0;
+            blend_t = 0.0f;
+        }
 
+        /* Compute exact MK4-unit anatomical joint sockets from measured .GEO vertex centroids
+         * and per-limb distal extents (all in native MK4 coordinates: -Y = up/distal). */
+        float neck_y = (limb_count > 1u && prim_miny[limb_slot[1]] < -40.0f)
+                           ? (prim_miny[limb_slot[1]] * 0.92f) : -134.0f;
+        float neck_z = 22.0f;
+        float sh_x   = (limb_count > 1u) ? (prim_maxx[limb_slot[1]] * 0.80f) : 60.0f;
+        float sh_y   = (limb_count > 1u && prim_miny[limb_slot[1]] < -40.0f)
+                           ? (prim_miny[limb_slot[1]] * 0.68f) : -96.0f;
+        float sh_z   = 22.0f;
+        float hip_x  = (limb_count > 0u) ? (prim_maxx[limb_slot[0]] * 0.68f) : 32.0f;
+        float hip_y  = (limb_count > 0u && prim_maxy[limb_slot[0]] > 20.0f)
+                           ? (prim_maxy[limb_slot[0]] * 0.72f) : 52.0f;
+        float hip_z  = 12.0f;
+        if (fg->sockets_valid) {
+            neck_y = fg->neck_pos.y;
+            neck_z = fg->neck_pos.z;
+            sh_x   = fg->shoulder_l_pos.x;
+            sh_y   = fg->shoulder_l_pos.y;
+            sh_z   = fg->shoulder_l_pos.z;
+            hip_x  = fg->hip_l_pos.x;
+            hip_y  = fg->hip_l_pos.y;
+            hip_z  = fg->hip_l_pos.z;
+        }
+        /* Clamp wide shoulder pauldrons (e.g. Raiden/Sub-Zero) without narrowing massive Goro. */
+        float sh_cap = (fighter_id == (int32_t)OMK4_FIGHTER_GORO) ? 78.0f : 61.0f;
+        if (sh_x > sh_cap) sh_x = sh_cap;
+
+        float uarm_l_len  = (limb_count > 3u  && prim_miny[limb_slot[3]]  < -25.0f) ? (prim_miny[limb_slot[3]]  * 0.90f) : -88.0f;
+        float farm_l_len  = (limb_count > 4u  && prim_miny[limb_slot[4]]  < -25.0f) ? (prim_miny[limb_slot[4]]  * 0.88f) : -82.0f;
+        float uarm_r_len  = (limb_count > 6u  && prim_miny[limb_slot[6]]  < -25.0f) ? (prim_miny[limb_slot[6]]  * 0.90f) : uarm_l_len;
+        float farm_r_len  = (limb_count > 7u  && prim_miny[limb_slot[7]]  < -25.0f) ? (prim_miny[limb_slot[7]]  * 0.88f) : farm_l_len;
+        float thigh_l_len = (limb_count > 9u  && prim_miny[limb_slot[9]]  < -35.0f) ? (prim_miny[limb_slot[9]]  * 0.91f) : -128.0f;
+        float shin_l_len  = (limb_count > 10u && prim_miny[limb_slot[10]] < -35.0f) ? (prim_miny[limb_slot[10]] * 0.91f) : -132.0f;
+        float thigh_r_len = (limb_count > 12u && prim_miny[limb_slot[12]] < -35.0f) ? (prim_miny[limb_slot[12]] * 0.91f) : thigh_l_len;
+        float shin_r_len  = (limb_count > 13u && prim_miny[limb_slot[13]] < -35.0f) ? (prim_miny[limb_slot[13]] * 0.91f) : shin_l_len;
+
+        /* MK4 skeleton hierarchy & animation bone mapping:
+         *   Limb 0(Pelvis) <- b02 (OrderC, root)
+         *   Limb 1(Torso)  <- b00 (OrderB, parent Pelvis)
+         *   Limb 2(Head)   <- b01 (OrderB, parent Torso)
+         *   Limb 3..5(L_Arm, +X) <- b03, b05, b07 (OrderB)
+         *   Limb 6..8(R_Arm, -X) <- b04, b06, b08 (OrderB)
+         *   Limb 9..11(L_Leg, +X) <- b09, b11, b13 (OrderB)
+         *   Limb 12..14(R_Leg, -X) <- b10, b12, b14 (OrderB) */
         static const int8_t k_parent[15] = {
             -1,  0,  1,   1,  3,  4,   1,  6,  7,   0,  9, 10,   0, 12, 13
         };
+        static const uint8_t k_anim_bone[15] = {
+             2u, 0u, 1u,  3u, 5u, 7u,  4u, 6u, 8u,  9u,11u,13u, 10u,12u,14u
+        };
         float joff[15][3] = {
-            {  0.00f,  0.00f,  0.00f },
-            {  0.00f,  0.02f * scale_mult, 0.00f },
-            {  0.00f,  neck_y, 0.00f },
-            { -sh_x,   sh_y,  -0.01f * scale_mult },
-            {  0.00f,  uarm_d, 0.00f },
-            {  0.00f,  farm_d, 0.00f },
-            {  sh_x,   sh_y,  -0.01f * scale_mult },
-            {  0.00f,  uarm_d, 0.00f },
-            {  0.00f,  farm_d, 0.00f },
-            { -hip_x,  hip_y,  0.00f },
-            {  0.00f,  th_d,   0.00f },
-            {  0.00f,  shn_d,  0.00f },
-            {  hip_x,  hip_y,  0.00f },
-            {  0.00f,  th_d,   0.00f },
-            {  0.00f,  shn_d,  0.00f }
-        };
-        static const bool k_upright_flip[15] = {
-            true, true, true,
-            false, false, false,
-            false, false, false,
-            false, false, false,
-            false, false, false
+            {  0.0f,  0.0f,        0.0f   }, /* 0: Pelvis root */
+            {  0.0f,  0.0f,        0.0f   }, /* 1: Torso */
+            {  0.0f,  neck_y,      neck_z }, /* 2: Head */
+            {  sh_x,  sh_y,        sh_z   }, /* 3: L_UpperArm (+X) */
+            {  0.0f,  uarm_l_len,  0.0f   }, /* 4: L_Forearm */
+            {  0.0f,  farm_l_len,  0.0f   }, /* 5: L_Hand */
+            { -sh_x,  sh_y,        sh_z   }, /* 6: R_UpperArm (-X) */
+            {  0.0f,  uarm_r_len,  0.0f   }, /* 7: R_Forearm */
+            {  0.0f,  farm_r_len,  0.0f   }, /* 8: R_Hand */
+            {  hip_x, hip_y,       hip_z  }, /* 9: L_Thigh (+X) */
+            {  0.0f,  thigh_l_len, 0.0f   }, /* 10: L_Shin */
+            {  0.0f,  shin_l_len,  0.0f   }, /* 11: L_Foot */
+            { -hip_x, hip_y,       hip_z  }, /* 12: R_Thigh (-X) */
+            {  0.0f,  thigh_r_len, 0.0f   }, /* 13: R_Shin */
+            {  0.0f,  shin_r_len,  0.0f   }  /* 14: R_Foot */
         };
 
-        float bone_world[15][16];
-        float root_world[16];
-        mat4_tr_xyz(root_world, pos[0], pos[1] + pelvis_y, pos[2], root_pitch, yaw, root_roll);
-
+        /* 1. Compute full MK4 forward kinematics in native MK4 coordinates. */
+        float bone_mk4[15][16];
         for (int bi = 0; bi < 15; bi++) {
-            float rx = brx[bi];
-            float ry = bry[bi];
-            float rz = brz[bi];
-            if (has_pose && (uint32_t)bi < pose.bone_count &&
-                (f->state == OMK4_FSTATE_IDLE || f->state == OMK4_FSTATE_WALK_FWD)) {
-                rx += pose.bone_euler_rad[bi].x * 0.08f;
-                ry += pose.bone_euler_rad[bi].y * 0.08f;
-                rz += pose.bone_euler_rad[bi].z * 0.08f;
-            }
-            float local[16];
-            mat4_tr_xyz(local, joff[bi][0], joff[bi][1], joff[bi][2], rx, ry, rz);
-            if (k_parent[bi] < 0) {
-                omk4_mat4_mul(bone_world[bi], root_world, local);
+            uint32_t ab = (uint32_t)k_anim_bone[bi];
+            Omk4Vec3 e0 = (ab < pose0.bone_count) ? pose0.bone_euler_rad[ab] : (Omk4Vec3){0.0f, 0.0f, 0.0f};
+            Omk4Vec3 e1 = (ab < pose1.bone_count) ? pose1.bone_euler_rad[ab] : e0;
+            float r0[16], r1[16], r_blend[16], t_loc[16], m_loc[16];
+            if (bi == 0) {
+                mat4_mk4_rot_c(r0, e0);
+                mat4_mk4_rot_c(r1, e1);
             } else {
-                omk4_mat4_mul(bone_world[bi], bone_world[k_parent[bi]], local);
+                mat4_mk4_rot_b(r0, e0);
+                mat4_mk4_rot_b(r1, e1);
+            }
+            mat4_blend_rot_orthonormal(r_blend, r0, r1, blend_t);
+            omk4_mat4_translate(t_loc, joff[bi][0], joff[bi][1], joff[bi][2]);
+            omk4_mat4_mul(m_loc, t_loc, r_blend);
+            if (k_parent[bi] < 0) {
+                memcpy(bone_mk4[bi], m_loc, sizeof(bone_mk4[bi]));
+            } else {
+                omk4_mat4_mul(bone_mk4[bi], bone_mk4[k_parent[bi]], m_loc);
             }
         }
 
-        float m_flip_up[16], m_scale[16], m_mesh_up[16], m_mesh_down[16];
-        omk4_mat4_rotate_x(m_flip_up, OMK4_PI);
+        /* 2. Build MK4-mocap -> OpenGL world orientation basis (det=+1 for P1, horizontal
+         *    mirror on X for P2 so both fighters open their fighting stance toward camera):
+         *      X_gl = facing_sign * Z_mk4  (Fight Forward -> +/-X toward opponent)
+         *      Y_gl = -Y_mk4               (MK4 -Y up -> OpenGL +Y up)
+         *      Z_gl = +X_mk4               (Open chest/guard -> +Z toward camera) */
+        float m_basis[16];
+        omk4_mat4_identity(m_basis);
+        m_basis[0] = 0.0f;        m_basis[1] =  0.0f; m_basis[2]  = 1.0f;
+        m_basis[4] = 0.0f;        m_basis[5] = -1.0f; m_basis[6]  = 0.0f;
+        m_basis[8] = facing_sign; m_basis[9] =  0.0f; m_basis[10] = 0.0f;
+
+        float m_scale[16], m_yaw[16], m_orient[16], m_orient_s[16];
         omk4_mat4_scale(m_scale, mk_scale, mk_scale, mk_scale);
-        omk4_mat4_mul(m_mesh_up, m_flip_up, m_scale);
-        memcpy(m_mesh_down, m_scale, sizeof(m_mesh_down));
+        omk4_mat4_rotate_y(m_yaw, extra_yaw);
+        omk4_mat4_mul(m_orient, m_yaw, m_basis);
+        omk4_mat4_mul(m_orient_s, m_orient, m_scale);
+
+        /* 3. Exact sole-to-floor grounding: transform the lowest vertex bounds of both feet
+         *    (or the entire body for knockdown/KO/launched) into OpenGL Y so every fighter's
+         *    planted foot sits flush on Y = pos[1] with zero floating or floor clipping. */
+        bool ground_full_body = (f != NULL && (f->state == OMK4_FSTATE_KNOCKDOWN ||
+                                               f->state == OMK4_FSTATE_KO ||
+                                               f->state == OMK4_FSTATE_LAUNCHED));
+        float min_gl_y = 1e9f;
+        for (uint32_t bi = 0u; bi < limb_count; bi++) {
+            if (!ground_full_body && bi != 11u && bi != 14u) continue;
+            uint32_t ps = limb_slot[bi];
+            float m_test[16];
+            omk4_mat4_mul(m_test, m_orient_s, bone_mk4[bi]);
+            float xs[2] = { prim_minx[ps], prim_maxx[ps] };
+            float ys[2] = { prim_miny[ps], prim_maxy[ps] };
+            float zs[2] = { prim_minz[ps], prim_maxz[ps] };
+            for (int ix = 0; ix < 2; ix++) {
+                for (int iy = 0; iy < 2; iy++) {
+                    for (int iz = 0; iz < 2; iz++) {
+                        float corner[3] = { xs[ix], ys[iy], zs[iz] };
+                        float out_p[3];
+                        mat4_transform_pt(m_test, corner, out_p);
+                        if (out_p[1] < min_gl_y) min_gl_y = out_p[1];
+                    }
+                }
+            }
+        }
+        if (min_gl_y > 1e8f) {
+            min_gl_y = -0.95f * scale_mult;
+        }
+        float pelvis_gl_y = pos[1] - min_gl_y;
+
+        float m_trans[16], m_root[16];
+        omk4_mat4_translate(m_trans, pos[0], pelvis_gl_y, pos[2]);
+        omk4_mat4_mul(m_root, m_trans, m_orient_s);
+
+        float bone_world[15][16];
+        for (uint32_t bi = 0u; bi < 15u; bi++) {
+            omk4_mat4_mul(bone_world[bi], m_root, bone_mk4[bi]);
+        }
+        memcpy(hand_r_world, bone_world[8], sizeof(hand_r_world));
+        have_hand_world = true;
 
         Omk4DrawParams3D dp = omk4_draw_params_default();
         dp.tint_rgba = tint;
@@ -2402,61 +2746,88 @@ static void render_fighter_3d(Omk4Game *game,
         dp.rim_strength = 0.24f;
 
         for (uint32_t bi = 0u; bi < limb_count; bi++) {
-            float mat[16];
-            omk4_mat4_mul(mat, bone_world[bi], k_upright_flip[bi] ? m_mesh_up : m_mesh_down);
-            draw_submesh_batches(r, fg, limb_sub[bi], mat, &dp, do_shadow, shadow_light);
+            draw_submesh_batches(r, fg, limb_sub[bi], bone_world[bi], &dp, do_shadow, shadow_light);
         }
 
-        /* Goro's iconic lower pair of arms attached cleanly below his upper shoulders! */
+        /* Goro's iconic lower pair of arms driven by real 24-node .AP0/.AP1 bones b15..b20! */
         if (has_extra_arms && limb_count >= 9u) {
-            float lower_sh_y = torso_h * 0.44f;
-            float lower_sh_x = torso_half_x * 0.78f;
+            float l_sh_x = sh_x * 0.72f;
+            float l_sh_y = sh_y * 0.36f;
+            float l_sh_z = sh_z * 0.65f;
             for (int side = 0; side < 2; side++) {
-                float sx = (side == 0) ? -lower_sh_x : lower_sh_x;
-                float sgn = (side == 0) ? 1.0f : -1.0f;
-                int base_bone = (side == 0) ? 3 : 6;
-                float u_loc[16], f_loc[16], h_loc[16];
-                float u_w[16], f_w[16], h_w[16], mat[16];
+                float sx = (side == 0) ? l_sh_x : -l_sh_x;
+                uint32_t eb0 = (side == 0) ? 15u : 18u;
+                uint32_t fb_u = (side == 0) ? 3u : 4u;
+                uint32_t fb_f = (side == 0) ? 5u : 6u;
+                uint32_t fb_h = (side == 0) ? 7u : 8u;
+                bool has_lower_bones = (pose0.bone_count >= 21u && pose1.bone_count >= 21u);
 
-                mat4_tr_xyz(u_loc, sx, lower_sh_y, 0.02f * scale_mult,
-                            brx[base_bone] * 0.65f - 0.12f,
-                            bry[base_bone],
-                            sgn * 0.22f);
-                omk4_mat4_mul(u_w, bone_world[1], u_loc);
-                mat4_tr_xyz(f_loc, 0.0f, uarm_d, 0.0f,
-                            brx[base_bone + 1] * 0.70f - 0.20f, 0.0f, 0.0f);
-                omk4_mat4_mul(f_w, u_w, f_loc);
-                mat4_tr_xyz(h_loc, 0.0f, farm_d, 0.0f, 0.0f, 0.0f, 0.0f);
-                omk4_mat4_mul(h_w, f_w, h_loc);
+                float lu_len = (prim_miny[extra_arm_slot[side * 3 + 0]] < -25.0f)
+                                   ? (prim_miny[extra_arm_slot[side * 3 + 0]] * 0.90f) : uarm_l_len;
+                float lf_len = (prim_miny[extra_arm_slot[side * 3 + 1]] < -25.0f)
+                                   ? (prim_miny[extra_arm_slot[side * 3 + 1]] * 0.88f) : farm_l_len;
 
-                omk4_mat4_mul(mat, u_w, m_mesh_down);
-                draw_submesh_batches(r, fg, extra_arm_sub[side * 3 + 0], mat, &dp, do_shadow, shadow_light);
-                omk4_mat4_mul(mat, f_w, m_mesh_down);
-                draw_submesh_batches(r, fg, extra_arm_sub[side * 3 + 1], mat, &dp, do_shadow, shadow_light);
-                omk4_mat4_mul(mat, h_w, m_mesh_down);
-                draw_submesh_batches(r, fg, extra_arm_sub[side * 3 + 2], mat, &dp, do_shadow, shadow_light);
+                Omk4Vec3 eu0 = has_lower_bones ? pose0.bone_euler_rad[eb0 + 0u] : pose0.bone_euler_rad[fb_u];
+                Omk4Vec3 eu1 = has_lower_bones ? pose1.bone_euler_rad[eb0 + 0u] : pose1.bone_euler_rad[fb_u];
+                Omk4Vec3 ef0 = has_lower_bones ? pose0.bone_euler_rad[eb0 + 1u] : pose0.bone_euler_rad[fb_f];
+                Omk4Vec3 ef1 = has_lower_bones ? pose1.bone_euler_rad[eb0 + 1u] : pose1.bone_euler_rad[fb_f];
+                Omk4Vec3 eh0 = has_lower_bones ? pose0.bone_euler_rad[eb0 + 2u] : pose0.bone_euler_rad[fb_h];
+                Omk4Vec3 eh1 = has_lower_bones ? pose1.bone_euler_rad[eb0 + 2u] : pose1.bone_euler_rad[fb_h];
+
+                float ra[16], rb[16], r_bl[16], t_l[16], m_l[16];
+                float u_mk4[16], f_mk4[16], h_mk4[16], m_w[16];
+
+                mat4_mk4_rot_b(ra, eu0); mat4_mk4_rot_b(rb, eu1);
+                mat4_blend_rot_orthonormal(r_bl, ra, rb, blend_t);
+                omk4_mat4_translate(t_l, sx, l_sh_y, l_sh_z);
+                omk4_mat4_mul(m_l, t_l, r_bl);
+                omk4_mat4_mul(u_mk4, bone_mk4[1], m_l);
+
+                mat4_mk4_rot_b(ra, ef0); mat4_mk4_rot_b(rb, ef1);
+                mat4_blend_rot_orthonormal(r_bl, ra, rb, blend_t);
+                omk4_mat4_translate(t_l, 0.0f, lu_len, 0.0f);
+                omk4_mat4_mul(m_l, t_l, r_bl);
+                omk4_mat4_mul(f_mk4, u_mk4, m_l);
+
+                mat4_mk4_rot_b(ra, eh0); mat4_mk4_rot_b(rb, eh1);
+                mat4_blend_rot_orthonormal(r_bl, ra, rb, blend_t);
+                omk4_mat4_translate(t_l, 0.0f, lf_len, 0.0f);
+                omk4_mat4_mul(m_l, t_l, r_bl);
+                omk4_mat4_mul(h_mk4, f_mk4, m_l);
+
+                omk4_mat4_mul(m_w, m_root, u_mk4);
+                draw_submesh_batches(r, fg, extra_arm_sub[side * 3 + 0], m_w, &dp, do_shadow, shadow_light);
+                omk4_mat4_mul(m_w, m_root, f_mk4);
+                draw_submesh_batches(r, fg, extra_arm_sub[side * 3 + 1], m_w, &dp, do_shadow, shadow_light);
+                omk4_mat4_mul(m_w, m_root, h_mk4);
+                draw_submesh_batches(r, fg, extra_arm_sub[side * 3 + 2], m_w, &dp, do_shadow, shadow_light);
             }
         }
 
         /* Attach head accessory (Raiden's straw hat, Liu Kang's hair, Tanya/Sonya/Fujin/Goro ponytail) */
         if (head_acc_sub >= 0 && limb_count >= 3u) {
-            float acc_base[16], mat[16];
+            float acc_mat[16];
             if (head_acc_wide_hat) {
                 float lift[16];
-                omk4_mat4_translate(lift, 0.0f, 0.115f * scale_mult, 0.0f);
-                omk4_mat4_mul(acc_base, bone_world[2], lift);
+                /* Lift Raiden's conical hat cleanly onto the crown/brow in MK4 Head-local space (-Y = up) */
+                omk4_mat4_translate(lift, 0.0f, -34.0f, -8.0f);
+                omk4_mat4_mul(acc_mat, bone_world[2], lift);
             } else {
-                memcpy(acc_base, bone_world[2], sizeof(acc_base));
+                memcpy(acc_mat, bone_world[2], sizeof(acc_mat));
             }
-            omk4_mat4_mul(mat, acc_base, m_mesh_up);
-            draw_submesh_batches(r, fg, (uint16_t)head_acc_sub, mat, &dp, false, shadow_light);
+            draw_submesh_batches(r, fg, (uint16_t)head_acc_sub, acc_mat, &dp, false, shadow_light);
+        }
+
+        /* Attach ninja/tabard pelvis loincloth directly to Pelvis root (0,0,0) */
+        if (pelvis_acc_sub >= 0 && limb_count >= 1u) {
+            draw_submesh_batches(r, fg, (uint16_t)pelvis_acc_sub, bone_world[0], &dp, false, shadow_light);
         }
     } else if (game->box_mesh) {
         /* Fallback stylized 3D fighter silhouette (only if FILESYS.DAT absent in unit tests) */
         Omk4DrawParams3D dp = omk4_draw_params_default();
         float h = 1.90f * scale_mult;
         float tr[3] = { pos[0], pos[1] + h * 0.5f, pos[2] };
-        float rot[3] = { root_pitch, yaw, root_roll };
+        float rot[3] = { 0.0f, extra_yaw, 0.0f };
         float sc[3] = { 0.55f, h, 0.42f };
         omk4_mat4_trs(dp.model, tr, rot, sc);
         dp.tint_rgba = prof->accent_rgba;
@@ -2467,19 +2838,22 @@ static void render_fighter_3d(Omk4Game *game,
         }
     }
 
-    /* Render fighter's drawn signature weapon in hand (real share2_g.geo sword mesh when loaded)! */
+    /* Render fighter's drawn signature weapon anchored directly in the right hand bone! */
     if (f && f->weapon_drawn) {
         Omk4DrawParams3D wp = omk4_draw_params_default();
-        float swing = (f->state == OMK4_FSTATE_ATTACK) ? sinf((float)f->state_frame * 0.45f) : 0.0f;
-        float wpos[3] = {
-            pos[0] + (float)f->facing * (0.50f + 0.35f * fabsf(swing)),
-            pos[1] + 1.08f * scale_mult + 0.15f * swing,
-            pos[2] + 0.14f
-        };
-        float wrot[3] = { 0.0f, yaw, (float)f->facing * (-0.5f - 1.1f * swing) };
         if (game->share2_geo.loaded && game->share2_geo.batch_count > 0u) {
-            float wsc[3] = { 0.0034f, 0.0034f, 0.0034f };
-            omk4_mat4_trs(wp.model, wpos, wrot, wsc);
+            if (have_hand_world) {
+                float w_off[16], w_rot[16], w_loc[16];
+                omk4_mat4_translate(w_off, 0.0f, -18.0f, -6.0f);
+                omk4_mat4_rotate_x(w_rot, -1.35f);
+                omk4_mat4_mul(w_loc, w_off, w_rot);
+                omk4_mat4_mul(wp.model, hand_r_world, w_loc);
+            } else {
+                float wpos[3] = { pos[0] + facing_sign * 0.50f, pos[1] + 1.08f * scale_mult, pos[2] + 0.14f };
+                float wrot[3] = { 0.0f, extra_yaw, -facing_sign * 0.5f };
+                float wsc[3] = { 0.0034f, 0.0034f, 0.0034f };
+                omk4_mat4_trs(wp.model, wpos, wrot, wsc);
+            }
             wp.tint_rgba = prof->weapon_color_rgba;
             wp.lit = true;
             wp.double_sided = true;
@@ -2489,6 +2863,8 @@ static void render_fighter_3d(Omk4Game *game,
                 omk4_renderer_draw_mesh(r, game->share2_geo.batches[i].mesh, &wp);
             }
         } else if (game->box_mesh) {
+            float wpos[3] = { pos[0] + facing_sign * 0.50f, pos[1] + 1.08f * scale_mult, pos[2] + 0.14f };
+            float wrot[3] = { 0.0f, extra_yaw, -facing_sign * 0.5f };
             float wsc[3] = { 0.09f, 1.05f, 0.08f };
             omk4_mat4_trs(wp.model, wpos, wrot, wsc);
             wp.tint_rgba = prof->weapon_color_rgba;
@@ -2497,6 +2873,12 @@ static void render_fighter_3d(Omk4Game *game,
         }
     }
 }
+
+
+
+
+
+
 
 static void render_fight_scene_3d(Omk4Game *game)
 {
@@ -3025,10 +3407,10 @@ static void render_char_select_screen(Omk4Game *game)
         }
     }
 
-    float spin = (float)sim->frame * 0.025f;
-    render_fighter_3d(game, sim->cs_cursor[0], sim->cs_costume[0], NULL, p1_pos, 0.35f + spin, 0.94f, false);
+    float sway = 0.16f * sinf((float)sim->frame * 0.025f);
+    render_fighter_3d(game, sim->cs_cursor[0], sim->cs_costume[0], NULL, p1_pos, -0.32f + sway, 0.94f, false);
     if (sim->mode != OMK4_MODE_ARCADE) {
-        render_fighter_3d(game, sim->cs_cursor[1], sim->cs_costume[1], NULL, p2_pos, -0.35f - spin, 0.94f, false);
+        render_fighter_3d(game, sim->cs_cursor[1], sim->cs_costume[1], NULL, p2_pos, 0.32f - sway, 0.94f, false);
     }
 
     /* 3. Framed 2D Character Select Grid & Gold-Trimmed Plaques */
