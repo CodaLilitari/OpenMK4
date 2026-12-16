@@ -16,10 +16,10 @@ set "OUT=..\..\build\hook"
 if not exist "%OUT%" mkdir "%OUT%"
 set "CFLAGS=/nologo /W4 /WX /O2 /MT /D_CRT_SECURE_NO_WARNINGS"
 
-cl %CFLAGS% /LD /Fe"%OUT%\dsound.dll" dsound_proxy.c hook.c mci_cue.c trace.c sha256.c /link /DEF:dsound.def
+cl %CFLAGS% /LD /Fe"%OUT%\dsound.dll" dsound_proxy.c hook.c mci_cue.c replacements.c trace.c sha256.c /link /DEF:dsound.def
 if errorlevel 1 exit /b 1
 
-cl %CFLAGS% /Fe"%OUT%\test_harness.exe" test_harness.c hook.c mci_cue.c trace.c sha256.c
+cl %CFLAGS% /Fe"%OUT%\test_harness.exe" test_harness.c hook.c mci_cue.c replacements.c trace.c sha256.c
 if errorlevel 1 exit /b 1
 
 del /q *.obj "%OUT%\*.exp" "%OUT%\*.lib" 2>nul

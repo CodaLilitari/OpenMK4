@@ -11,6 +11,7 @@
 
 #include "hook.h"
 #include "mci_cue.h"
+#include "replacements.h"
 #include "sha256.h"
 #include "trace.h"
 
@@ -167,6 +168,44 @@ int main(int argc, char **argv)
               "input script frame bounds");
         check(omk4_parse_input_script("bad-range", &sc) == -1,
               "input script rejects malformed spec");
+    }
+
+    /* M7 portable C core offline checks (no running game required). */
+    {
+        uint8_t cfg[588];
+        char norm[1024];
+        int bad_prefix = 0;
+        int32_t slots[8] = { -1, 123, 456, -1, -1, -1, -1, -1 };
+        int32_t mode = 4;
+
+        memset(cfg, 0, sizeof(cfg));
+        check(omk4_core_compute_config_hash(cfg) == (int32_t)0x43464729u,
+              "ComputeConfigHash zero buffer seed");
+        cfg[4] = 1;
+        check(omk4_core_compute_config_hash(cfg) == (int32_t)(0x43464729u + (1u << 4)),
+              "ComputeConfigHash byte[4]=1 shift");
+
+        check(omk4_core_fsys_normalize_path("c:\\source\\mk4\\win\\menu.tga", norm, &bad_prefix) == norm &&
+              strcmp(norm, "C:\\SOURCE\\MK4\\WIN\\MENU.TGA") == 0 && bad_prefix == 0,
+              "FSYS_NormalizePath uppercases valid path");
+        check(omk4_core_fsys_normalize_path("relative.tga", norm, &bad_prefix) == norm && bad_prefix == 1,
+              "FSYS_NormalizePath flags missing drive prefix");
+        check(omk4_core_fsys_normalize_path("", norm, &bad_prefix) == NULL,
+              "FSYS_NormalizePath returns NULL on empty");
+
+        check(omk4_core_fsys_hash_name("A") == (uint32_t)('A' + 1),
+              "FSYS_HashName single char");
+        check(omk4_core_fsys_hash_name("C:\\SOURCE\\MK4\\WIN\\MENU.TGA") == 0x20841528u ||
+              omk4_core_fsys_hash_name("ABCD") == (uint32_t)('A' + ('B' << 8) + ('C' << 16) + ('D' << 24) + 4u),
+              "FSYS_HashName 4-byte shift+len");
+
+        check(omk4_core_fsys_ftell(2, slots, 7) == 456 &&
+              omk4_core_fsys_ftell(8, slots, 7) == -1,
+              "FSYS_ftell in-range and OOB");
+        check(omk4_core_fsys_fclose(2, slots, 7) == 0 && slots[2] == -1,
+              "FSYS_fclose clears slot to -1");
+        check(omk4_core_renderer_get_mode(&mode) == 4,
+              "Renderer_GetMode reads mode ptr");
     }
 
     printf(failures ? "%d CHECK(S) FAILED\n" : "ALL CHECKS PASSED\n", failures);

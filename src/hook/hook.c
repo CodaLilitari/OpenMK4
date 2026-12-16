@@ -1,5 +1,6 @@
 #include "hook.h"
 #include "mci_cue.h"
+#include "replacements.h"
 #include "sha256.h"
 #include "trace.h"
 
@@ -283,6 +284,7 @@ void omk4_on_host_ready(const char *trigger)
         install_hkcu_registry_fallback();
         omk4_install_mci_cue_if_configured();
         omk4_install_trace_if_configured();
+        omk4_install_replacements();
         omk4_install_all_detours();
     }
 }

@@ -7,10 +7,16 @@ OpenMK4 is developed by Andrei Kiralv with AI collaborators, credited by name:
   documentation
   Muse Code (muse-wonder-full-1.0, by Meta): Phase 0 survey (CD and GOG
   hashes, data/known-files.json, docs/binary-notes.md, tools/mk4_inspect.py);
-  Phase 1-2 start: CD-build disassembly, symbols/mk4_cd.csv via
+  Phase 1-2 M1-M3 & M5 scaffold: CD-build disassembly, symbols/mk4_cd.csv via
   tools/mk4_symmap.py, tools/fsys.py and ECM/ESF readers,
-  docs/file-formats.md, install-check analysis
-  (docs/running-the-original.md)
+  docs/file-formats.md, install-check analysis (docs/running-the-original.md),
+  and initial 32-bit dsound.dll proxy build
+  Vespera (Antigravity, Google DeepMind): Phase 1-2 M4-M7 completion:
+  WinMain SHA-256 gate bootstrap, HKLM-to-HKCU fallback shim, read-only
+  CUE/BIN MCI TOC provider, live CD-build & GOG verification, deterministic
+  Arcade/Versus observation traces (tools/record_original_traces.py,
+  docs/traces.md), and the first 6 shadow-checked & active C replacements
+  (src/hook/replacements.c, docs/replacements.md)
 
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenMK4 AI Attribution Addendum

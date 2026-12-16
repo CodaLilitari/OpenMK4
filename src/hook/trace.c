@@ -1,5 +1,6 @@
 #include "trace.h"
 #include "hook.h"
+#include "replacements.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -200,12 +201,14 @@ static void __cdecl omk4_GameLogicStep_observer(void)
             fflush(g_trace_fp);
             fclose(g_trace_fp);
             g_trace_fp = NULL;
+            omk4_log_replacement_summary();
             omk4_log("openmk4-hook: trace reached stop frame %u; exiting cleanly", frame);
             ExitProcess(0);
         }
     } else if (g_stop_frame) {
         uint32_t frame = read_u32(OMK4_VA_FRAME_COUNTER);
         if (frame >= g_stop_frame) {
+            omk4_log_replacement_summary();
             omk4_log("openmk4-hook: reached stop frame %u; exiting cleanly", frame);
             ExitProcess(0);
         }
