@@ -1,0 +1,22 @@
+OpenMK4
+Copyright 2026 Andrei Kiralv
+
+OpenMK4 is developed by Andrei Kiralv with AI collaborators, credited by name:
+
+  Red (Claude, by Anthropic): game plan, prior-art survey, repository setup and
+  documentation
+
+These credits are attribution notices under Section 4(d) of the Apache License,
+Version 2.0, and are covered by the OpenMK4 AI Attribution Addendum
+(LICENSE-ADDENDUM.md).
+
+Research that guides this project (no code taken from it yet):
+
+  mk4decomp, Copyright (c) 2026 Nathan Casabieille, MIT License
+  https://github.com/nathan-casabieille/mk4decomp
+
+Mortal Kombat 4 was developed by Midway; its PC version was developed by
+Eurocom and published by Midway in 1998. Mortal Kombat is a trademark of Warner
+Bros. Entertainment Inc. This project is not affiliated with or endorsed by
+Warner Bros., NetherRealm Studios, Midway, Eurocom or GOG, and it contains none
+of the game's files. All trademarks belong to their respective owners.

@@ -1,0 +1,83 @@
+# Game plan
+
+Written 16 December 2026, the day the project started. The plan follows the path that worked for OpenJKDF2 and is working for [OpenOutwars](https://github.com/CodaLilitari/OpenOutwars/blob/main/docs/roadmap.md): keep the original game running while its code is replaced piece by piece, then leave the original executable behind.
+
+## The direction
+
+Our own reimplementation, not a fork of the existing decompilation, and not byte-matching. Each function we write in C is checked against the original while the game runs. Once the game no longer needs the original's code, the engine moves to 64-bit with its own data structures, on Windows, Linux and macOS, reading the player's own files.
+
+## Prior art
+
+Searched and read on 16 December 2026.
+
+- **[nathan-casabieille/mk4decomp](https://github.com/nathan-casabieille/mk4decomp)**, MIT for its own work. A matching decompilation: built with MSVC 5.0 SP3, its C rebuilds `MK4.EXE` byte for byte, all 2,914 functions matching. About 1,423 functions are plain C; about 896 keep inline assembly, which the project treats as the ceiling for matching. Its notes cover the renderer, the fight state machine, menus, the Win32 surface and more, function by function. It was very active from 26 August to 16 September 2026 and has had no commits since. It had started a native SDL port: on 14 September the fight drew its stage, HUD and health bars but no fighters. Its notes explain why a plain-C port is hard: the software rasterizer and the state machine pass arguments in registers between hand-written functions. Its target executable came from a CD image, with MD5 `a3d2bf7f1222e5fcf8df93c7d8d8b5cf`.
+- **[mariuszk911/mk4decomp, branch `amiga`](https://github.com/mariuszk911/mk4decomp/tree/amiga)**, MIT. Version 0.9.0, 8 December 2026: an AmigaOS port and a 32-bit Linux SDL2 build of mk4decomp's portable C. Its README reports menus, movies, sound, CD music, arcade and two-player fights working. It keeps the original's memory layout: the game's data is rebuilt from `MK4.EXE` in memory at every start and reached through the executable's own addresses. That is the main thing OpenMK4 does differently.
+- **[corepunch/open-mk4](https://github.com/corepunch/open-mk4)**: an archive tool, a character viewer and a playable fight with new combat code (no specials, fatalities, weapons or sound). No licence stated, so nothing is taken from it.
+- **[netsider/MK4-RE](https://github.com/netsider/MK4-RE)**: notes on the PC file formats and per-character animation clips. **[ermaccer/MortalKombat.Tools](https://github.com/ermaccer/MortalKombat.Tools)**: tools that extract and rebuild MK4's `FILESYS.DAT` archive and convert its `ESF` sounds. **[ermaccer/MK4Hook](https://github.com/ermaccer/MK4Hook)**: a small hook project described only as "wip mk4 thingy", apparently for the PC game. Licences to check before borrowing anything.
+- Other versions: the PlayStation MK4 has static recompilations (Alexbeav's *Mortal Kombat 4: Recompiled*, and an Android build of it), and Digital Eclipse built its own emulator for the arcade original in *Mortal Kombat: Legacy Kollection*. Neither touches the PC code.
+
+## What we know about MK4.EXE
+
+From mk4decomp's notes, to be confirmed on our own reference executable:
+
+| | |
+| --- | --- |
+| Compiler | Microsoft Visual C++ 5.0 SP3 |
+| Image | base `0x400000`, entry point `0x4C6CB0`, 2,914 functions |
+| Imports | 135 functions from seven DLLs: KERNEL32, USER32, GDI32, ADVAPI32 (registry), WINMM (CD audio, timers, joystick), DDRAW (two functions), DSOUND (one) |
+| Graphics | a software renderer through DirectDraw, and 3dfx Glide through `glide2x.dll`, loaded at run time |
+| Data | `FILESYS.DAT` and `*.ECM` files beside the executable; CD audio tracks for music |
+
+## Which executable
+
+Andrei has both builds (16 December 2026), kept outside any checkout in `E:\OpenMK4-work`:
+
+- **The 1998 CD**, as a Redump-style image: one MODE1 data track and 14 CD audio tracks.
+- **GOG**, version `2.1 GOG v2` (offline installer, 413,788,392 bytes). GOG releases often patch the executable or ship wrappers; what this one does is not known yet.
+
+**Proposed:** if the CD's `MK4.EXE` has mk4decomp's MD5, make it the reference. Every one of mk4decomp's 2,914 function addresses and names then applies to our map directly. The GOG build becomes the second target, compared with the first the way OpenOutwars compares its trial and retail builds. If the CD's executable does not match, choose between the two by which one players can get (GOG) and which one has fewer patches (probably the CD).
+
+## Phase 0: survey
+
+- Hash both executables and every data file. Extract the GOG installer with [innoextract](https://constexpr.org/innoextract/), without installing it, and list what GOG added or changed.
+- `tools/mk4_inspect.py`: report what an install, a CD image or a GOG installer contains, checked against `data/known-files.json`.
+- Choose the reference executable, as above.
+
+## Phase 1: map the binary
+
+- `symbols/mk4.csv` in OpenOutwars' format, seeded from mk4decomp's names for the reference executable, each row marked as theirs until we confirm it.
+- Formats: `FILESYS.DAT`, `ECM`, models, animations, fight scripts, sounds, with read-only tools and tests.
+- **Traces from the original**: scripted fights recorded from the unmodified game (input, frame number, fighter state). These are what every later phase is checked against, as OpenOutwars' eight traces are.
+
+## Phase 2: hook-and-replace runtime
+
+- A 32-bit proxy DLL that the original executable loads, carrying our C replacements. Candidates: `dsound.dll` (the game imports one function from it), `ddraw.dll` (two) or `winmm.dll`; choose one GOG does not already wrap.
+- Replace functions in batches, each compared with the original while the game runs, call by call, with a ledger of what has been replaced and how it was checked.
+- Functions that pass arguments in registers get assembly thunks. The fight state machine and the software rasterizer, which stopped mk4decomp's port, are the hardest part, and the place where a hook that checks itself against the original helps most.
+
+## Phase 3: modern subsystems
+
+Behind an SDL3 platform layer, switched on one at a time inside the hooked game:
+
+- **Renderer**: OpenGL 3.3 (and later SDL's GPU API), with classic modes that look like the original software renderer and like Glide, and a separate enhanced mode; higher resolutions, widescreen where the camera allows it, and texture packs by hash.
+- **Input**: keyboard, gamepads and arcade sticks, with rebinding.
+- **Audio**: a native mixer in place of DirectSound, and the CD music from OGG files ripped from the player's own disc.
+- **Files**: read `FILESYS.DAT` from an install, the CD image or the GOG installer.
+
+## Phase 4: standalone engine
+
+- Our own `main`, our own window, no `MK4.EXE` code running. 64-bit, with typed structures in place of the original's fixed addresses.
+- Replay the traces from Phase 1 and match the original on every frame. A fighting game's simulation is small and deterministic, which makes this checkable.
+- Builds for Windows, Linux and macOS.
+
+## Goals beyond the port
+
+**Proposed, not yet agreed with Andrei:**
+
+- **Online play with rollback.** A deterministic standalone engine is exactly what rollback needs, and the design can be shared with katana-recomp's work for OpenMKGold.
+- Modding: new fighters, arenas and moves from loose files.
+- HD textures and sound packs, as for OpenOutwars.
+
+## Relationship to OpenMKGold
+
+[OpenMKGold](https://github.com/CodaLilitari/OpenMKGold) ports the Dreamcast *Mortal Kombat Gold*, which runs on MK4's engine. The two projects should share what they learn: names, formats and how the fight engine works. A name confirmed in one is a strong lead in the other.

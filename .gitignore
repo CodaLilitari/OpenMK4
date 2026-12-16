@@ -1,0 +1,24 @@
+# Never commit game files. Point the tools at your own copy instead.
+*.[eE][xX][eE]
+*.[dD][lL][lL]
+*.[dD][aA][tT]
+*.[eE][cC][mM]
+*.[bB][iI][nN]
+*.[cC][uU][eE]
+*.[iI][sS][oO]
+*.[zZ][iI][pP]
+*.[wW][aA][vV]
+*.[oO][gG][gG]
+*.[aA][vV][iI]
+*.[mM][pP][gG]
+*.[rR][aA][wW]
+/game/
+/mk4/
+/MK4/
+/mk4-work/
+/extracted/
+
+# Build and tool output
+/build/
+__pycache__/
+*.pyc
