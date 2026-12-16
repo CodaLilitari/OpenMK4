@@ -6,6 +6,12 @@ OpenMK4 is a reverse-engineering and reimplementation project for **Mortal Komba
 
 [Game plan](docs/game-plan.md) · [Developer handoff](docs/handoff.md) · [Binary notes](docs/binary-notes.md) · [Traces](docs/traces.md) · [Replacements](docs/replacements.md) · [Rules for contributors](AGENTS.md)
 
+## Screenshots
+
+![Mortal Kombat 4 (1998 CD build) running Kai vs Scorpion under OpenMK4's hook DLL](docs/screenshots/arcade-fight-cd.png)
+
+*Unmodified 1998 CD `MK4.EXE` running under HKCU via `src/hook/` (`dsound.dll`), with deterministic trace capture and the first 6 C replacements active.*
+
 ## Why another MK4 project
 
 Two good projects already exist, and we learn from both ([prior art](docs/game-plan.md#prior-art)):
