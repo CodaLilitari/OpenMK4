@@ -217,3 +217,105 @@ shipped groups). (3) Whether the 13 stereo ESF files interleave or
 concatenate their channels (`tools/ecm.py` currently concatenates,
 documented in the code; ECM audio itself is always mono).
 
+## AP0 / AP1 — Skeletal Animations & Kinematics
+
+`FILESYS.DAT` entries 0 (`.AP0` directory) and 1 (`.AP1` concatenated
+blob stream) hold the motion-captured skeletal animations for all
+fighters, bosses, and cinematics. Implemented in
+[src/core/omk4_assets.c](../src/core/omk4_assets.c) and consumed by the
+standalone 3D fighter renderer in
+[src/game/omk4_game.c](../src/game/omk4_game.c).
+
+### Packed bone format
+
+Each animation frame stores a root translation plus `N` packed 32-bit
+bone angle words (`N = 15` for standard 18-node humanoid clips,
+`N = 21` for Goro's 24-node four-armed clips), decoded from either raw
+uncompressed frames or the compressed bitstream (`Anim_DecodeBitstream`,
+CD `0x004013A0`). Each 32-bit bone word packs signed 11/11/10-bit BAM
+(Binary Angle Measurement, `4096 = 2π`) Euler angles (`UnpackBone`, CD
+`0x00407C00`):
+
+| bits    | axis | decode to signed 12-bit BAM |
+|---------|------|-----------------------------|
+| 0..10   | X    | `sign_extend_11(w & 0x7FF) << 1` |
+| 11..21  | Y    | `sign_extend_11((w >> 11) & 0x7FF) << 1` |
+| 22..31  | Z    | `sign_extend_10((w >> 22) & 0x3FF) << 2` |
+
+### Trig table and rotation orders
+
+`AppInit_PostJoy` (CD `0x004B4E10`, mk4decomp `0x004B5A10`) fills the
+4096-entry lookup table (`g_sinTable`, CD `0x007AE080`) using `fcos`:
+
+- `tab[a & 0xFFF] = cos(2π * a / 4096)`
+- `tab[(a - 0x400) & 0xFFF] = +sin(2π * a / 4096)`
+
+*(Note: some earlier community notes labelled this table `sin(a)`, which
+inverts all rotations; disassembly of `AppInit_PostJoy` confirms `fcos`.)*
+
+The scene-graph Direct BAM rotation handlers (dispatch table CD
+`0x004F5810`, indices 8–10, triggered when node `flags & 0x100`) negate
+all three unpacked BAM angles `(-x, -y, -z)` before calling one of three
+matrix builders (standard column-vector composition `M_world = M_parent * M_local`,
+matching OpenGL):
+
+| Builder | CD address | Matrix product (with Direct BAM negation) | Usage |
+|---------|------------|-------------------------------------------|-------|
+| `BuildRotMatrix_OrderA` | `0x004B2D00` | `Ry(-y) * Rx(-x) * Rz(-z)` | General objects / cameras |
+| `BuildRotMatrix_OrderB` | `0x004B2E40` | `Rz(-z) * Ry(-y) * Rx(-x)` | All child fighter limbs (`b00, b01, b03..b20`) |
+| `BuildRotMatrix_OrderC` | `0x004B2BC0` | `Rx(-x) * Ry(-y) * Rz(-z)` | Root Pelvis (`b02`) |
+
+### Fighter skeleton hierarchy & coordinate basis
+
+In native MK4 `.GEO` limb space, `-Y` is up on Pelvis/Torso/Head and
+proximal→distal on arm/leg segments, `-Z` is face/front, and `+X` is the
+fighter's left side.
+
+| Limb | Parent | Anim bone | Rotation order | Notes |
+|------|--------|-----------|----------------|-------|
+| `0` Pelvis | *(root)* | `b02` | `OrderC` | Root transform; ninja/tabard cloth attaches at `(0, 0, 0)` |
+| `1` Torso | `0` | `b00` | `OrderB` | Origin `(0, 0, 0)` on Pelvis |
+| `2` Head | `1` | `b01` | `OrderB` | Neck socket measured from Torso crown vertices; Raiden hat lifts `(0, -34, -8)` |
+| `3..5` Left Arm (`+X`) | `1 → 3 → 4` | `b03, b05, b07` | `OrderB` | Shoulder socket on `+X` side of Torso |
+| `6..8` Right Arm (`-X`) | `1 → 6 → 7` | `b04, b06, b08` | `OrderB` | Drawn weapon attaches to `8` (Right Hand) |
+| `9..11` Left Leg (`+X`) | `0 → 9 → 10` | `b09, b11, b13` | `OrderB` | Hip socket on `+X` side of Pelvis |
+| `12..14` Right Leg (`-X`) | `0 → 12 → 13` | `b10, b12, b14` | `OrderB` | Hip socket on `-X` side of Pelvis |
+| Goro Lower Left Arm (`+X`) | `1` | `b15, b16, b17` | `OrderB` | 24-node clips only (`go_geo.geo` `sub[10..12]`) |
+| Goro Lower Right Arm (`-X`) | `1` | `b18, b19, b20` | `OrderB` | 24-node clips only (`go_geo.geo` `sub[13..15]`) |
+
+In decoded MK4 mocap world space, **`+Z_mk4`** is fight forward (toward
+the opponent), **`-Y_mk4`** is up, and **`+X_mk4`** is the open chest /
+guard side facing the camera. Mapping into right-handed OpenGL world
+space uses a pure rotation (`det = +1`, zero triangle winding flip for
+P1):
+
+```text
+X_gl = +Z_mk4   (facing right; negate to -Z_mk4 to mirror P2 while keeping guard open to camera)
+Y_gl = -Y_mk4   (up)
+Z_gl = +X_mk4   (toward camera)
+```
+
+Because `b02` (Pelvis) frequently sits near `ry ≈ ±85°` gimbal lock
+(where `(x, z)` can jump by 180° across adjacent 30 fps mocap frames),
+OpenMK4 interpolates consecutive frames to 60 Hz via Gram-Schmidt
+orthonormal matrix blending rather than Euler interpolation, and tracks
+`det(mat3(uModel))` in the 3D shader so horizontally mirrored P2
+fighters invert `gl_FrontFacing` cleanly and match P1's smooth lighting.
+
+### Verified per-fighter animation clip IDs (`MK4.EXE` `0x004DB67C`–`0x004DB7EC`)
+
+| Fighter | Idle stance | Walk forward | Walk back |
+|---------|-------------|--------------|-----------|
+| Kai | `288` | `265` | `270` |
+| Raiden, Johnny Cage, Fujin | `291` | `267` | `272` |
+| Shinnok, Quan Chi, Meat | `283` | `267` | `272` |
+| Liu Kang | `287` | `266` | `271` |
+| Reptile | `289` | `268` | `273` |
+| Scorpion | `290` | `269` | `274` |
+| Jax | `284` | `265` | `270` |
+| Reiko, Jarek, Noob Saibot | `284` | `267` | `272` |
+| Tanya, Sonya | `439` | `267` | `272` |
+| Sub-Zero | `292` | `267` | `272` |
+| Goro (24-node 4-armed) | `587` | `590` | `589` |
+
+
