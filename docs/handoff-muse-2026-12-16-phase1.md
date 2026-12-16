@@ -49,3 +49,7 @@ Stop after M7, or at a stop condition.
 ## When you finish, or stop
 
 Bring [handoff.md](handoff.md), the README and the game plan up to date. Add your credits to `NOTICE` and the README. Write the next handoff, then push. Tell Andrei in a few lines how much of the map is confirmed, whether the original runs, and which functions are now ours.
+
+## Progress log (Muse Code, 16 December 2026)
+
+**M1 done.** Ghidra 12.2 project `Mk4Cd` under `E:\OpenMK4-work\re\` (outside the checkout), input the CD's `MK4.EXE` re-verified at SHA-256 `45791cdf…40f5`. Plain auto-analysis found **2,136 functions**. Seeding it with function-entry candidates from the bytes — every direct-call (`E8 rel32`) target plus pointer-table entries whose first byte is a plausible prologue — added 770 more (12 candidates refused), for **2,922 functions**, against mk4decomp's 2,914 for its build. The builds are not address-aligned: only 499 functions share an exact address (all in the same order), 286 of those with the same size; 2,279 functions have a same-sized counterpart somewhere in the other build. So the symbol carry in M2 must work by order, size, strings, imports and the call graph, exactly as planned. The raw listings (`mk4cd-funcs*.txt`, `mk4cd-candidates.txt`) stay under `E:\OpenMK4-work\re\`; the CSV remains the source of truth.
