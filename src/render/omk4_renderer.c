@@ -163,7 +163,7 @@ struct Omk4Renderer {
  * Compact clean-room 5x7 ASCII bitmap font (ASCII 32..95, uppercase + symbols)
  * Each character is 7 rows of 5 bits (bit 4 = leftmost pixel).
  * --------------------------------------------------------------------------- */
-static const uint8_t k_font5x7[64][7] = {
+static const uint8_t k_font5x7[68][7] = {
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, /* ' ' 32 */
     {0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04}, /* '!' 33 */
     {0x0A, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00}, /* '"' 34 */
@@ -227,7 +227,11 @@ static const uint8_t k_font5x7[64][7] = {
     {0x10, 0x10, 0x08, 0x04, 0x02, 0x01, 0x01}, /* '\\' 92 */
     {0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E}, /* ']' 93 */
     {0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00}, /* '^' 94 */
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F}  /* '_' 95 */
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F}, /* '_' 95 */
+    {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}, /* '|' 64 */
+    {0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02}, /* '{' 65 */
+    {0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08}, /* '}' 66 */
+    {0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00}  /* '~' 67 */
 };
 
 /* ---------------------------------------------------------------------------
@@ -834,13 +838,13 @@ static void apply_blend_mode(const Omk4GL *gl, Omk4BlendMode blend) {
 }
 
 static Omk4TextureHandle build_builtin_font_texture(Omk4Renderer *r) {
-    /* 16 cols x 4 rows of 8x8 cells = 128 x 32 RGBA8888 bitmap atlas */
+    /* 16 cols x 5 rows of 8x8 cells = 128 x 40 RGBA8888 bitmap atlas */
     const uint32_t W = 128u;
-    const uint32_t H = 32u;
+    const uint32_t H = 40u;
     uint8_t *rgba = (uint8_t *)calloc((size_t)W * H * 4u, 1u);
     if (!rgba) return 0;
 
-    for (uint32_t ch = 0; ch < 64u; ++ch) {
+    for (uint32_t ch = 0; ch < 68u; ++ch) {
         uint32_t cx = (ch % 16u) * 8u;
         uint32_t cy = (ch / 16u) * 8u;
         for (uint32_t row = 0; row < 7u; ++row) {
@@ -2121,17 +2125,28 @@ void omk4_renderer_draw_text_2d(Omk4Renderer *r,
             cy += gh + 2.0f * scale;
             continue;
         }
-        if (c >= 'a' && c <= 'z') {
-            c = (unsigned char)(c - 'a' + 'A');
+        uint32_t idx;
+        if (c == '|') {
+            idx = 64u;
+        } else if (c == '{') {
+            idx = 65u;
+        } else if (c == '}') {
+            idx = 66u;
+        } else if (c == '~') {
+            idx = 67u;
+        } else {
+            if (c >= 'a' && c <= 'z') {
+                c = (unsigned char)(c - 'a' + 'A');
+            }
+            if (c < 32u || c > 95u) {
+                c = '?';
+            }
+            idx = (uint32_t)(c - 32u);
         }
-        if (c < 32u || c > 95u) {
-            c = '?';
-        }
-        uint32_t idx = (uint32_t)(c - 32u);
         float    u0  = (float)((idx % 16u) * 8u) / 128.0f;
-        float    v0  = (float)((idx / 16u) * 8u) / 32.0f;
+        float    v0  = (float)((idx / 16u) * 8u) / 40.0f;
         float    u1  = u0 + 8.0f / 128.0f;
-        float    v1  = v0 + 8.0f / 32.0f;
+        float    v1  = v0 + 8.0f / 40.0f;
 
         push_2d_quad(r, gl_tex, OMK4_BLEND_ALPHA,
                      cx, cy, cx + gw, cy + gh,

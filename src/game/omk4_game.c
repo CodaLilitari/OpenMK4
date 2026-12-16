@@ -51,6 +51,7 @@ struct Omk4Game {
     Omk4GameLaunchOpts opts;
     Omk4Config         cfg;
     char               cfg_path[OMK4_MAX_PATH];
+    char               pref_dir[OMK4_MAX_PATH];
 
     /* Core data sources */
     Omk4FsysArchive    fsys;
@@ -59,6 +60,36 @@ struct Omk4Game {
     bool               has_anim_pack;
     Omk4CdMusic        cd_music;
     bool               has_cd_music;
+
+    /* Asset Setup GUI & background disk-image importer state (application layer;
+     * never touches deterministic Omk4SimState hashes). */
+    bool               asset_setup_open;
+    bool               asset_setup_manual_edit;
+    int                asset_setup_cursor;
+    uint32_t           prev_mouse_buttons;
+    uint32_t           prev_setup_menu_mask;
+    Omk4ImportProbe    setup_probe;
+    char               setup_manual_buf[OMK4_MAX_PATH];
+    char               setup_status_msg[256];
+    bool               setup_status_is_error;
+    bool               setup_dialog_pending;
+
+    Omk4Thread        *import_thread;
+    Omk4Mutex         *import_mutex;
+    bool               import_active;
+    bool               import_cancel_requested;
+    bool               import_finished;
+    Omk4Result         import_result;
+    uint32_t           import_files_done;
+    uint32_t           import_files_total;
+    uint64_t           import_bytes_done;
+    uint64_t           import_bytes_total;
+    char               import_cur_file[64];
+    char               import_src_path[OMK4_MAX_PATH];
+    char               import_dest_dir[OMK4_MAX_PATH];
+    char               import_out_data_dir[OMK4_MAX_PATH];
+    char               import_out_cue_path[OMK4_MAX_PATH];
+    Omk4ImportProbe    import_out_probe;
 
     /* Platform & Renderer */
     Omk4Platform      *platform;
@@ -691,6 +722,737 @@ static void sync_options_to_subsystems(Omk4Game *game)
         omk4_input_write_config(game->input, &game->cfg);
         (void)omk4_config_save(&game->cfg, game->cfg_path);
     }
+}
+
+/* ---- Asset Setup GUI, Live Asset Hot-Reload & Background Disk-Image Extraction ---- */
+
+static void draw_centered_text(Omk4Renderer *r, float cx, float y, float scale,
+                               uint32_t rgba, const char *text);
+static void draw_menu_backdrop(Omk4Game *game);
+
+static void copy_str_safe(char *dst, size_t cap, const char *src)
+{
+    if (!dst || cap == 0u) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t n = strlen(src);
+    if (n >= cap) n = cap - 1u;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static bool file_exists_simple(const char *path)
+{
+    if (!path || !path[0]) return false;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return false;
+    fclose(fp);
+    return true;
+}
+
+static void save_game_config(Omk4Game *game)
+{
+    if (!game || !game->cfg_path[0]) return;
+    /* Ensure parent directory exists (e.g., per-user pref dir). */
+    char parent[OMK4_MAX_PATH];
+    copy_str_safe(parent, sizeof(parent), game->cfg_path);
+    size_t len = strlen(parent);
+    while (len > 0u && parent[len - 1u] != '/' && parent[len - 1u] != '\\') {
+        --len;
+    }
+    if (len > 1u) {
+        parent[len - 1u] = '\0';
+        (void)omk4_importer_mkdir_p(parent);
+    }
+    if (game->input) {
+        omk4_input_write_config(game->input, &game->cfg);
+    }
+    (void)omk4_config_save(&game->cfg, game->cfg_path);
+}
+
+static void clear_loaded_gpu_and_audio_caches(Omk4Game *game)
+{
+    if (!game) return;
+    if (game->ecm_open) {
+        omk4_ecm_close(&game->ecm);
+        game->ecm_open = false;
+        game->ecm_loaded_name[0] = '\0';
+        game->ecm_last_decoded_frame = -1;
+        game->ecm_last_audio_group = -1;
+    }
+    if (game->audio) {
+        omk4_audio_movie_stop(game->audio);
+        omk4_audio_music_stop(game->audio);
+        omk4_audio_music_set_provider(game->audio, NULL, NULL, 44100, NULL);
+    }
+    game->playing_cd_track = 0;
+    memset(game->esf_tried, 0, sizeof(game->esf_tried));
+    memset(game->esf_cache, 0, sizeof(game->esf_cache));
+
+    if (game->renderer) {
+        if (game->menu_bg_tex) {
+            omk4_renderer_destroy_texture(game->renderer, game->menu_bg_tex);
+            game->menu_bg_tex = 0u;
+        }
+        gpu_geo_destroy(game->renderer, &game->share2_geo);
+        gpu_geo_destroy(game->renderer, &game->skbgnd_geo);
+        gpu_geo_destroy(game->renderer, &game->logo_geo);
+        gpu_geo_destroy(game->renderer, &game->select_geo);
+        gpu_geo_destroy(game->renderer, &game->vs_geo);
+        gpu_geo_destroy(game->renderer, &game->ladder_geo);
+        for (int i = 0; i < (int)OMK4_STAGE_COUNT; i++) {
+            gpu_geo_destroy(game->renderer, &game->stage_geos[i]);
+        }
+        for (int i = 0; i < (int)OMK4_FIGHTER_COUNT; i++) {
+            gpu_geo_destroy(game->renderer, &game->portrait_geos[i]);
+            for (int c = 0; c < 3; c++) {
+                gpu_geo_destroy(game->renderer, &game->fighter_geos[i][c]);
+            }
+        }
+    }
+}
+
+static void upload_core_ui_assets(Omk4Game *game)
+{
+    if (!game || !game->renderer || !game->has_fsys) return;
+    const Omk4UiManifest *ui = omk4_ui_manifest();
+    Omk4Texture tga;
+    memset(&tga, 0, sizeof(tga));
+    if (ui && ui->menu_tga &&
+        omk4_tga_load_from_fsys(&game->fsys, ui->menu_tga, false, &tga) == OMK4_OK) {
+        game->menu_bg_tex = omk4_renderer_upload_core_texture(
+            game->renderer, &tga, OMK4_TEX_FILTER_DEFAULT, false);
+        omk4_texture_free(&tga);
+    }
+    if (ui && ui->mk_logo_geo) (void)gpu_geo_load(game, ui->mk_logo_geo, &game->logo_geo);
+    (void)gpu_geo_load(game, "skbgnd_g.geo", &game->skbgnd_geo);
+    (void)gpu_geo_load(game, "share2_g.geo", &game->share2_geo);
+}
+
+static bool reload_game_assets(Omk4Game *game, const char *data_dir, const char *cue_path)
+{
+    if (!game || !data_dir || !data_dir[0]) return false;
+
+    Omk4FsysArchive new_fsys;
+    memset(&new_fsys, 0, sizeof(new_fsys));
+    if (omk4_fsys_open(&new_fsys, data_dir) != OMK4_OK) {
+        return false;
+    }
+
+    clear_loaded_gpu_and_audio_caches(game);
+
+    if (game->has_cd_music) {
+        omk4_cdmusic_shutdown(&game->cd_music);
+        game->has_cd_music = false;
+    }
+    if (game->has_anim_pack) {
+        omk4_anim_pack_free(&game->anim_pack);
+        game->has_anim_pack = false;
+    }
+    if (game->has_fsys) {
+        omk4_fsys_close(&game->fsys);
+        game->has_fsys = false;
+    }
+
+    game->fsys = new_fsys;
+    game->has_fsys = true;
+    copy_str_safe(game->cfg.data_dir, sizeof(game->cfg.data_dir), game->fsys.data_dir);
+    if (cue_path && cue_path[0]) {
+        copy_str_safe(game->cfg.cd_cue_path, sizeof(game->cfg.cd_cue_path), cue_path);
+    } else if (cue_path != NULL) {
+        game->cfg.cd_cue_path[0] = '\0';
+    }
+    if (game->cfg.override_dir[0]) {
+        omk4_fsys_set_override_dir(&game->fsys, game->cfg.override_dir);
+    }
+    if (omk4_anim_pack_load(&game->fsys, &game->anim_pack) == OMK4_OK) {
+        game->has_anim_pack = true;
+    }
+    if (omk4_cdmusic_init(&game->cd_music,
+                          game->cfg.data_dir[0] ? game->cfg.data_dir : NULL,
+                          game->cfg.cd_cue_path[0] ? game->cfg.cd_cue_path : NULL) == OMK4_OK) {
+        game->has_cd_music = true;
+        if (game->audio) {
+            omk4_audio_attach_cdmusic(game->audio, &game->cd_music);
+        }
+    }
+
+    upload_core_ui_assets(game);
+    (void)omk4_importer_probe(game->cfg.data_dir, &game->setup_probe);
+    if (game->cfg.cd_cue_path[0] && !game->setup_probe.resolved_cue_path[0]) {
+        copy_str_safe(game->setup_probe.resolved_cue_path,
+                      sizeof(game->setup_probe.resolved_cue_path),
+                      game->cfg.cd_cue_path);
+        if (game->has_cd_music && game->setup_probe.music_track_count == 0u) {
+            game->setup_probe.music_track_count = omk4_cdmusic_track_count(&game->cd_music);
+        }
+    }
+    save_game_config(game);
+    return true;
+}
+
+static bool import_progress_trampoline(uint32_t files_done,
+                                       uint32_t files_total,
+                                       uint64_t bytes_done,
+                                       uint64_t bytes_total,
+                                       const char *current_file,
+                                       void *userdata)
+{
+    Omk4Game *game = (Omk4Game *)userdata;
+    if (!game) return false;
+    bool cont = true;
+    if (game->import_mutex) omk4_platform_mutex_lock(game->import_mutex);
+    game->import_files_done = files_done;
+    game->import_files_total = files_total;
+    game->import_bytes_done = bytes_done;
+    game->import_bytes_total = bytes_total;
+    copy_str_safe(game->import_cur_file, sizeof(game->import_cur_file),
+                  current_file ? current_file : "");
+    cont = !game->import_cancel_requested;
+    if (game->import_mutex) omk4_platform_mutex_unlock(game->import_mutex);
+    return cont;
+}
+
+static int import_worker_thread_fn(void *userdata)
+{
+    Omk4Game *game = (Omk4Game *)userdata;
+    if (!game) return 1;
+
+    char out_dir[OMK4_MAX_PATH] = {0};
+    char out_cue[OMK4_MAX_PATH] = {0};
+    Omk4ImportProbe pr;
+    memset(&pr, 0, sizeof(pr));
+
+    Omk4Result res = omk4_importer_import(game->import_src_path,
+                                          game->import_dest_dir,
+                                          import_progress_trampoline,
+                                          game,
+                                          out_dir, sizeof(out_dir),
+                                          out_cue, sizeof(out_cue),
+                                          &pr);
+
+    if (game->import_mutex) omk4_platform_mutex_lock(game->import_mutex);
+    game->import_result = res;
+    copy_str_safe(game->import_out_data_dir, sizeof(game->import_out_data_dir), out_dir);
+    copy_str_safe(game->import_out_cue_path, sizeof(game->import_out_cue_path), out_cue);
+    game->import_out_probe = pr;
+    game->import_finished = true;
+    if (game->import_mutex) omk4_platform_mutex_unlock(game->import_mutex);
+    return (res == OMK4_OK) ? 0 : 1;
+}
+
+static void get_default_extract_dir(const Omk4Game *game, char *out, size_t cap)
+{
+    if (game && game->pref_dir[0]) {
+        int wn = snprintf(out, cap, "%s/assets", game->pref_dir);
+        if (wn > 0 && (size_t)wn < cap) {
+            return;
+        }
+    }
+    copy_str_safe(out, cap, "./assets");
+}
+
+static void start_asset_source_selection(Omk4Game *game, const char *path)
+{
+    if (!game || !path || !path[0]) return;
+    if (game->import_active) return;
+
+    Omk4ImportProbe pr;
+    Omk4Result res = omk4_importer_probe(path, &pr);
+    if (res != OMK4_OK || !pr.valid) {
+        copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                      pr.error_msg[0] ? pr.error_msg : "Invalid MK4 install folder or disk image.");
+        game->setup_status_is_error = true;
+        return;
+    }
+
+    if (pr.kind == OMK4_SRC_CD_INSTALL ||
+        pr.kind == OMK4_SRC_GOG_INSTALL ||
+        pr.kind == OMK4_SRC_CD_FOLDER) {
+        if (reload_game_assets(game, pr.resolved_data_dir, pr.resolved_cue_path)) {
+            snprintf(game->setup_status_msg, sizeof(game->setup_status_msg),
+                     "LOADED %s! CONFIG SAVED.", omk4_import_source_kind_name(pr.kind));
+            game->setup_status_is_error = false;
+            game->asset_setup_cursor = 4; /* Highlight PLAY button */
+        } else {
+            copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                          "Failed to open FILESYS.DAT from selected folder.");
+            game->setup_status_is_error = true;
+        }
+        return;
+    }
+
+    /* Disk image (.cue / .iso / .bin): launch background extraction thread so UI stays responsive. */
+    if (!game->import_mutex) {
+        game->import_mutex = omk4_platform_mutex_create();
+    }
+    copy_str_safe(game->import_src_path, sizeof(game->import_src_path), path);
+    get_default_extract_dir(game, game->import_dest_dir, sizeof(game->import_dest_dir));
+    game->import_active = true;
+    game->import_cancel_requested = false;
+    game->import_finished = false;
+    game->import_result = OMK4_OK;
+    game->import_files_done = 0u;
+    game->import_files_total = 1u + pr.ecm_count;
+    game->import_bytes_done = 0u;
+    game->import_bytes_total = pr.total_extract_bytes;
+    copy_str_safe(game->import_cur_file, sizeof(game->import_cur_file), "FILESYS.DAT");
+    snprintf(game->setup_status_msg, sizeof(game->setup_status_msg),
+             "EXTRACTING ASSETS FROM %s...", omk4_import_source_kind_name(pr.kind));
+    game->setup_status_is_error = false;
+
+    game->import_thread = omk4_platform_thread_create(import_worker_thread_fn,
+                                                      "omk4_import",
+                                                      game);
+    if (!game->import_thread) {
+        /* Fallback synchronous import if thread creation fails. */
+        (void)import_worker_thread_fn(game);
+    }
+}
+
+static void poll_background_import(Omk4Game *game)
+{
+    if (!game || !game->import_active) return;
+
+    bool finished = false;
+    Omk4Result res = OMK4_OK;
+    char out_dir[OMK4_MAX_PATH] = {0};
+    char out_cue[OMK4_MAX_PATH] = {0};
+    Omk4ImportProbe out_pr;
+    memset(&out_pr, 0, sizeof(out_pr));
+
+    if (game->import_mutex) omk4_platform_mutex_lock(game->import_mutex);
+    finished = game->import_finished;
+    if (finished) {
+        res = game->import_result;
+        copy_str_safe(out_dir, sizeof(out_dir), game->import_out_data_dir);
+        copy_str_safe(out_cue, sizeof(out_cue), game->import_out_cue_path);
+        out_pr = game->import_out_probe;
+    }
+    if (game->import_mutex) omk4_platform_mutex_unlock(game->import_mutex);
+
+    if (!finished) return;
+
+    if (game->import_thread) {
+        (void)omk4_platform_thread_wait(game->import_thread);
+        game->import_thread = NULL;
+    }
+    game->import_active = false;
+
+    if (res == OMK4_OK && out_dir[0] && reload_game_assets(game, out_dir, out_cue)) {
+        snprintf(game->setup_status_msg, sizeof(game->setup_status_msg),
+                 "IMPORT COMPLETE (%u ECM + %u CD TRACKS)! CONFIG SAVED.",
+                 out_pr.ecm_count, out_pr.music_track_count);
+        game->setup_status_is_error = false;
+        game->asset_setup_cursor = 4; /* Highlight PLAY button */
+    } else {
+        copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                      out_pr.error_msg[0] ? out_pr.error_msg : "Disk image import failed.");
+        game->setup_status_is_error = true;
+    }
+}
+
+static bool map_window_mouse_to_virtual_640x480(const Omk4Game *game,
+                                                float mx, float my,
+                                                float *out_vx, float *out_vy)
+{
+    int ww = 1280, wh = 720;
+    omk4_platform_get_window_size(game->platform, &ww, &wh);
+    if (ww <= 0 || wh <= 0) return false;
+
+    /* Match omk4_renderer_begin_2d(r, 640, 480, pillarbox_4_3=true). */
+    float win_aspect = (float)ww / (float)wh;
+    float target_aspect = 4.0f / 3.0f;
+    float vx = 0.0f, vy = 0.0f, vw = (float)ww, vh = (float)wh;
+    if (win_aspect > target_aspect) {
+        vw = (float)wh * target_aspect;
+        vx = ((float)ww - vw) * 0.5f;
+    } else if (win_aspect < target_aspect) {
+        vh = (float)ww / target_aspect;
+        vy = ((float)wh - vh) * 0.5f;
+    }
+    if (vw <= 1.0f || vh <= 1.0f) return false;
+    *out_vx = (mx - vx) * (640.0f / vw);
+    *out_vy = (my - vy) * (480.0f / vh);
+    return true;
+}
+
+static void truncate_middle(const char *src, char *dst, size_t dst_cap, size_t max_chars)
+{
+    if (!dst || dst_cap == 0u) return;
+    if (!src || !src[0]) { dst[0] = '\0'; return; }
+    size_t len = strlen(src);
+    if (max_chars >= dst_cap) max_chars = dst_cap - 1u;
+    if (len <= max_chars || max_chars < 10u) {
+        copy_str_safe(dst, dst_cap, src);
+        return;
+    }
+    size_t head = (max_chars - 3u) / 2u;
+    size_t tail = max_chars - 3u - head;
+    memcpy(dst, src, head);
+    memcpy(dst + head, "...", 3u);
+    memcpy(dst + head + 3u, src + (len - tail), tail);
+    dst[head + 3u + tail] = '\0';
+}
+
+static void activate_asset_setup_button(Omk4Game *game, int idx)
+{
+    if (!game || game->import_active) return;
+    const char *def_loc = game->cfg.data_dir[0] ? game->cfg.data_dir : NULL;
+    switch (idx) {
+    case 0: /* Browse Install Folder */
+        if (omk4_platform_show_folder_dialog(game->platform, def_loc)) {
+            game->setup_dialog_pending = true;
+            copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                          "WAITING FOR OS FOLDER PICKER...");
+            game->setup_status_is_error = false;
+        } else {
+            copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                          "OS dialog unavailable; use Manual Path or Drag & Drop.");
+            game->setup_status_is_error = true;
+        }
+        break;
+    case 1: /* Browse Disk Image (.cue / .iso / .bin) */
+        if (omk4_platform_show_disk_image_dialog(game->platform, def_loc)) {
+            game->setup_dialog_pending = true;
+            copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                          "WAITING FOR OS DISK IMAGE PICKER (.CUE/.ISO/.BIN)...");
+            game->setup_status_is_error = false;
+        } else {
+            copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                          "OS dialog unavailable; use Manual Path or Drag & Drop.");
+            game->setup_status_is_error = true;
+        }
+        break;
+    case 2: /* Manual path entry / clipboard paste */
+        game->asset_setup_manual_edit = true;
+        if (!game->setup_manual_buf[0] && game->cfg.data_dir[0]) {
+            copy_str_safe(game->setup_manual_buf, sizeof(game->setup_manual_buf), game->cfg.data_dir);
+        }
+        omk4_platform_set_text_input(game->platform, true);
+        copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                      "TYPE OR CTRL+V A FOLDER / .CUE / .ISO PATH, THEN PRESS ENTER.");
+        game->setup_status_is_error = false;
+        break;
+    case 3: { /* Auto-detect */
+        Omk4ImportProbe pr;
+        if (omk4_importer_autodetect(game->pref_dir, &pr) == OMK4_OK && pr.valid) {
+            start_asset_source_selection(game, pr.input_path[0] ? pr.input_path : pr.resolved_data_dir);
+        } else {
+            copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                          "No local/GOG install auto-detected. Browse or Drag & Drop.");
+            game->setup_status_is_error = true;
+        }
+        break;
+    }
+    case 4: /* Play / Close or Exit */
+        if (game->has_fsys) {
+            game->asset_setup_open = false;
+            game->asset_setup_manual_edit = false;
+            omk4_platform_set_text_input(game->platform, false);
+            if (game->sim.screen == OMK4_SCREEN_BOOT_MOVIE && !game->ecm_open) {
+                omk4_sim_enter_screen(&game->sim, OMK4_SCREEN_MAIN_MENU);
+            }
+        } else {
+            omk4_platform_request_quit(game->platform);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static void update_asset_setup_gui(Omk4Game *game)
+{
+    if (!game || !game->asset_setup_open) return;
+
+    poll_background_import(game);
+
+    /* 1. Check native OS file/folder dialog callback completion */
+    char dlg_path[OMK4_MAX_PATH] = {0};
+    char dlg_err[256] = {0};
+    Omk4DialogResult dr = omk4_platform_poll_dialog(game->platform,
+                                                    dlg_path, sizeof(dlg_path),
+                                                    dlg_err, sizeof(dlg_err));
+    if (dr == OMK4_DIALOG_SELECTED) {
+        game->setup_dialog_pending = false;
+        copy_str_safe(game->setup_manual_buf, sizeof(game->setup_manual_buf), dlg_path);
+        start_asset_source_selection(game, dlg_path);
+    } else if (dr == OMK4_DIALOG_CANCELLED) {
+        game->setup_dialog_pending = false;
+        copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                      "Selection cancelled.");
+        game->setup_status_is_error = false;
+    } else if (dr == OMK4_DIALOG_ERROR) {
+        game->setup_dialog_pending = false;
+        copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                      dlg_err[0] ? dlg_err : "File dialog error. Use Manual Path or Drag & Drop.");
+        game->setup_status_is_error = true;
+    }
+
+    /* 2. Check Drag & Drop onto window */
+    char drop_path[OMK4_MAX_PATH] = {0};
+    if (omk4_platform_pop_dropped_path(game->platform, drop_path, sizeof(drop_path))) {
+        if (game->asset_setup_manual_edit) {
+            game->asset_setup_manual_edit = false;
+            omk4_platform_set_text_input(game->platform, false);
+        }
+        copy_str_safe(game->setup_manual_buf, sizeof(game->setup_manual_buf), drop_path);
+        start_asset_source_selection(game, drop_path);
+    }
+
+    /* 3. While importing, allow ESC to cancel */
+    uint32_t menu_cur = game->input ? omk4_input_get_menu_mask(game->input) : 0u;
+    uint32_t menu_edge = menu_cur & ~game->prev_setup_menu_mask;
+    game->prev_setup_menu_mask = menu_cur;
+
+    if (game->import_active) {
+        if (menu_edge & OMK4_MENU_CANCEL) {
+            if (game->import_mutex) omk4_platform_mutex_lock(game->import_mutex);
+            game->import_cancel_requested = true;
+            if (game->import_mutex) omk4_platform_mutex_unlock(game->import_mutex);
+            copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                          "CANCELLING EXTRACTION...");
+        }
+        return;
+    }
+
+    /* 4. Manual text-entry mode */
+    if (game->asset_setup_manual_edit) {
+        char chunk[256];
+        if (omk4_platform_pop_text_input(game->platform, chunk, sizeof(chunk)) > 0u) {
+            size_t cur_len = strlen(game->setup_manual_buf);
+            size_t add_len = strlen(chunk);
+            if (cur_len + add_len >= sizeof(game->setup_manual_buf)) {
+                add_len = (sizeof(game->setup_manual_buf) - 1u) - cur_len;
+            }
+            if (add_len > 0u) {
+                memcpy(game->setup_manual_buf + cur_len, chunk, add_len);
+                game->setup_manual_buf[cur_len + add_len] = '\0';
+            }
+        }
+        bool bs = false, ent = false, esc = false, paste = false;
+        if (omk4_platform_pop_text_keys(game->platform, &bs, &ent, &esc, &paste)) {
+            if (bs) {
+                size_t cur_len = strlen(game->setup_manual_buf);
+                if (cur_len > 0u) game->setup_manual_buf[cur_len - 1u] = '\0';
+            }
+            if (paste) {
+                char clip[OMK4_MAX_PATH];
+                if (omk4_platform_get_clipboard_text(clip, sizeof(clip))) {
+                    copy_str_safe(game->setup_manual_buf, sizeof(game->setup_manual_buf), clip);
+                }
+            }
+            if (esc) {
+                game->asset_setup_manual_edit = false;
+                omk4_platform_set_text_input(game->platform, false);
+                copy_str_safe(game->setup_status_msg, sizeof(game->setup_status_msg),
+                              "Manual path entry cancelled.");
+                game->setup_status_is_error = false;
+            } else if (ent) {
+                game->asset_setup_manual_edit = false;
+                omk4_platform_set_text_input(game->platform, false);
+                start_asset_source_selection(game, game->setup_manual_buf);
+            }
+        }
+        return;
+    }
+
+    /* 5. Mouse hover & left-click hit-testing on the 5 action buttons */
+    if (game->input) {
+        float mx = 0.0f, my = 0.0f;
+        uint32_t mbtn = 0u;
+        omk4_input_get_mouse(game->input, &mx, &my, &mbtn);
+        bool left_click = ((mbtn & 1u) != 0u) && ((game->prev_mouse_buttons & 1u) == 0u);
+        game->prev_mouse_buttons = mbtn;
+
+        float vx = 0.0f, vy = 0.0f;
+        if (map_window_mouse_to_virtual_640x480(game, mx, my, &vx, &vy)) {
+            for (int i = 0; i < 5; i++) {
+                float by = 186.0f + (float)i * 40.0f;
+                if (vx >= 82.0f && vx <= 558.0f && vy >= by && vy <= by + 32.0f) {
+                    game->asset_setup_cursor = i;
+                    if (left_click) {
+                        activate_asset_setup_button(game, i);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /* 6. Keyboard / Gamepad navigation */
+    if (menu_edge & OMK4_MENU_UP) {
+        game->asset_setup_cursor = (game->asset_setup_cursor + 4) % 5;
+    } else if (menu_edge & OMK4_MENU_DOWN) {
+        game->asset_setup_cursor = (game->asset_setup_cursor + 1) % 5;
+    } else if (menu_edge & OMK4_MENU_CONFIRM) {
+        activate_asset_setup_button(game, game->asset_setup_cursor);
+    } else if (menu_edge & OMK4_MENU_CANCEL) {
+        if (game->has_fsys) {
+            game->asset_setup_open = false;
+        }
+    }
+}
+
+static void render_asset_setup_screen(Omk4Game *game)
+{
+    Omk4Renderer *r = game->renderer;
+    if (!r) return;
+
+    omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+    if (game->has_fsys) {
+        draw_menu_backdrop(game);
+        omk4_renderer_draw_rect_2d(r, 0.0f, 0.0f, 640.0f, 480.0f, OMK4_RGBA(8, 5, 12, 185));
+    } else {
+        /* Gothic dark-crimson framed backdrop when first-run without game files yet. */
+        omk4_renderer_end_2d(r);
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, false);
+        omk4_renderer_draw_rect_2d(r, 0.0f, 0.0f, 640.0f, 480.0f, OMK4_RGBA(14, 8, 16, 255));
+        omk4_renderer_draw_rect_2d(r, 0.0f, 0.0f, 640.0f, 8.0f, OMK4_RGBA(140, 24, 20, 255));
+        omk4_renderer_draw_rect_2d(r, 0.0f, 472.0f, 640.0f, 8.0f, OMK4_RGBA(140, 24, 20, 255));
+        omk4_renderer_end_2d(r);
+        omk4_renderer_begin_2d(r, 640.0f, 480.0f, true);
+    }
+
+    /* Header */
+    draw_centered_text(r, 320.0f, 20.0f, 2.0f, OMK4_RGBA(255, 198, 42, 255),
+                       "MORTAL KOMBAT 4 - ASSET SETUP");
+    draw_centered_text(r, 320.0f, 48.0f, 0.95f, OMK4_RGBA(220, 205, 180, 235),
+                       "SELECT YOUR ORIGINAL PC INSTALL FOLDER OR CD DISK IMAGE (.CUE/.ISO/.BIN)");
+
+    /* Status Card */
+    uint32_t accent = game->import_active
+                          ? OMK4_RGBA(70, 205, 255, 255)
+                          : (game->has_fsys ? OMK4_RGBA(60, 225, 95, 255)
+                                            : OMK4_RGBA(225, 70, 50, 255));
+    omk4_renderer_draw_rect_2d(r, 42.0f, 68.0f, 556.0f, 102.0f, OMK4_RGBA(18, 12, 24, 242));
+    omk4_renderer_draw_rect_2d(r, 42.0f, 68.0f, 556.0f, 2.0f, OMK4_RGBA(205, 165, 55, 210));
+    omk4_renderer_draw_rect_2d(r, 42.0f, 168.0f, 556.0f, 2.0f, OMK4_RGBA(205, 165, 55, 170));
+    omk4_renderer_draw_rect_2d(r, 42.0f, 68.0f, 6.0f, 102.0f, accent);
+
+    char line1[128];
+    if (game->has_fsys) {
+        snprintf(line1, sizeof(line1), "STATUS: READY   |   SOURCE: %s",
+                 omk4_import_source_kind_name(game->setup_probe.kind != OMK4_SRC_NONE
+                                                  ? game->setup_probe.kind
+                                                  : OMK4_SRC_CD_INSTALL));
+    } else {
+        snprintf(line1, sizeof(line1), "STATUS: GAME ASSETS REQUIRED (NO GAME FILES ARE BUNDLED)");
+    }
+    omk4_renderer_draw_text_2d(r, 58.0f, 78.0f, 1.0f, accent, line1);
+
+    char short_dir[64];
+    truncate_middle(game->cfg.data_dir[0] ? game->cfg.data_dir : "NOT CONFIGURED",
+                    short_dir, sizeof(short_dir), 54u);
+    char line2[96];
+    snprintf(line2, sizeof(line2), "DATA: %s", short_dir);
+    omk4_renderer_draw_text_2d(r, 58.0f, 98.0f, 0.95f, OMK4_RGBA(235, 228, 218, 245), line2);
+
+    char line3[128];
+    if (game->has_fsys) {
+        snprintf(line3, sizeof(line3),
+                 "FILESYS: %.1f MB (%u ITEMS)  |  MOVIES: %u ECM  |  MUSIC: %u TRACKS",
+                 (double)game->fsys.file_size / (1024.0 * 1024.0),
+                 game->fsys.entry_count,
+                 game->setup_probe.ecm_count,
+                 game->has_cd_music ? omk4_cdmusic_track_count(&game->cd_music) : 0u);
+    } else {
+        snprintf(line3, sizeof(line3),
+                 "SUPPORTS: 1998 PC CD INSTALL, GOG INSTALL, .CUE/.BIN, .ISO");
+    }
+    omk4_renderer_draw_text_2d(r, 58.0f, 118.0f, 0.90f, OMK4_RGBA(190, 210, 235, 240), line3);
+
+    char line4[128];
+    if (game->setup_status_msg[0]) {
+        truncate_middle(game->setup_status_msg, line4, sizeof(line4), 64u);
+    } else if (game->cfg.cd_cue_path[0]) {
+        char scue[54];
+        truncate_middle(game->cfg.cd_cue_path, scue, sizeof(scue), 52u);
+        snprintf(line4, sizeof(line4), "CD-DA: %s", scue);
+    } else {
+        char scfg[54];
+        truncate_middle(game->cfg_path[0] ? game->cfg_path : "openmk4.cfg", scfg, sizeof(scfg), 52u);
+        snprintf(line4, sizeof(line4), "CONFIG: %s", scfg);
+    }
+    uint32_t l4_col = game->setup_status_is_error
+                          ? OMK4_RGBA(255, 115, 95, 255)
+                          : OMK4_RGBA(255, 218, 95, 240);
+    omk4_renderer_draw_text_2d(r, 58.0f, 142.0f, 0.90f, l4_col, line4);
+
+    /* Action Buttons (5 rows, clickable & keyboard-navigable) */
+    const char *btn_labels[5];
+    btn_labels[0] = "BROWSE INSTALL FOLDER...  (CD / GOG / MOUNTED DISC)";
+    btn_labels[1] = "BROWSE DISK IMAGE...  (.CUE / .ISO / .BIN / FILESYS)";
+    btn_labels[2] = "ENTER OR PASTE PATH MANUALLY  (CTRL+V)";
+    btn_labels[3] = "AUTO-DETECT LOCAL / GOG INSTALL";
+    btn_labels[4] = game->has_fsys ? "SAVE & PLAY MORTAL KOMBAT 4" : "EXIT OPENMK4";
+
+    for (int i = 0; i < 5; i++) {
+        float by = 186.0f + (float)i * 40.0f;
+        bool sel = (!game->asset_setup_manual_edit && !game->import_active &&
+                    game->asset_setup_cursor == i);
+        uint32_t bg = OMK4_RGBA(28, 20, 36, 232);
+        uint32_t border = OMK4_RGBA(110, 92, 75, 215);
+        uint32_t fg = OMK4_RGBA(235, 226, 214, 245);
+
+        if (i == 4 && game->has_fsys) {
+            bg = sel ? OMK4_RGBA(34, 138, 62, 245) : OMK4_RGBA(22, 82, 42, 235);
+            border = sel ? OMK4_RGBA(140, 255, 155, 255) : OMK4_RGBA(70, 175, 95, 230);
+            fg = OMK4_RGBA(255, 255, 225, 255);
+        } else if (sel) {
+            bg = OMK4_RGBA(168, 30, 24, 240);
+            border = OMK4_RGBA(255, 210, 75, 255);
+            fg = OMK4_RGBA(255, 238, 105, 255);
+        }
+
+        omk4_renderer_draw_rect_2d(r, 80.0f, by - 2.0f, 480.0f, 36.0f, border);
+        omk4_renderer_draw_rect_2d(r, 82.0f, by, 476.0f, 32.0f, bg);
+        draw_centered_text(r, 320.0f, by + 11.0f, 1.05f, fg, btn_labels[i]);
+    }
+
+    /* Optional Manual Path Editor Overlay */
+    if (game->asset_setup_manual_edit) {
+        omk4_renderer_draw_rect_2d(r, 56.0f, 392.0f, 528.0f, 56.0f, OMK4_RGBA(12, 16, 28, 250));
+        omk4_renderer_draw_rect_2d(r, 56.0f, 392.0f, 528.0f, 2.0f, OMK4_RGBA(100, 210, 255, 255));
+        omk4_renderer_draw_rect_2d(r, 56.0f, 446.0f, 528.0f, 2.0f, OMK4_RGBA(100, 210, 255, 255));
+        char shown[64];
+        size_t mlen = strlen(game->setup_manual_buf);
+        const char *tail = (mlen > 56u) ? (game->setup_manual_buf + (mlen - 56u)) : game->setup_manual_buf;
+        snprintf(shown, sizeof(shown), "> %.56s%s", tail, (((game->frames_rendered / 20u) & 1u) == 0u) ? "_" : "");
+        omk4_renderer_draw_text_2d(r, 68.0f, 404.0f, 1.0f, OMK4_RGBA(255, 255, 255, 255), shown);
+        draw_centered_text(r, 320.0f, 428.0f, 0.85f, OMK4_RGBA(155, 225, 255, 240),
+                           "ENTER: APPLY PATH   |   CTRL+V: PASTE CLIPBOARD   |   ESC: CANCEL");
+    } else if (game->import_active) {
+        /* Live Disk-Image Extraction Progress Bar */
+        uint32_t fdone = 0u, ftotal = 1u;
+        uint64_t bdone = 0u, btotal = 1u;
+        char curf[64] = {0};
+        if (game->import_mutex) omk4_platform_mutex_lock(game->import_mutex);
+        fdone = game->import_files_done;
+        ftotal = game->import_files_total ? game->import_files_total : 1u;
+        bdone = game->import_bytes_done;
+        btotal = game->import_bytes_total ? game->import_bytes_total : 1u;
+        copy_str_safe(curf, sizeof(curf), game->import_cur_file);
+        if (game->import_mutex) omk4_platform_mutex_unlock(game->import_mutex);
+
+        float frac = (float)((double)bdone / (double)btotal);
+        if (frac < 0.0f) frac = 0.0f;
+        if (frac > 1.0f) frac = 1.0f;
+        omk4_renderer_draw_rect_2d(r, 62.0f, 396.0f, 516.0f, 48.0f, OMK4_RGBA(14, 10, 22, 245));
+        omk4_renderer_draw_rect_2d(r, 76.0f, 406.0f, 488.0f, 16.0f, OMK4_RGBA(42, 32, 48, 255));
+        omk4_renderer_draw_rect_2d(r, 78.0f, 408.0f, 484.0f * frac, 12.0f, OMK4_RGBA(60, 215, 115, 255));
+        char pbuf[112];
+        snprintf(pbuf, sizeof(pbuf), "EXTRACTING %s (%u/%u)  %d%%  [ESC: CANCEL]",
+                 curf[0] ? curf : "ASSETS", fdone, ftotal, (int)(frac * 100.0f));
+        draw_centered_text(r, 320.0f, 428.0f, 0.85f, OMK4_RGBA(240, 235, 200, 255), pbuf);
+    } else {
+        draw_centered_text(r, 320.0f, 402.0f, 0.90f, OMK4_RGBA(175, 215, 245, 230),
+                           "TIP: DRAG & DROP AN INSTALL FOLDER OR .CUE/.ISO ONTO THIS WINDOW");
+        draw_centered_text(r, 320.0f, 424.0f, 0.90f, OMK4_RGBA(215, 200, 170, 220),
+                           "CLICK ANY BUTTON OR USE UP/DOWN + ENTER   |   F6: TOGGLE SETUP");
+    }
+
+    omk4_renderer_end_2d(r);
 }
 
 /* ---- Rollback Netcode Callbacks ---- */
@@ -1732,6 +2494,14 @@ static void render_frame(Omk4Game *game)
     float bg_b = 0.09f * (1.0f - 0.8f * darken);
     omk4_renderer_begin_frame(r, bg_r, bg_g, bg_b, 1.0f);
 
+    if (game->asset_setup_open) {
+        render_asset_setup_screen(game);
+        omk4_renderer_end_frame(r);
+        omk4_platform_swap_buffers(game->platform);
+        game->frames_rendered++;
+        return;
+    }
+
     switch ((Omk4Screen)sim->screen) {
     case OMK4_SCREEN_BOOT_MOVIE:
     case OMK4_SCREEN_ENDING:
@@ -1794,8 +2564,8 @@ static void render_frame(Omk4Game *game)
                                sel ? OMK4_RGBA(255, 230, 75, 255) : OMK4_RGBA(230, 222, 212, 245),
                                k_items[i]);
         }
-        draw_centered_text(r, 320.0f, 444.0f, 1.05f, OMK4_RGBA(215, 205, 180, 225),
-                           "UP/DOWN: CHOOSE   ENTER/HP: SELECT   F5: CLASSIC/ENHANCED");
+        draw_centered_text(r, 320.0f, 444.0f, 0.95f, OMK4_RGBA(215, 205, 180, 225),
+                           "UP/DOWN: CHOOSE   ENTER: SELECT   F2: VIDEO   F6: GAME ASSETS");
         omk4_renderer_end_2d(r);
         break;
     }
@@ -1959,6 +2729,10 @@ static void render_frame(Omk4Game *game)
                      rb_p + 1, omk4_input_action_name(rb_slot));
             omk4_renderer_draw_rect_2d(r, 60.0f, 438.0f, 520.0f, 28.0f, OMK4_RGBA(185, 40, 30, 245));
             draw_centered_text(r, 320.0f, 446.0f, 1.15f, OMK4_RGBA(255, 255, 255, 255), rb);
+        } else {
+            omk4_renderer_draw_rect_2d(r, 120.0f, 438.0f, 400.0f, 24.0f, OMK4_RGBA(32, 26, 48, 235));
+            draw_centered_text(r, 320.0f, 445.0f, 0.95f, OMK4_RGBA(150, 225, 255, 245),
+                               "[CLICK OR F6] SELECT GAME INSTALL / DISK IMAGE");
         }
         omk4_renderer_end_2d(r);
         break;
@@ -2079,10 +2853,11 @@ static void print_usage(const char *prog)
     printf("OpenMK4 - Clean-room 64-bit Mortal Kombat 4 Engine\n"
            "Usage: %s [options]\n\n"
            "Assets & Config:\n"
-           "  --data-dir <dir>         Path containing FILESYS.DAT and *.ECM\n"
+           "  --data-dir <dir|img>     MK4 install dir or .cue/.iso/.bin disk image\n"
            "  --cd-cue <path>          Path to MK4 CD .cue sheet for Red Book audio\n"
            "  --config <path>          Path to openmk4.cfg\n"
-           "  --override-dir <dir>     Loose-file override directory\n\n"
+           "  --override-dir <dir>     Loose-file override directory\n"
+           "  --setup                  Open the GUI Asset & Disk Image Setup screen\n\n"
            "Video & Texture Packs:\n"
            "  --classic                Classic 4:3 320x240 software look\n"
            "  --glide                  Classic 4:3 640x480 Glide look\n"
@@ -2129,6 +2904,8 @@ int omk4_game_parse_cli(Omk4GameLaunchOpts *opts, int argc, char **argv)
             opts->config_path = argv[++i];
         } else if (strcmp(arg, "--override-dir") == 0 && i + 1 < argc) {
             opts->override_dir = argv[++i];
+        } else if (strcmp(arg, "--setup") == 0) {
+            opts->open_asset_setup = true;
         } else if (strcmp(arg, "--replay-trace") == 0 && i + 1 < argc) {
             opts->replay_trace_path = argv[++i];
         } else if (strcmp(arg, "--dump-trace") == 0 && i + 1 < argc) {
@@ -2181,6 +2958,7 @@ int omk4_game_parse_cli(Omk4GameLaunchOpts *opts, int argc, char **argv)
             else if (strcmp(sn, "fight") == 0) opts->start_fight = true;
             else if (strcmp(sn, "options") == 0) opts->start_screen = (int)OMK4_SCREEN_OPTIONS;
             else if (strcmp(sn, "theater") == 0) opts->start_screen = (int)OMK4_SCREEN_MOVIE_THEATER;
+            else if (strcmp(sn, "setup") == 0) opts->open_asset_setup = true;
         } else if (strcmp(arg, "--net-host") == 0 && i + 1 < argc) {
             opts->net_host = true;
             opts->net_port = (uint16_t)strtoul(argv[++i], NULL, 10);
@@ -2212,16 +2990,59 @@ Omk4Game *omk4_game_create(const Omk4GameLaunchOpts *opts)
     if (opts) game->opts = *opts;
     else omk4_game_default_launch_opts(&game->opts);
 
-    /* 1. Config load + CLI overrides */
+    /* 1. Resolve per-user pref dir, load config + apply CLI overrides */
+    (void)omk4_platform_get_pref_dir(game->pref_dir, sizeof(game->pref_dir));
     omk4_config_set_defaults(&game->cfg);
     if (game->opts.config_path && game->opts.config_path[0]) {
         snprintf(game->cfg_path, sizeof(game->cfg_path), "%s", game->opts.config_path);
         (void)omk4_config_load(&game->cfg, game->cfg_path);
+    } else if (file_exists_simple("openmk4.cfg")) {
+        copy_str_safe(game->cfg_path, sizeof(game->cfg_path), "openmk4.cfg");
+        (void)omk4_config_load(&game->cfg, game->cfg_path);
+    } else if (game->pref_dir[0]) {
+        int wn = snprintf(game->cfg_path, sizeof(game->cfg_path), "%s/openmk4.cfg", game->pref_dir);
+        if (wn > 0 && (size_t)wn < sizeof(game->cfg_path) && file_exists_simple(game->cfg_path)) {
+            (void)omk4_config_load(&game->cfg, game->cfg_path);
+        }
     }
+
     if (game->opts.data_dir && game->opts.data_dir[0]) {
-        snprintf(game->cfg.data_dir, sizeof(game->cfg.data_dir), "%s", game->opts.data_dir);
+        /* Support pointing --data-dir at an install folder, CD folder, or .cue/.iso/.bin image. */
+        Omk4ImportProbe cli_pr;
+        if (omk4_importer_probe(game->opts.data_dir, &cli_pr) == OMK4_OK && cli_pr.valid) {
+            if (cli_pr.kind == OMK4_SRC_ISO_IMAGE || cli_pr.kind == OMK4_SRC_CUE_BIN_IMAGE) {
+                char dest[OMK4_MAX_PATH];
+                char out_dir[OMK4_MAX_PATH] = {0};
+                char out_cue[OMK4_MAX_PATH] = {0};
+                get_default_extract_dir(game, dest, sizeof(dest));
+                if (omk4_importer_import(game->opts.data_dir, dest, NULL, NULL,
+                                         out_dir, sizeof(out_dir),
+                                         out_cue, sizeof(out_cue), &cli_pr) == OMK4_OK) {
+                    copy_str_safe(game->cfg.data_dir, sizeof(game->cfg.data_dir), out_dir);
+                    if (out_cue[0] && (!game->opts.cd_cue_path || !game->opts.cd_cue_path[0])) {
+                        copy_str_safe(game->cfg.cd_cue_path, sizeof(game->cfg.cd_cue_path), out_cue);
+                    }
+                }
+            } else {
+                copy_str_safe(game->cfg.data_dir, sizeof(game->cfg.data_dir), cli_pr.resolved_data_dir);
+                if (cli_pr.resolved_cue_path[0] && (!game->opts.cd_cue_path || !game->opts.cd_cue_path[0])) {
+                    copy_str_safe(game->cfg.cd_cue_path, sizeof(game->cfg.cd_cue_path), cli_pr.resolved_cue_path);
+                }
+            }
+        } else {
+            snprintf(game->cfg.data_dir, sizeof(game->cfg.data_dir), "%s", game->opts.data_dir);
+        }
     } else if (!game->cfg.data_dir[0]) {
-        (void)omk4_fsys_discover_data_dir(NULL, game->cfg.data_dir, sizeof(game->cfg.data_dir));
+        if (omk4_fsys_discover_data_dir(NULL, game->cfg.data_dir, sizeof(game->cfg.data_dir)) != OMK4_OK) {
+            Omk4ImportProbe auto_pr;
+            if (omk4_importer_autodetect(game->pref_dir, &auto_pr) == OMK4_OK &&
+                auto_pr.valid && auto_pr.resolved_data_dir[0]) {
+                copy_str_safe(game->cfg.data_dir, sizeof(game->cfg.data_dir), auto_pr.resolved_data_dir);
+                if (auto_pr.resolved_cue_path[0] && !game->cfg.cd_cue_path[0]) {
+                    copy_str_safe(game->cfg.cd_cue_path, sizeof(game->cfg.cd_cue_path), auto_pr.resolved_cue_path);
+                }
+            }
+        }
     }
     if (game->opts.cd_cue_path && game->opts.cd_cue_path[0]) {
         snprintf(game->cfg.cd_cue_path, sizeof(game->cfg.cd_cue_path), "%s", game->opts.cd_cue_path);
@@ -2313,19 +3134,25 @@ Omk4Game *omk4_game_create(const Omk4GameLaunchOpts *opts)
     game->movie_rgba_buf = (uint8_t *)calloc(1, OMK4_ECM_VIDEO_WIDTH * OMK4_ECM_VIDEO_HEIGHT * 4u);
 
     if (game->has_fsys) {
-        const Omk4UiManifest *ui = omk4_ui_manifest();
-        Omk4Texture tga;
-        memset(&tga, 0, sizeof(tga));
-        if (ui && ui->menu_tga &&
-            omk4_tga_load_from_fsys(&game->fsys, ui->menu_tga, false, &tga) == OMK4_OK) {
-            game->menu_bg_tex = omk4_renderer_upload_core_texture(
-                game->renderer, &tga, OMK4_TEX_FILTER_DEFAULT, false);
-            omk4_texture_free(&tga);
-        }
-        if (ui && ui->mk_logo_geo) (void)gpu_geo_load(game, ui->mk_logo_geo, &game->logo_geo);
-        (void)gpu_geo_load(game, "skbgnd_g.geo", &game->skbgnd_geo);
-        (void)gpu_geo_load(game, "share2_g.geo", &game->share2_geo);
+        upload_core_ui_assets(game);
+        (void)omk4_importer_probe(game->cfg.data_dir, &game->setup_probe);
     }
+
+    /* Open the GUI Asset Setup screen automatically on interactive first run
+     * when no FILESYS.DAT was found, or whenever explicitly requested via --setup. */
+    if (game->opts.open_asset_setup) {
+        game->asset_setup_open = true;
+    } else if (!game->has_fsys &&
+               !game->opts.headless &&
+               !game->opts.start_fight &&
+               !game->opts.net_host &&
+               !game->opts.net_join &&
+               !game->opts.net_relay &&
+               !game->opts.replay_trace_path &&
+               game->opts.start_screen < 0) {
+        game->asset_setup_open = true;
+    }
+    game->asset_setup_cursor = game->has_fsys ? 4 : 0;
 
     /* 5. Initialize deterministic simulation */
     omk4_sim_init(&game->sim, game->opts.seed);
@@ -2432,6 +3259,23 @@ static void handle_hotkeys(Omk4Game *game)
     if (hk & OMK4_HOTKEY_QUIT) {
         omk4_platform_request_quit(game->platform);
     }
+    if ((hk & OMK4_HOTKEY_ASSET_SETUP) && !game->net && !game->has_replay) {
+        if (game->asset_setup_open) {
+            if (game->has_fsys && !game->import_active) {
+                game->asset_setup_open = false;
+                game->asset_setup_manual_edit = false;
+                omk4_platform_set_text_input(game->platform, false);
+            }
+        } else {
+            game->asset_setup_open = true;
+            game->asset_setup_cursor = 0;
+            game->setup_status_msg[0] = '\0';
+            game->setup_status_is_error = false;
+            if (game->has_fsys) {
+                (void)omk4_importer_probe(game->cfg.data_dir, &game->setup_probe);
+            }
+        }
+    }
 }
 
 bool omk4_game_step_and_render(Omk4Game *game)
@@ -2449,6 +3293,39 @@ bool omk4_game_step_and_render(Omk4Game *game)
     if (game->input) {
         omk4_input_update(game->input, (uint32_t)(game->sim.frame + 1u));
         handle_hotkeys(game);
+    }
+
+    /* Handle Drag & Drop onto the window even from normal menu/options screens. */
+    if (!game->asset_setup_open && !game->net && !game->has_replay) {
+        char drop_path[OMK4_MAX_PATH] = {0};
+        if (omk4_platform_pop_dropped_path(game->platform, drop_path, sizeof(drop_path))) {
+            game->asset_setup_open = true;
+            copy_str_safe(game->setup_manual_buf, sizeof(game->setup_manual_buf), drop_path);
+            start_asset_source_selection(game, drop_path);
+        }
+    }
+
+    /* Clickable "[CLICK OR F6] SELECT GAME INSTALL / DISK IMAGE" bar on Options screen. */
+    if (!game->asset_setup_open && game->sim.screen == OMK4_SCREEN_OPTIONS && game->input) {
+        float mx = 0.0f, my = 0.0f;
+        uint32_t mbtn = 0u;
+        omk4_input_get_mouse(game->input, &mx, &my, &mbtn);
+        bool left_click = ((mbtn & 1u) != 0u) && ((game->prev_mouse_buttons & 1u) == 0u);
+        game->prev_mouse_buttons = mbtn;
+        if (left_click) {
+            float vx = 0.0f, vy = 0.0f;
+            if (map_window_mouse_to_virtual_640x480(game, mx, my, &vx, &vy) &&
+                vx >= 120.0f && vx <= 520.0f && vy >= 436.0f && vy <= 466.0f) {
+                game->asset_setup_open = true;
+                game->asset_setup_cursor = 0;
+            }
+        }
+    }
+
+    if (game->asset_setup_open) {
+        update_asset_setup_gui(game);
+        render_frame(game);
+        return !omk4_platform_should_quit(game->platform);
     }
 
     uint32_t p1 = game->input ? omk4_input_get_mask(game->input, 0) : 0u;
@@ -2510,7 +3387,9 @@ int omk4_game_run(Omk4Game *game)
             if (!omk4_game_step_and_render(game)) {
                 break;
             }
-            if (limit > 0u && game->sim.frame >= limit) {
+            if (limit > 0u &&
+                ((game->asset_setup_open && game->frames_rendered >= limit) ||
+                 (!game->asset_setup_open && game->sim.frame >= limit))) {
                 omk4_platform_request_quit(game->platform);
                 break;
             }
@@ -2559,10 +3438,42 @@ Omk4Renderer *omk4_game_renderer(Omk4Game *game) { return game ? game->renderer 
 Omk4Input *omk4_game_input(Omk4Game *game) { return game ? game->input : NULL; }
 uint64_t omk4_game_last_hash(const Omk4Game *game) { return game ? game->last_hash : 0u; }
 uint32_t omk4_game_trace_mismatches(const Omk4Game *game) { return game ? game->trace_mismatches : 0u; }
+bool omk4_game_has_assets(const Omk4Game *game) { return game ? game->has_fsys : false; }
+bool omk4_game_is_asset_setup_open(const Omk4Game *game) { return game ? game->asset_setup_open : false; }
+
+bool omk4_game_apply_asset_source(Omk4Game *game, const char *path)
+{
+    if (!game || !path || !path[0]) return false;
+    Omk4ImportProbe pr;
+    char dest[OMK4_MAX_PATH];
+    char out_dir[OMK4_MAX_PATH] = {0};
+    char out_cue[OMK4_MAX_PATH] = {0};
+    get_default_extract_dir(game, dest, sizeof(dest));
+    if (omk4_importer_import(path, dest, NULL, NULL,
+                             out_dir, sizeof(out_dir),
+                             out_cue, sizeof(out_cue), &pr) != OMK4_OK) {
+        return false;
+    }
+    return reload_game_assets(game, out_dir, out_cue);
+}
 
 void omk4_game_destroy(Omk4Game *game)
 {
     if (!game) return;
+
+    if (game->import_active) {
+        if (game->import_mutex) omk4_platform_mutex_lock(game->import_mutex);
+        game->import_cancel_requested = true;
+        if (game->import_mutex) omk4_platform_mutex_unlock(game->import_mutex);
+    }
+    if (game->import_thread) {
+        (void)omk4_platform_thread_wait(game->import_thread);
+        game->import_thread = NULL;
+    }
+    if (game->import_mutex) {
+        omk4_platform_mutex_destroy(game->import_mutex);
+        game->import_mutex = NULL;
+    }
 
     if (game->net) {
         omk4_net_destroy(game->net);

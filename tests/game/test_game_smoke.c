@@ -135,6 +135,62 @@ int main(void)
            omk4_game_sim(game)->fighters[0].rounds_won);
 
     omk4_game_destroy(game);
+
+    /* 5. Asset Setup GUI smoke test (starts in --setup mode with temp config) */
+    {
+        const char *tmp_base = getenv("TMPDIR");
+#if defined(_WIN32)
+        if (!tmp_base || !tmp_base[0]) tmp_base = getenv("TEMP");
+        if (!tmp_base || !tmp_base[0]) tmp_base = ".";
+#else
+        if (!tmp_base || !tmp_base[0]) tmp_base = "/tmp";
+#endif
+        char tmp_cfg[OMK4_MAX_PATH];
+        snprintf(tmp_cfg, sizeof(tmp_cfg), "%s/omk4_smoke_setup.cfg", tmp_base);
+        remove(tmp_cfg);
+
+        Omk4GameLaunchOpts sopts;
+        omk4_game_default_launch_opts(&sopts);
+        sopts.headless = true;
+        sopts.window_width = 640;
+        sopts.window_height = 480;
+        sopts.open_asset_setup = true;
+        sopts.config_path = tmp_cfg;
+        sopts.data_dir = "/nonexistent_openmk4_setup_dir";
+
+        Omk4Game *sg = omk4_game_create(&sopts);
+        CHECK(sg != NULL, "created game in --setup mode");
+        if (sg) {
+            CHECK(omk4_game_is_asset_setup_open(sg), "asset setup GUI is open");
+            CHECK(!omk4_game_has_assets(sg), "starts with missing assets");
+            (void)omk4_game_step_and_render(sg);
+
+            uint8_t *srgba = NULL;
+            uint32_t sw = 0u, sh = 0u;
+            CHECK(omk4_renderer_capture_rgba(omk4_game_renderer(sg), &srgba, &sw, &sh),
+                  "captured asset setup GUI framebuffer");
+            if (srgba) {
+                uint64_t luma = 0u;
+                for (size_t i = 0u; i < (size_t)sw * sh * 4u; i += 4u) {
+                    luma += srgba[i] + srgba[i + 1u] + srgba[i + 2u];
+                }
+                CHECK(luma > 50000u, "asset setup GUI renders crisp visible pixels");
+                free(srgba);
+            }
+
+            if (opts.data_dir && opts.data_dir[0]) {
+                CHECK(omk4_game_apply_asset_source(sg, opts.data_dir),
+                      "hot-reload real MK4 assets from setup screen");
+                CHECK(omk4_game_has_assets(sg), "assets active after hot-reload");
+                FILE *cfp = fopen(tmp_cfg, "rb");
+                CHECK(cfp != NULL, "config persisted to openmk4.cfg after asset selection");
+                if (cfp) fclose(cfp);
+            }
+            omk4_game_destroy(sg);
+        }
+        remove(tmp_cfg);
+    }
+
     if (g_failures > 0) {
         fprintf(stderr, "test_game_smoke: %d FAILURE(S)\n", g_failures);
         return 1;

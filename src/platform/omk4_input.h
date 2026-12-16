@@ -78,7 +78,8 @@ enum {
     OMK4_HOTKEY_MUTE               = (1u << 4),
     OMK4_HOTKEY_DEBUG_HUD          = (1u << 5),
     OMK4_HOTKEY_QUICK_RESET        = (1u << 6),
-    OMK4_HOTKEY_QUIT               = (1u << 7)
+    OMK4_HOTKEY_QUIT               = (1u << 7),
+    OMK4_HOTKEY_ASSET_SETUP        = (1u << 8)
 };
 
 /* Per-action physical binding (SDL scancode/gamepad codes stored as ints so

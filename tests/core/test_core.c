@@ -16,6 +16,7 @@
 #include "omk4_ecm.h"
 #include "omk4_esf.h"
 #include "omk4_fsys.h"
+#include "omk4_importer.h"
 
 #if defined(_WIN32)
 #include <direct.h>
@@ -602,7 +603,215 @@ static void test_real_cd_assets(void)
         omk4_cdmusic_shutdown(&gog_cd);
     }
 
+    /* I. Real-media asset importer probes (CD install, GOG install, CD CUE/BIN) */
+    {
+        Omk4ImportProbe ip;
+        CHECK(omk4_importer_probe(data_dir, &ip) == OMK4_OK && ip.valid,
+              "importer probe on active data_dir");
+        CHECK(ip.fsys_entry_count > 500u && ip.ecm_count >= 30u,
+              "importer probe verified FILESYS entries and ECM count");
+
+        if (omk4_importer_probe("/mnt/e/OpenMK4-work/cd/image/Mortal Kombat 4 (USA).cue", &ip) == OMK4_OK) {
+            CHECK(ip.valid && ip.kind == OMK4_SRC_CUE_BIN_IMAGE,
+                  "importer probe on real MK4 CD CUE/BIN");
+            CHECK(ip.fsys_size == 24099408u && ip.ecm_count == 35u && ip.music_track_count == 14u,
+                  "real MK4 CUE/BIN probe exact FILESYS size, 35 ECMs, 14 CD audio tracks");
+            printf("  Importer real CD CUE/BIN: %s\n", ip.summary);
+        }
+        if (omk4_importer_probe("/mnt/e/OpenMK4-work/gog", &ip) == OMK4_OK) {
+            CHECK(ip.valid && ip.kind == OMK4_SRC_GOG_INSTALL,
+                  "importer probe on real GOG install");
+            printf("  Importer real GOG install: %s\n", ip.summary);
+        }
+    }
+
     omk4_fsys_close(&arc);
+}
+
+static void write_iso_dir_rec(uint8_t *dst, uint32_t *pos,
+                              uint32_t lba, uint32_t size,
+                              uint8_t flags, const char *name, size_t name_len)
+{
+    uint32_t rec_len = (uint32_t)(33u + name_len);
+    if (rec_len & 1u) rec_len++;
+    uint8_t *r = dst + *pos;
+    memset(r, 0, rec_len);
+    r[0] = (uint8_t)rec_len;
+    write_u32_le(r + 2, lba);
+    write_u32_le(r + 10, size);
+    r[25] = flags;
+    r[32] = (uint8_t)name_len;
+    memcpy(r + 33, name, name_len);
+    *pos += rec_len;
+}
+
+static bool test_import_progress_cb(uint32_t done, uint32_t total,
+                                    uint64_t bdone, uint64_t btotal,
+                                    const char *cur, void *ud)
+{
+    (void)done;
+    (void)total;
+    (void)bdone;
+    (void)btotal;
+    (void)cur;
+    uint32_t *calls = (uint32_t *)ud;
+    if (calls) (*calls)++;
+    return true;
+}
+
+static void test_importer_synthetic(void)
+{
+    printf("[test] importer synthetic (ISO-9660 2048 + CUE/MODE1-2352)\n");
+
+    const char *tmp_base = getenv("TMPDIR");
+#if defined(_WIN32)
+    if (!tmp_base || !tmp_base[0]) tmp_base = getenv("TEMP");
+    if (!tmp_base || !tmp_base[0]) tmp_base = ".";
+#else
+    if (!tmp_base || !tmp_base[0]) tmp_base = "/tmp";
+#endif
+    char work_dir[512];
+    int wn = snprintf(work_dir, sizeof(work_dir), "%s/omk4_imp_test", tmp_base);
+    CHECK(wn > 0 && (size_t)wn < sizeof(work_dir), "format importer work_dir");
+    CHECK(omk4_importer_mkdir_p(work_dir) == OMK4_OK, "mkdir importer work_dir");
+
+    /* Build a minimal valid FILESYS.DAT payload (0x3000 header + 16-byte entry) */
+    uint8_t fsys_buf[OMK4_FSYS_HEADER_SIZE + 16u];
+    memset(fsys_buf, 0, sizeof(fsys_buf));
+    write_u32_le(fsys_buf + 0u, omk4_fsys_hash_name("TEST.BIN"));
+    write_u32_le(fsys_buf + 4u, OMK4_FSYS_HEADER_SIZE);
+    write_u32_le(fsys_buf + 8u, 16u);
+    memcpy(fsys_buf + OMK4_FSYS_HEADER_SIZE, "OPENMK4_ISO_TEST", 16u);
+
+    const uint8_t ecm_buf[32] = "MOCK_ECM_MOVIE_PAYLOAD_01234567";
+
+    /* Build 28-sector ISO-9660 image in memory:
+     * LBA 16: PVD (root at LBA 18)
+     * LBA 18: Root directory containing DATA/ at LBA 19
+     * LBA 19: DATA/ directory containing FILESYS.DAT;1 (LBA 20..26) & M_MIDWAY.ECM;1 (LBA 27) */
+    const uint32_t total_sectors = 28u;
+    uint8_t *iso_mem = (uint8_t *)calloc(total_sectors, 2048u);
+    CHECK(iso_mem != NULL, "alloc synthetic ISO");
+    if (!iso_mem) return;
+
+    uint8_t *pvd = iso_mem + 16u * 2048u;
+    pvd[0] = 1u;
+    memcpy(pvd + 1, "CD001\x01", 6u);
+    /* Root dir record at PVD+156 */
+    pvd[156] = 34u;
+    write_u32_le(pvd + 156 + 2, 18u);
+    write_u32_le(pvd + 156 + 10, 2048u);
+    pvd[156 + 25] = 0x02u;
+    pvd[156 + 32] = 1u;
+    pvd[156 + 33] = 0u;
+
+    uint8_t *root = iso_mem + 18u * 2048u;
+    uint32_t rpos = 0u;
+    write_iso_dir_rec(root, &rpos, 18u, 2048u, 0x02u, "\0", 1u);
+    write_iso_dir_rec(root, &rpos, 18u, 2048u, 0x02u, "\x01", 1u);
+    write_iso_dir_rec(root, &rpos, 19u, 2048u, 0x02u, "DATA", 4u);
+
+    uint8_t *data_dir = iso_mem + 19u * 2048u;
+    uint32_t dpos = 0u;
+    write_iso_dir_rec(data_dir, &dpos, 19u, 2048u, 0x02u, "\0", 1u);
+    write_iso_dir_rec(data_dir, &dpos, 18u, 2048u, 0x02u, "\x01", 1u);
+    write_iso_dir_rec(data_dir, &dpos, 20u, (uint32_t)sizeof(fsys_buf), 0x00u, "FILESYS.DAT;1", 13u);
+    write_iso_dir_rec(data_dir, &dpos, 27u, (uint32_t)sizeof(ecm_buf), 0x00u, "M_MIDWAY.ECM;1", 14u);
+
+    memcpy(iso_mem + 20u * 2048u, fsys_buf, sizeof(fsys_buf));
+    memcpy(iso_mem + 27u * 2048u, ecm_buf, sizeof(ecm_buf));
+
+    /* 1. Write 2048-byte .iso and test probe + import */
+    char iso_path[OMK4_MAX_PATH];
+    snprintf(iso_path, sizeof(iso_path), "%s/mk4_test.iso", work_dir);
+    FILE *fp = fopen(iso_path, "wb");
+    CHECK(fp != NULL, "create synthetic .iso");
+    if (fp) {
+        fwrite(iso_mem, 2048u, total_sectors, fp);
+        fclose(fp);
+    }
+
+    Omk4ImportProbe pr;
+    CHECK(omk4_importer_probe(iso_path, &pr) == OMK4_OK && pr.valid, "probe synthetic .iso");
+    CHECK(pr.kind == OMK4_SRC_ISO_IMAGE && pr.sector_size == 2048u && pr.sector_data_offset == 0u,
+          "synthetic .iso geometry 2048/0");
+    CHECK(pr.fsys_size == sizeof(fsys_buf) && pr.fsys_entry_count == 1u && pr.ecm_count == 1u,
+          "synthetic .iso file counts");
+
+    char out_dir1[OMK4_MAX_PATH], got_dir[OMK4_MAX_PATH], got_cue[OMK4_MAX_PATH];
+    snprintf(out_dir1, sizeof(out_dir1), "%s/extracted_iso", work_dir);
+    uint32_t cb_calls = 0u;
+    CHECK(omk4_importer_import(iso_path, out_dir1, test_import_progress_cb, &cb_calls,
+                               got_dir, sizeof(got_dir), got_cue, sizeof(got_cue), &pr) == OMK4_OK,
+          "import synthetic .iso");
+    CHECK(cb_calls >= 2u && strcmp(got_dir, out_dir1) == 0, "iso import progress & output dir");
+
+    Omk4FsysArchive extracted_arc;
+    CHECK(omk4_fsys_open(&extracted_arc, got_dir) == OMK4_OK, "open extracted FILESYS.DAT");
+    uint8_t *payload = NULL;
+    size_t payload_sz = 0u;
+    CHECK(omk4_fsys_read_path(&extracted_arc, "TEST.BIN", &payload, &payload_sz) == OMK4_OK,
+          "read entry from extracted FILESYS.DAT");
+    CHECK(payload != NULL && payload_sz == 16u && memcmp(payload, "OPENMK4_ISO_TEST", 16u) == 0,
+          "extracted FILESYS.DAT payload bit-identical");
+    free(payload);
+    omk4_fsys_close(&extracted_arc);
+
+    /* 2. Write MODE1/2352 Track 01 .bin + dummy Track 02 audio .bin + .cue */
+    char bin1_path[OMK4_MAX_PATH], bin2_path[OMK4_MAX_PATH], cue_path[OMK4_MAX_PATH];
+    snprintf(bin1_path, sizeof(bin1_path), "%s/mk4_t01.bin", work_dir);
+    snprintf(bin2_path, sizeof(bin2_path), "%s/mk4_t02.bin", work_dir);
+    snprintf(cue_path, sizeof(cue_path), "%s/mk4_test.cue", work_dir);
+
+    fp = fopen(bin1_path, "wb");
+    CHECK(fp != NULL, "create synthetic MODE1/2352 .bin");
+    if (fp) {
+        uint8_t raw_sec[2352];
+        for (uint32_t s = 0u; s < total_sectors; ++s) {
+            memset(raw_sec, 0, sizeof(raw_sec));
+            raw_sec[15] = 1u; /* MODE 1 */
+            memcpy(raw_sec + 16, iso_mem + (size_t)s * 2048u, 2048u);
+            fwrite(raw_sec, 1u, sizeof(raw_sec), fp);
+        }
+        fclose(fp);
+    }
+    fp = fopen(bin2_path, "wb");
+    if (fp) {
+        uint8_t dummy_aud[2352 * 4];
+        memset(dummy_aud, 0, sizeof(dummy_aud));
+        fwrite(dummy_aud, 1u, sizeof(dummy_aud), fp);
+        fclose(fp);
+    }
+    fp = fopen(cue_path, "wb");
+    if (fp) {
+        fprintf(fp,
+                "FILE \"mk4_t01.bin\" BINARY\n"
+                "  TRACK 01 MODE1/2352\n"
+                "    INDEX 01 00:00:00\n"
+                "FILE \"mk4_t02.bin\" BINARY\n"
+                "  TRACK 02 AUDIO\n"
+                "    INDEX 01 00:00:00\n");
+        fclose(fp);
+    }
+
+    CHECK(omk4_importer_probe(cue_path, &pr) == OMK4_OK && pr.valid, "probe synthetic .cue");
+    CHECK(pr.kind == OMK4_SRC_CUE_BIN_IMAGE && pr.sector_size == 2352u &&
+          pr.sector_data_offset == 16u && pr.music_track_count == 1u,
+          "synthetic .cue MODE1/2352 + audio track count");
+
+    char out_dir2[OMK4_MAX_PATH];
+    snprintf(out_dir2, sizeof(out_dir2), "%s/extracted_cue", work_dir);
+    CHECK(omk4_importer_import(cue_path, out_dir2, NULL, NULL,
+                               got_dir, sizeof(got_dir), got_cue, sizeof(got_cue), &pr) == OMK4_OK,
+          "import synthetic .cue/.bin");
+    CHECK(strcmp(got_dir, out_dir2) == 0 && strcmp(got_cue, cue_path) == 0,
+          "cue import preserves cue_path for CD-DA audio");
+
+    /* 3. Invalid path returns clean error */
+    CHECK(omk4_importer_probe("/nonexistent_openmk4_path_xyz", &pr) != OMK4_OK && !pr.valid,
+          "nonexistent path cleanly rejected");
+
+    free(iso_mem);
 }
 
 int main(void)
@@ -611,6 +820,7 @@ int main(void)
     test_esf_synthetic();
     test_ecm_synthetic();
     test_tga_config_cdmusic_synthetic();
+    test_importer_synthetic();
     test_real_cd_assets();
 
     if (g_failures > 0) {

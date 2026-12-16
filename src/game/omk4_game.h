@@ -17,6 +17,7 @@
 #include "omk4_ecm.h"
 #include "omk4_esf.h"
 #include "omk4_fsys.h"
+#include "omk4_importer.h"
 #include "omk4_input.h"
 #include "omk4_net.h"
 #include "omk4_platform.h"
@@ -64,6 +65,7 @@ typedef struct Omk4GameLaunchOpts {
     bool        scanlines;
     bool        fullscreen;
     bool        no_vsync;
+    bool        open_asset_setup; /* Launch directly into Asset Setup GUI */
 } Omk4GameLaunchOpts;
 
 typedef struct Omk4Game Omk4Game;
@@ -95,6 +97,9 @@ Omk4Renderer       *omk4_game_renderer(Omk4Game *game);
 Omk4Input          *omk4_game_input(Omk4Game *game);
 uint64_t            omk4_game_last_hash(const Omk4Game *game);
 uint32_t            omk4_game_trace_mismatches(const Omk4Game *game);
+bool                omk4_game_has_assets(const Omk4Game *game);
+bool                omk4_game_is_asset_setup_open(const Omk4Game *game);
+bool                omk4_game_apply_asset_source(Omk4Game *game, const char *path);
 
 void omk4_game_destroy(Omk4Game *game);
 

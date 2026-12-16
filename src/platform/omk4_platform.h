@@ -59,6 +59,11 @@ void omk4_platform_get_drawable_size(const Omk4Platform *platform,
                                      int *out_width,
                                      int *out_height);
 
+/* Query current logical window size (for mapping mouse coordinates on HiDPI). */
+void omk4_platform_get_window_size(const Omk4Platform *platform,
+                                   int *out_width,
+                                   int *out_height);
+
 /* Returns true once after a window resize and writes the new pixel size. */
 bool omk4_platform_was_resized(Omk4Platform *platform,
                                int *out_width,
@@ -100,6 +105,59 @@ void   omk4_platform_pacer_reset(Omk4Platform *platform);
 int    omk4_platform_pacer_advance(Omk4Platform *platform, int max_steps);
 double omk4_platform_pacer_alpha(const Omk4Platform *platform);
 void   omk4_platform_pacer_wait_next_tick(Omk4Platform *platform);
+
+/* Per-user writable configuration/asset directory (Windows AppData, macOS
+ * Application Support, Linux XDG data home). Creates directory if needed. */
+bool omk4_platform_get_pref_dir(char *out_dir, size_t out_cap);
+
+/* Native OS folder & disk-image file dialogs (SDL3 async dialogs). */
+typedef enum Omk4DialogResult {
+    OMK4_DIALOG_IDLE = 0,
+    OMK4_DIALOG_PENDING,
+    OMK4_DIALOG_SELECTED,
+    OMK4_DIALOG_CANCELLED,
+    OMK4_DIALOG_ERROR
+} Omk4DialogResult;
+
+bool omk4_platform_show_folder_dialog(Omk4Platform *platform,
+                                      const char *default_location);
+bool omk4_platform_show_disk_image_dialog(Omk4Platform *platform,
+                                          const char *default_location);
+Omk4DialogResult omk4_platform_poll_dialog(Omk4Platform *platform,
+                                           char *out_path,
+                                           size_t out_cap,
+                                           char *out_err,
+                                           size_t err_cap);
+
+/* Drag-and-drop file/folder path received on the window. */
+bool omk4_platform_pop_dropped_path(Omk4Platform *platform,
+                                    char *out_path,
+                                    size_t out_cap);
+
+/* Manual text-input & clipboard helpers (fallback when OS dialogs unavailable). */
+void   omk4_platform_set_text_input(Omk4Platform *platform, bool enabled);
+size_t omk4_platform_pop_text_input(Omk4Platform *platform,
+                                    char *out_utf8,
+                                    size_t out_cap);
+bool   omk4_platform_pop_text_keys(Omk4Platform *platform,
+                                   bool *out_backspace,
+                                   bool *out_enter,
+                                   bool *out_escape,
+                                   bool *out_paste);
+bool   omk4_platform_get_clipboard_text(char *out_utf8, size_t out_cap);
+
+/* Lightweight portable thread/mutex wrappers (keeps SDL3 isolated in platform). */
+typedef struct Omk4Thread Omk4Thread;
+typedef struct Omk4Mutex  Omk4Mutex;
+
+Omk4Thread *omk4_platform_thread_create(int (*fn)(void *),
+                                        const char *name,
+                                        void *userdata);
+int         omk4_platform_thread_wait(Omk4Thread *thread);
+Omk4Mutex  *omk4_platform_mutex_create(void);
+void        omk4_platform_mutex_destroy(Omk4Mutex *mutex);
+void        omk4_platform_mutex_lock(Omk4Mutex *mutex);
+void        omk4_platform_mutex_unlock(Omk4Mutex *mutex);
 
 #ifdef __cplusplus
 }

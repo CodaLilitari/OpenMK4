@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(OpenMK4
-    VERSION 0.1.0
+    VERSION 1.0.0
     DESCRIPTION "OpenMK4 - Clean-room portable 64-bit Mortal Kombat 4 engine"
     LANGUAGES C
 )
@@ -24,6 +24,7 @@ endif()
 function(omk4_apply_warnings target_name)
     if(MSVC)
         target_compile_options(${target_name} PRIVATE /W4)
+        target_compile_definitions(${target_name} PRIVATE _CRT_SECURE_NO_WARNINGS)
         if(OMK4_WARNINGS_AS_ERRORS)
             target_compile_options(${target_name} PRIVATE /WX)
         endif()
@@ -137,6 +138,7 @@ add_library(omk4_core STATIC
     src/core/omk4_assets.c
     src/core/omk4_config.c
     src/core/omk4_cdmusic.c
+    src/core/omk4_importer.c
 )
 
 target_include_directories(omk4_core PUBLIC

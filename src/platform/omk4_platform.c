@@ -12,6 +12,8 @@
 struct Omk4Platform {
     SDL_Window   *window;
     SDL_GLContext gl_ctx;
+    int           window_w;
+    int           window_h;
     int           drawable_w;
     int           drawable_h;
     bool          resized_dirty;
@@ -22,12 +24,47 @@ struct Omk4Platform {
     bool          video_inited;
     bool          gamepad_inited;
 
+    /* Native OS file/folder dialog state (mutex-protected; callbacks may fire off-thread). */
+    SDL_Mutex       *dialog_mutex;
+    Omk4DialogResult dialog_state;
+    char             dialog_path[1024];
+    char             dialog_error[256];
+
+    /* Drag-and-drop file/folder path received via SDL_EVENT_DROP_FILE. */
+    bool             has_dropped_path;
+    char             dropped_path[1024];
+
+    /* Text-input queue for manual path entry fallback. */
+    bool             text_input_active;
+    char             text_queue[512];
+    size_t           text_queue_len;
+    bool             text_key_backspace;
+    bool             text_key_enter;
+    bool             text_key_escape;
+    bool             text_key_paste;
+
     /* Rational fixed-timestep pacer: accum_num holds (elapsed_ns * tick_hz),
      * firing one tick per 1,000,000,000 units with zero rounding drift. */
     int      tick_hz;
     uint64_t last_ticks_ns;
     uint64_t accum_num;
 };
+
+static void plat_copy_str(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0u) {
+        return;
+    }
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t n = strlen(src);
+    if (n >= cap) {
+        n = cap - 1u;
+    }
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
 
 static const uint64_t OMK4_NS_PER_SEC = 1000000000ULL;
 
@@ -108,8 +145,11 @@ Omk4Platform *omk4_platform_create(const Omk4PlatformConfig *cfg_in) {
     p->fullscreen = cfg.headless ? false : cfg.fullscreen;
     p->vsync      = cfg.headless ? false : cfg.vsync;
     p->tick_hz    = cfg.tick_hz;
+    p->window_w   = cfg.width;
+    p->window_h   = cfg.height;
     p->drawable_w = cfg.width;
     p->drawable_h = cfg.height;
+    p->dialog_mutex = SDL_CreateMutex();
 
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         fprintf(stderr, "[omk4_platform] SDL_InitSubSystem(VIDEO) failed: %s\n",
@@ -127,6 +167,9 @@ Omk4Platform *omk4_platform_create(const Omk4PlatformConfig *cfg_in) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+#if defined(__APPLE__)
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+#endif
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
@@ -167,6 +210,12 @@ Omk4Platform *omk4_platform_create(const Omk4PlatformConfig *cfg_in) {
     SDL_GL_SetSwapInterval(p->vsync ? 1 : 0);
 
     if (!cfg.headless) {
+        int lw = 0;
+        int lh = 0;
+        if (SDL_GetWindowSize(p->window, &lw, &lh) && lw > 0 && lh > 0) {
+            p->window_w = lw;
+            p->window_h = lh;
+        }
         int pw = 0;
         int ph = 0;
         if (SDL_GetWindowSizeInPixels(p->window, &pw, &ph) && pw > 0 && ph > 0) {
@@ -189,8 +238,16 @@ void omk4_platform_destroy(Omk4Platform *p) {
         p->gl_ctx = NULL;
     }
     if (p->window) {
+        if (p->text_input_active) {
+            SDL_StopTextInput(p->window);
+            p->text_input_active = false;
+        }
         SDL_DestroyWindow(p->window);
         p->window = NULL;
+    }
+    if (p->dialog_mutex) {
+        SDL_DestroyMutex(p->dialog_mutex);
+        p->dialog_mutex = NULL;
     }
     if (p->gamepad_inited) {
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
@@ -217,6 +274,12 @@ void omk4_platform_poll_events(Omk4Platform *p, struct Omk4Input *input) {
             case SDL_EVENT_WINDOW_RESIZED:
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 if (!p->headless && p->window) {
+                    int lw = 0;
+                    int lh = 0;
+                    if (SDL_GetWindowSize(p->window, &lw, &lh) && lw > 0 && lh > 0) {
+                        p->window_w = lw;
+                        p->window_h = lh;
+                    }
                     int pw = 0;
                     int ph = 0;
                     if (SDL_GetWindowSizeInPixels(p->window, &pw, &ph) &&
@@ -226,6 +289,40 @@ void omk4_platform_poll_events(Omk4Platform *p, struct Omk4Input *input) {
                             p->drawable_h    = ph;
                             p->resized_dirty = true;
                         }
+                    }
+                }
+                break;
+            case SDL_EVENT_DROP_FILE:
+                if (ev.drop.data && ev.drop.data[0]) {
+                    plat_copy_str(p->dropped_path, sizeof(p->dropped_path), ev.drop.data);
+                    p->has_dropped_path = true;
+                }
+                break;
+            case SDL_EVENT_TEXT_INPUT:
+                if (p->text_input_active && ev.text.text && ev.text.text[0]) {
+                    size_t add = strlen(ev.text.text);
+                    if (p->text_queue_len + add >= sizeof(p->text_queue)) {
+                        add = (sizeof(p->text_queue) - 1u) - p->text_queue_len;
+                    }
+                    if (add > 0u) {
+                        memcpy(p->text_queue + p->text_queue_len, ev.text.text, add);
+                        p->text_queue_len += add;
+                        p->text_queue[p->text_queue_len] = '\0';
+                    }
+                }
+                break;
+            case SDL_EVENT_KEY_DOWN:
+                if (p->text_input_active) {
+                    if (ev.key.scancode == SDL_SCANCODE_BACKSPACE) {
+                        p->text_key_backspace = true;
+                    } else if (ev.key.scancode == SDL_SCANCODE_RETURN ||
+                               ev.key.scancode == SDL_SCANCODE_KP_ENTER) {
+                        p->text_key_enter = true;
+                    } else if (ev.key.scancode == SDL_SCANCODE_ESCAPE) {
+                        p->text_key_escape = true;
+                    } else if (ev.key.scancode == SDL_SCANCODE_V &&
+                               (ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+                        p->text_key_paste = true;
                     }
                 }
                 break;
@@ -253,6 +350,15 @@ void omk4_platform_get_drawable_size(const Omk4Platform *p,
                                      int *out_height) {
     int w = p ? p->drawable_w : 0;
     int h = p ? p->drawable_h : 0;
+    if (out_width) *out_width = w;
+    if (out_height) *out_height = h;
+}
+
+void omk4_platform_get_window_size(const Omk4Platform *p,
+                                   int *out_width,
+                                   int *out_height) {
+    int w = p ? p->window_w : 0;
+    int h = p ? p->window_h : 0;
     if (out_width) *out_width = w;
     if (out_height) *out_height = h;
 }
@@ -427,5 +533,314 @@ void omk4_platform_pacer_wait_next_tick(Omk4Platform *p) {
         if (rem_ns > 1500000ULL) {
             SDL_DelayNS(rem_ns - 1000000ULL);
         }
+    }
+}
+
+bool omk4_platform_get_pref_dir(char *out_dir, size_t out_cap) {
+    if (!out_dir || out_cap == 0u) {
+        return false;
+    }
+    out_dir[0] = '\0';
+    char *pref = SDL_GetPrefPath("OpenMK4", "OpenMK4");
+    if (!pref) {
+        return false;
+    }
+    plat_copy_str(out_dir, out_cap, pref);
+    SDL_free(pref);
+    size_t len = strlen(out_dir);
+    while (len > 1u && (out_dir[len - 1u] == '/' || out_dir[len - 1u] == '\\')) {
+        if (len == 3u && out_dir[1] == ':') {
+            break;
+        }
+        out_dir[--len] = '\0';
+    }
+    return out_dir[0] != '\0';
+}
+
+static void SDLCALL omk4_sdl_dialog_cb(void *userdata,
+                                       const char *const *filelist,
+                                       int filter) {
+    (void)filter;
+    Omk4Platform *p = (Omk4Platform *)userdata;
+    if (!p) {
+        return;
+    }
+    if (p->dialog_mutex) {
+        SDL_LockMutex(p->dialog_mutex);
+    }
+    if (!filelist) {
+        p->dialog_state = OMK4_DIALOG_ERROR;
+        const char *err = SDL_GetError();
+        plat_copy_str(p->dialog_error, sizeof(p->dialog_error),
+                      (err && err[0]) ? err : "Native file dialog unavailable.");
+        p->dialog_path[0] = '\0';
+    } else if (!filelist[0] || !filelist[0][0]) {
+        p->dialog_state   = OMK4_DIALOG_CANCELLED;
+        p->dialog_path[0] = '\0';
+        p->dialog_error[0] = '\0';
+    } else {
+        p->dialog_state = OMK4_DIALOG_SELECTED;
+        plat_copy_str(p->dialog_path, sizeof(p->dialog_path), filelist[0]);
+        p->dialog_error[0] = '\0';
+    }
+    if (p->dialog_mutex) {
+        SDL_UnlockMutex(p->dialog_mutex);
+    }
+}
+
+static const SDL_DialogFileFilter k_disk_image_filters[] = {
+    { "MK4 Disk Images (*.cue, *.iso, *.bin)", "cue;iso;bin" },
+    { "MK4 Archive (FILESYS.DAT)",             "dat"         },
+    { "All Files",                             "*"           }
+};
+
+bool omk4_platform_show_folder_dialog(Omk4Platform *p,
+                                      const char *default_location) {
+    if (!p || !p->window) {
+        return false;
+    }
+    if (p->headless) {
+        if (p->dialog_mutex) SDL_LockMutex(p->dialog_mutex);
+        p->dialog_state = OMK4_DIALOG_ERROR;
+        plat_copy_str(p->dialog_error, sizeof(p->dialog_error),
+                      "OS file dialog unavailable in headless mode.");
+        if (p->dialog_mutex) SDL_UnlockMutex(p->dialog_mutex);
+        return false;
+    }
+    if (p->dialog_mutex) SDL_LockMutex(p->dialog_mutex);
+    if (p->dialog_state == OMK4_DIALOG_PENDING) {
+        if (p->dialog_mutex) SDL_UnlockMutex(p->dialog_mutex);
+        return false;
+    }
+    p->dialog_state    = OMK4_DIALOG_PENDING;
+    p->dialog_path[0]  = '\0';
+    p->dialog_error[0] = '\0';
+    if (p->dialog_mutex) SDL_UnlockMutex(p->dialog_mutex);
+
+    SDL_ShowOpenFolderDialog(omk4_sdl_dialog_cb,
+                             p,
+                             p->window,
+                             (default_location && default_location[0]) ? default_location : NULL,
+                             false);
+    return true;
+}
+
+bool omk4_platform_show_disk_image_dialog(Omk4Platform *p,
+                                          const char *default_location) {
+    if (!p || !p->window) {
+        return false;
+    }
+    if (p->headless) {
+        if (p->dialog_mutex) SDL_LockMutex(p->dialog_mutex);
+        p->dialog_state = OMK4_DIALOG_ERROR;
+        plat_copy_str(p->dialog_error, sizeof(p->dialog_error),
+                      "OS file dialog unavailable in headless mode.");
+        if (p->dialog_mutex) SDL_UnlockMutex(p->dialog_mutex);
+        return false;
+    }
+    if (p->dialog_mutex) SDL_LockMutex(p->dialog_mutex);
+    if (p->dialog_state == OMK4_DIALOG_PENDING) {
+        if (p->dialog_mutex) SDL_UnlockMutex(p->dialog_mutex);
+        return false;
+    }
+    p->dialog_state    = OMK4_DIALOG_PENDING;
+    p->dialog_path[0]  = '\0';
+    p->dialog_error[0] = '\0';
+    if (p->dialog_mutex) SDL_UnlockMutex(p->dialog_mutex);
+
+    SDL_ShowOpenFileDialog(omk4_sdl_dialog_cb,
+                           p,
+                           p->window,
+                           k_disk_image_filters,
+                           (int)(sizeof(k_disk_image_filters) / sizeof(k_disk_image_filters[0])),
+                           (default_location && default_location[0]) ? default_location : NULL,
+                           false);
+    return true;
+}
+
+Omk4DialogResult omk4_platform_poll_dialog(Omk4Platform *p,
+                                           char *out_path,
+                                           size_t out_cap,
+                                           char *out_err,
+                                           size_t err_cap) {
+    if (out_path && out_cap > 0u) out_path[0] = '\0';
+    if (out_err && err_cap > 0u) out_err[0] = '\0';
+    if (!p) {
+        return OMK4_DIALOG_IDLE;
+    }
+    if (p->dialog_mutex) SDL_LockMutex(p->dialog_mutex);
+    Omk4DialogResult res = p->dialog_state;
+    if (res == OMK4_DIALOG_SELECTED) {
+        plat_copy_str(out_path, out_cap, p->dialog_path);
+        p->dialog_state   = OMK4_DIALOG_IDLE;
+        p->dialog_path[0] = '\0';
+    } else if (res == OMK4_DIALOG_ERROR) {
+        plat_copy_str(out_err, err_cap, p->dialog_error);
+        p->dialog_state    = OMK4_DIALOG_IDLE;
+        p->dialog_error[0] = '\0';
+    } else if (res == OMK4_DIALOG_CANCELLED) {
+        p->dialog_state = OMK4_DIALOG_IDLE;
+    }
+    if (p->dialog_mutex) SDL_UnlockMutex(p->dialog_mutex);
+    return res;
+}
+
+bool omk4_platform_pop_dropped_path(Omk4Platform *p,
+                                    char *out_path,
+                                    size_t out_cap) {
+    if (!p || !p->has_dropped_path) {
+        return false;
+    }
+    plat_copy_str(out_path, out_cap, p->dropped_path);
+    p->has_dropped_path = false;
+    p->dropped_path[0]  = '\0';
+    return out_path && out_path[0] != '\0';
+}
+
+void omk4_platform_set_text_input(Omk4Platform *p, bool enabled) {
+    if (!p || !p->window) {
+        return;
+    }
+    if (enabled == p->text_input_active) {
+        return;
+    }
+    p->text_input_active  = enabled;
+    p->text_queue_len     = 0u;
+    p->text_queue[0]      = '\0';
+    p->text_key_backspace = false;
+    p->text_key_enter     = false;
+    p->text_key_escape    = false;
+    p->text_key_paste     = false;
+    if (!p->headless) {
+        if (enabled) {
+            SDL_StartTextInput(p->window);
+        } else {
+            SDL_StopTextInput(p->window);
+        }
+    }
+}
+
+size_t omk4_platform_pop_text_input(Omk4Platform *p,
+                                    char *out_utf8,
+                                    size_t out_cap) {
+    if (!p || p->text_queue_len == 0u || !out_utf8 || out_cap == 0u) {
+        if (out_utf8 && out_cap > 0u) out_utf8[0] = '\0';
+        return 0u;
+    }
+    size_t n = p->text_queue_len < (out_cap - 1u) ? p->text_queue_len : (out_cap - 1u);
+    memcpy(out_utf8, p->text_queue, n);
+    out_utf8[n]        = '\0';
+    p->text_queue_len  = 0u;
+    p->text_queue[0]   = '\0';
+    return n;
+}
+
+bool omk4_platform_pop_text_keys(Omk4Platform *p,
+                                 bool *out_backspace,
+                                 bool *out_enter,
+                                 bool *out_escape,
+                                 bool *out_paste) {
+    if (!p) {
+        return false;
+    }
+    bool any = p->text_key_backspace || p->text_key_enter ||
+               p->text_key_escape || p->text_key_paste;
+    if (out_backspace) *out_backspace = p->text_key_backspace;
+    if (out_enter) *out_enter         = p->text_key_enter;
+    if (out_escape) *out_escape       = p->text_key_escape;
+    if (out_paste) *out_paste         = p->text_key_paste;
+    p->text_key_backspace = false;
+    p->text_key_enter     = false;
+    p->text_key_escape    = false;
+    p->text_key_paste     = false;
+    return any;
+}
+
+bool omk4_platform_get_clipboard_text(char *out_utf8, size_t out_cap) {
+    if (!out_utf8 || out_cap == 0u) {
+        return false;
+    }
+    out_utf8[0] = '\0';
+    char *txt = SDL_GetClipboardText();
+    if (!txt) {
+        return false;
+    }
+    plat_copy_str(out_utf8, out_cap, txt);
+    SDL_free(txt);
+    return out_utf8[0] != '\0';
+}
+
+struct Omk4Thread {
+    SDL_Thread *handle;
+};
+
+struct Omk4Mutex {
+    SDL_Mutex *handle;
+};
+
+Omk4Thread *omk4_platform_thread_create(int (*fn)(void *),
+                                        const char *name,
+                                        void *userdata) {
+    if (!fn) {
+        return NULL;
+    }
+    Omk4Thread *t = (Omk4Thread *)calloc(1, sizeof(*t));
+    if (!t) {
+        return NULL;
+    }
+    t->handle = SDL_CreateThread(fn, name ? name : "omk4_worker", userdata);
+    if (!t->handle) {
+        free(t);
+        return NULL;
+    }
+    return t;
+}
+
+int omk4_platform_thread_wait(Omk4Thread *t) {
+    if (!t) {
+        return -1;
+    }
+    int status = 0;
+    if (t->handle) {
+        SDL_WaitThread(t->handle, &status);
+        t->handle = NULL;
+    }
+    free(t);
+    return status;
+}
+
+Omk4Mutex *omk4_platform_mutex_create(void) {
+    Omk4Mutex *m = (Omk4Mutex *)calloc(1, sizeof(*m));
+    if (!m) {
+        return NULL;
+    }
+    m->handle = SDL_CreateMutex();
+    if (!m->handle) {
+        free(m);
+        return NULL;
+    }
+    return m;
+}
+
+void omk4_platform_mutex_destroy(Omk4Mutex *m) {
+    if (!m) {
+        return;
+    }
+    if (m->handle) {
+        SDL_DestroyMutex(m->handle);
+        m->handle = NULL;
+    }
+    free(m);
+}
+
+void omk4_platform_mutex_lock(Omk4Mutex *m) {
+    if (m && m->handle) {
+        SDL_LockMutex(m->handle);
+    }
+}
+
+void omk4_platform_mutex_unlock(Omk4Mutex *m) {
+    if (m && m->handle) {
+        SDL_UnlockMutex(m->handle);
     }
 }
