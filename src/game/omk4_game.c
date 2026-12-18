@@ -56,6 +56,9 @@ typedef struct Omk4GpuGeo {
     Omk4Vec3           neck_pos;
     Omk4Vec3           shoulder_l_pos;
     Omk4Vec3           hip_l_pos;
+    /* 2D sprite blocks copied from the .GEO (Omk4GeoSprite, block-table order). */
+    uint32_t           sprite_count;
+    Omk4GeoSprite     *sprites;
 } Omk4GpuGeo;
 
 typedef struct Omk4VfxTrail {
@@ -201,6 +204,7 @@ static void gpu_geo_destroy(Omk4Renderer *r, Omk4GpuGeo *g)
     }
     free(g->textures);
     free(g->batches);
+    free(g->sprites);
     memset(g, 0, sizeof(*g));
 }
 
@@ -594,6 +598,14 @@ static bool gpu_geo_load_ex(Omk4Game *game, const char *geo_filename, Omk4GpuGeo
         }
     }
 
+    if (geo.sprite_count > 0u && geo.sprites) {
+        out->sprites = (Omk4GeoSprite *)malloc((size_t)geo.sprite_count * sizeof(Omk4GeoSprite));
+        if (out->sprites) {
+            memcpy(out->sprites, geo.sprites, (size_t)geo.sprite_count * sizeof(Omk4GeoSprite));
+            out->sprite_count = geo.sprite_count;
+        }
+    }
+
     omk4_geo_free(&geo);
     out->loaded = (out->tex_count > 0u || out->batch_count > 0u);
     return out->loaded;
@@ -611,6 +623,48 @@ static Omk4TextureHandle geo_tex_handle(const Omk4GpuGeo *g, uint16_t page)
         return g->textures[page];
     }
     return g->textures[0];
+}
+
+/* Retail 2D sprite space -> 640x480 virtual pixels. MK4.EXE projects screen
+ * nodes at depth 1.0 through ProjectVertex: sx = 320 + 1.6*x, sy = 240 + 1.875*y
+ * (focal 819.2/960 px over a 512 Q8 depth), so a 400x256 sprite space centred
+ * on the screen fills 640x480. Sprite sizes scale by the same factors. */
+#define OMK4_RETAIL_SX(x) (320.0f + 1.6f * (x))
+#define OMK4_RETAIL_SY(y) (240.0f + 1.875f * (y))
+
+/* Look up a sprite record by its block-table index (as MK4.EXE's sprite
+ * descriptors do: "sprite record index into the .geo's 16-byte table"). */
+static inline const Omk4GeoSprite *geo_sprite_by_block(const Omk4GpuGeo *g, uint32_t block_index)
+{
+    if (!g || !g->sprites) return NULL;
+    for (uint32_t i = 0u; i < g->sprite_count; i++) {
+        if (g->sprites[i].block_index == block_index) return &g->sprites[i];
+    }
+    return NULL;
+}
+
+/* Draw .GEO sprite block `block_index` with its node origin at retail 2D
+ * coordinates (x, y) and uniform scale (1/depth; 1.0 for HUD nodes), into the
+ * current 640x480 2D pass. flip_x mirrors about the node origin, as MK4.EXE
+ * does for the P2 health frame. Returns the drawn width in retail units. */
+static inline float draw_geo_sprite(Omk4Renderer *r, const Omk4GpuGeo *g, uint32_t block_index,
+                                    float x, float y, float scale, uint32_t tint,
+                                    bool flip_x, Omk4BlendMode blend)
+{
+    const Omk4GeoSprite *sp = geo_sprite_by_block(g, block_index);
+    if (!r || !sp) return 0.0f;
+    Omk4TextureHandle tex = geo_tex_handle(g, sp->tex_page);
+    if (!tex) return 0.0f;
+    float w = (float)sp->width * scale;
+    float h = (float)sp->height * scale;
+    float left = flip_x ? (x - ((float)sp->x0 + (float)sp->width) * scale)
+                        : (x + (float)sp->x0 * scale);
+    float top = y + (float)sp->y0 * scale;
+    Omk4Rect uv = { (float)sp->u0 / 256.0f, (float)sp->v0 / 256.0f,
+                    (float)sp->du / 256.0f, (float)sp->dv / 256.0f };
+    Omk4Rect dst = { OMK4_RETAIL_SX(left), OMK4_RETAIL_SY(top), w * 1.6f, h * 1.875f };
+    omk4_renderer_draw_sprite_2d(r, tex, &uv, dst, tint, flip_x, false, blend);
+    return w;
 }
 
 static void create_shared_primitives(Omk4Game *game)

@@ -450,12 +450,48 @@ Omk4Result omk4_geo_decode(const uint8_t *data, size_t size,
     }
 
     size_t first_data_off = mesh_end;
+    Omk4GeoSprite *sprites = NULL;
+    uint32_t scount_sprites = 0u;
+    if (max_blocks > 0u) {
+        sprites = (Omk4GeoSprite *)malloc((size_t)max_blocks * sizeof(Omk4GeoSprite));
+        if (sprites == NULL) {
+            free(metas);
+            omk4_geo_free(out_geo);
+            return OMK4_ERR_NO_MEM;
+        }
+    }
     for (uint32_t bi = 0u; bi < max_blocks; ++bi) {
         size_t o = 12u + (size_t)bi * 16u;
         if (o + 16u > first_data_off) {
             break;
         }
         uint16_t typ = omk4_read_u16_le(data + o + 0u);
+
+        /* Sprite block (bit 0x0080; seen as 0x0080, 0x0081, 0x0180, 0x0380):
+         * a textured 2D quad (BillboardSheetDualEmit). Mesh types never set
+         * bit 7, so this cannot swallow a mesh header. */
+        if ((typ & 0x0080u) != 0u) {
+            Omk4GeoSprite sp;
+            sp.block_index = (uint16_t)bi;
+            sp.type = typ;
+            sp.tex_page = data[o + 2u];
+            sp.group = data[o + 3u];
+            sp.width = omk4_read_s16_le(data + o + 4u);
+            sp.height = omk4_read_s16_le(data + o + 6u);
+            sp.x0 = omk4_read_s16_le(data + o + 8u);
+            sp.y0 = omk4_read_s16_le(data + o + 10u);
+            sp.u0 = data[o + 12u];
+            sp.v0 = data[o + 13u];
+            sp.du = data[o + 14u];
+            sp.dv = data[o + 15u];
+            if ((uint32_t)sp.tex_page >= out_geo->tex_count || sp.width <= 0 ||
+                sp.height <= 0 || sp.du == 0u || sp.dv == 0u) {
+                break;
+            }
+            sprites[scount_sprites++] = sp;
+            continue;
+        }
+
         uint16_t cnt = omk4_read_u16_le(data + o + 2u);
         int32_t  ofs_a = omk4_read_s32_le(data + o + 4u);
         int32_t  ofs_b = omk4_read_s32_le(data + o + 8u);
@@ -517,6 +553,13 @@ Omk4Result omk4_geo_decode(const uint8_t *data, size_t size,
         metas[bcount].tri_off = (size_t)tri_off;
         metas[bcount].nvert = total_verts;
         ++bcount;
+    }
+
+    if (scount_sprites > 0u) {
+        out_geo->sprites = sprites;
+        out_geo->sprite_count = scount_sprites;
+    } else {
+        free(sprites);
     }
 
     if (bcount > 0u) {
@@ -661,6 +704,7 @@ void omk4_geo_free(Omk4GeoAsset *geo)
         }
         free(geo->submeshes);
     }
+    free(geo->sprites);
     memset(geo, 0, sizeof(*geo));
 }
 

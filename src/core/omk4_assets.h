@@ -72,6 +72,34 @@ typedef struct Omk4GeoSubmesh {
     uint16_t       primary_tex_page;
 } Omk4GeoSubmesh;
 
+/* 2D sprite block (block type bit 0x0080): a textured quad, drawn in screen /
+ * node space by MK4.EXE's BillboardSheetDualEmit (mk4decomp
+ * src/engine/billboard_sheet_dual_emit.c). 16-byte record:
+ *   +0 u16 type (0x0080 sprite; bit 0x0001 = left half of a two-part sheet,
+ *                the next record is its right half; 0x0100/0x0200 = blend)
+ *   +2 u8 texture page   +3 u8 group/glyph id
+ *   +4 s16 width  +6 s16 height
+ *   +8 s16 x0     +10 s16 y0     (top-left offset from the node origin)
+ *   Full-screen sheets (eurocom_.geo, opt_geo.geo) are two 200x256 halves at
+ *   (-200,-128) and (0,-128): screen sprites live in a 400x256 space centred
+ *   on the screen, i.e. x*1.6 and y*1.875 at 640x480 - the same factors as
+ *   ProjectVertex's focal lengths (819.2 = 512*1.6, 960 = 512*1.875).
+ *   +12 u8 u0 +13 u8 v0 +14 u8 du +15 u8 dv  (texels in the 256x256 page) */
+typedef struct Omk4GeoSprite {
+    uint16_t block_index;   /* Index in the .GEO block table (shared with meshes) */
+    uint16_t type;
+    uint8_t  tex_page;
+    uint8_t  group;
+    int16_t  width;
+    int16_t  height;
+    int16_t  x0;
+    int16_t  y0;
+    uint8_t  u0;
+    uint8_t  v0;
+    uint8_t  du;
+    uint8_t  dv;
+} Omk4GeoSprite;
+
 typedef struct Omk4GeoAsset {
     char            name[64];
     uint32_t        tex_count;
@@ -79,6 +107,8 @@ typedef struct Omk4GeoAsset {
     uint32_t        submesh_count;
     uint32_t        primary_submesh_count; /* Count of submeshes with block_type == 1 */
     Omk4GeoSubmesh *submeshes;
+    uint32_t        sprite_count;
+    Omk4GeoSprite  *sprites;       /* 2D sprite blocks, in block-table order */
     Omk4Vec3        bbox_min;
     Omk4Vec3        bbox_max;
     bool            has_mesh;

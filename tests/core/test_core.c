@@ -518,6 +518,30 @@ static void test_real_cd_assets(void)
         omk4_geo_free(&geo);
     }
 
+    /* UI .GEO sprite blocks (type bit 0x0080), counted from the CD archive. */
+    {
+        static const struct { const char *name; uint32_t meshes; uint32_t sprites; } k_ui[] = {
+            { "mk4font_.geo", 0u, 143u },
+            { "eurocom_.geo", 0u, 10u },
+            { "opt_geo.geo", 0u, 2u },
+            { "mode_sel.geo", 2u, 4u },
+            { "select_g.geo", 51u, 11u },
+            { "MKlogo_g.geo", 19u, 21u },
+        };
+        for (size_t u = 0u; u < sizeof(k_ui) / sizeof(k_ui[0]); ++u) {
+            Omk4GeoAsset geo;
+            if (omk4_geo_load_from_fsys(&arc, k_ui[u].name, &geo) != OMK4_OK) {
+                CHECK(false, "load UI .geo");
+                continue;
+            }
+            char msg[96];
+            snprintf(msg, sizeof(msg), "%s: %u meshes + %u sprites", k_ui[u].name,
+                     k_ui[u].meshes, k_ui[u].sprites);
+            CHECK(geo.submesh_count == k_ui[u].meshes && geo.sprite_count == k_ui[u].sprites, msg);
+            omk4_geo_free(&geo);
+        }
+    }
+
     const char *ui_geos[] = {
         ui->mk_logo_geo, ui->midway_logo_geo, ui->eurocom_logo_geo,
         ui->font3d_geo, ui->mk4font_geo, ui->select_geo, ui->mode_sel_geo,
@@ -530,6 +554,7 @@ static void test_real_cd_assets(void)
         CHECK(geo.tex_count >= 1u, "UI .geo has >= 1 texture");
         omk4_geo_free(&geo);
     }
+
 
     /* E. Real .AP0/.AP1 animation pack (612 clips) */
     Omk4AnimPack anim;
