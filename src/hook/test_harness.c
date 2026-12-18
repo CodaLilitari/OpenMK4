@@ -697,6 +697,24 @@ int main(int argc, char **argv)
               "input script rejects malformed spec");
     }
 
+    /* OMK4_SHOT_FRAMES parser (frame capture through SetDIBitsToDevice). */
+    {
+        struct omk4_shot_frames sf;
+        check(omk4_parse_shot_frames("100, 200-260/30;900-902", &sf) == 3,
+              "shot frames parse 3 ranges");
+        check(omk4_shot_frame_selected(&sf, 100) &&
+              !omk4_shot_frame_selected(&sf, 101) &&
+              omk4_shot_frame_selected(&sf, 230) &&
+              !omk4_shot_frame_selected(&sf, 231) &&
+              !omk4_shot_frame_selected(&sf, 290) &&
+              omk4_shot_frame_selected(&sf, 901),
+              "shot frames single/step/range selection");
+        check(omk4_parse_shot_frames("5-1", &sf) == -1 &&
+              omk4_parse_shot_frames("1-9/0", &sf) == -1 &&
+              omk4_parse_shot_frames("x", &sf) == -1,
+              "shot frames reject malformed spec");
+    }
+
     /* M7 portable C core offline checks (no running game required). */
     {
         uint8_t cfg[588];

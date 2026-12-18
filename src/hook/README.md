@@ -2,7 +2,7 @@
 
 A 32-bit `dsound.dll` proxy: the CD build imports exactly one function from `dsound.dll` (`DirectSoundCreate`, see [binary notes](../../docs/binary-notes.md)), so a proxy of that name placed beside `MK4.EXE` is how our code gets loaded — the same arrangement as OpenOutwars' hook. The proxy never patches the exe file (the game hash-checks itself at audio init); all detours are in memory only.
 
-**Status (Phase 2 verified live):** builds cleanly with MSVC x86 (`/W4 /WX`), **105/105 host-side checks pass**, loads live inside the unmodified 1998 CD `MK4.EXE` (`45791cdf…40f5`) under HKCU only (with the legacy `ADVAPI32` HKLM→HKCU IAT shim **retired by default in `OMK4_REPLACE=active`** and replaced natively by `Config_*`), records deterministic Arcade and 2P Versus observation traces ([traces.md](../../docs/traces.md)), and runs **66 active C replacements + 1 superseded core (`DeobfuscateConfig`)** ([replacements.md](../../docs/replacements.md)) with **0 mismatches** across >2.4 million live shadow calls and byte-identical M6 fight traces in active mode. Refuses detours cleanly inside GOG's `mk4.exe` (`ee349a25…`).
+**Status (Phase 2 verified live):** builds cleanly with MSVC x86 (`/W4 /WX`), **108/108 host-side checks pass**, loads live inside the unmodified 1998 CD `MK4.EXE` (`45791cdf…40f5`) under HKCU only (with the legacy `ADVAPI32` HKLM→HKCU IAT shim **retired by default in `OMK4_REPLACE=active`** and replaced natively by `Config_*`), records deterministic Arcade and 2P Versus observation traces ([traces.md](../../docs/traces.md)), and runs **66 active C replacements + 1 superseded core (`DeobfuscateConfig`)** ([replacements.md](../../docs/replacements.md)) with **0 mismatches** across >2.4 million live shadow calls and byte-identical M6 fight traces in active mode. Refuses detours cleanly inside GOG's `mk4.exe` (`ee349a25…`).
 
 ## What is here
 
@@ -11,7 +11,7 @@ A 32-bit `dsound.dll` proxy: the CD build imports exactly one function from `dso
 | `dsound_proxy.c` | The 12 dsound exports, forwarded to the real system DLL (loaded by absolute path from the system directory). `DllMain` arms the `WinMain` bootstrap for the CD build only; `DirectSoundCreate` has its real signature, logs first forwarding, and runs the gate idempotently when loaded dynamically; the other eleven are resolve-then-jump thunks (plus COM wrappers). |
 | `hook.c` / `hook.h` | The log (`openmk4-hook.log` beside the host exe), the **SHA-256 gate**, the `WinMain` (`0x004C4050`) bootstrap, the legacy HKLM→HKCU fallback IAT shim (`RegOpenKeyExA` `0x004D000C` / `RegCreateKeyExA` `0x004D0000` — **retired by default in `OMK4_REPLACE=active`**; armed automatically in `shadow`/`off` modes or when `OMK4_REG_IAT_SHIM=1`), and the address-based detour installer (supporting leading 5-byte `0xE8`/`0xE9` relative displacement relocation and runtime prologue byte verification via `omk4_install_detour_checked`). |
 | `mci_cue.c` / `mci_cue.h` | Optional read-only CUE/BIN CD-DA TOC provider (`mciSendCommandA` IAT `0x004D023C`), activated only when `OMK4_CD_CUE` points at the user's own `.cue` file beside its `.bin` tracks. |
-| `trace.c` / `trace.h` | M6 deterministic input injection (`GetAsyncKeyState` IAT `0x004D01C0`) and per-frame fight-state observer (`GameLogicStep` `0x004B1BE0`), controlled by `OMK4_TRACE_OUT`, `OMK4_STOP_FRAME`, and `OMK4_INPUT_SCRIPT`. |
+| `trace.c` / `trace.h` | M6 deterministic input injection (`GetAsyncKeyState` IAT `0x004D01C0`) and per-frame fight-state observer (`GameLogicStep` `0x004B1BE0`), controlled by `OMK4_TRACE_OUT`, `OMK4_STOP_FRAME`, and `OMK4_INPUT_SCRIPT`; plus retail frame capture (`OMK4_SHOT_DIR` + `OMK4_SHOT_FRAMES`, e.g. `100-1200/10`) through `SetDIBitsToDevice` (GDI32 IAT `0x004D0030`, renderer 4) or the primary surface's `IDirectDrawSurface::Flip` (vtable +0x2C, renderers 2/5: primary `0x0058A718`/`0x0058A7CC`), written as BMPs named by frame. |
 | `replacements.c` / `replacements.h` | Phase 2 replacement coordinator, call/mismatch telemetry, `OMK4_REPLACE={active|shadow|off}` mode parser, `OMK4_REG_IAT_SHIM` policy, and `Renderer_GetMode` (`0x004B32B0`). |
 | `reg_thunk.c` / `reg_thunk.h` | MSVC x86 `__declspec(naked)` register-argument (`__usercall` / `__fastcall`) thunk infrastructure: `struct omk4_reg_ctx`, `OMK4_DEFINE_REG_THUNK` / `OMK4_DEFINE_REG_THUNK_POP` entry macros, `omk4_reg_call_trampoline` shadow/forwarding bridge, and prologue verification helpers. |
 | `rep_fsys.c` / `rep_fsys.h` | Complete 11-function `FSYS_*` archive & file I/O subsystem (`0x004B1260..0x004B171A`) using clean Win32 read-only file I/O (`CreateFileA`/`ReadFile`, zero MK4 CRT `FILE*` dependency). |
@@ -20,7 +20,7 @@ A 32-bit `dsound.dll` proxy: the CD build imports exactly one function from `dso
 | `rep_engine.c` / `rep_engine.h` | 32 core math, 3D Q12 matrix/trig, PRNG (`Crt_rand`), microsecond QPC timer, renderer mode, and naked-thunked fight-state-machine/engine replacements (`0x00404AF0..0x004C51A0`). |
 | `sha256.c` / `sha256.h` | A compact FIPS 180-4 SHA-256 for the gate. |
 | `dsound.def` | Export table mirroring the real `dsound.dll` (names and ordinals from `dumpbin /exports`). |
-| `test_harness.c` | Host-side checks (**105/105 checks**, no running game required). |
+| `test_harness.c` | Host-side checks (**108/108 checks**, no running game required). |
 | `build.bat` | Builds with **MSVC x86** (Visual Studio, found via `vswhere`). Output: `build/hook/` (gitignored). |
 
 ## All 66 active detours (+ 1 superseded core)
@@ -49,7 +49,7 @@ For functions that pass or return arguments in x86 registers or interface with h
 
 ```bat
 src\hook\build.bat          :: build only
-src\hook\build.bat test     :: build + run test_harness.exe (105/105 checks)
+src\hook\build.bat test     :: build + run test_harness.exe (108/108 checks)
 ```
 
 The harness checks: SHA-256 FIPS vectors; real CD `MK4.EXE` gate match and non-CD refusal; proxy `DirectSoundCreate` forwarding; raw jump patcher (`mov eax, 41; ret` and leading `E8` relative `CALL` relocation); naked register-argument thunk + shadow trampoline marshaling; registry filter, HKLM→HKCU IAT shim retirement & `OMK4_REG_IAT_SHIM=1` override, CUE/BIN TOC parser, and input-script parser; and portable C cores for all 66 active Phase 2 replacements (+ superseded `DeobfuscateConfig`) across FSYS, Config, ESF/Audio/CD-DA, Math/Matrix/Trig, PRNG, Timer, and Fight-FSM helpers.

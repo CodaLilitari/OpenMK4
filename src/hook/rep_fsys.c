@@ -457,6 +457,22 @@ static void __cdecl hook_FSYS_Shutdown(void)
     *(void **)(uintptr_t)OMK4_VA_FSYS_FILE_PTR = NULL;
 }
 
+/* OMK4_LOG_FOPEN=1: log every archive open/size/load with the frame counter
+ * (g_frameCounter 0x007AD810), to see which assets a screen loads. */
+static void log_fsys_open(const char *what, const char *path)
+{
+    static int enabled = -1;
+    if (enabled < 0) {
+        char v[8];
+        DWORD n = GetEnvironmentVariableA("OMK4_LOG_FOPEN", v, sizeof(v));
+        enabled = (n > 0 && n < sizeof(v) && v[0] == '1') ? 1 : 0;
+    }
+    if (enabled)
+        omk4_log("openmk4-hook: FSYS_%s frame=%u %s", what,
+                 *(const volatile uint32_t *)(uintptr_t)0x007AD810u,
+                 path ? path : "<null>");
+}
+
 static uint32_t __cdecl hook_FSYS_fopen(const char *path, const char *mode)
 {
     int err = OMK4_FSYS_OK;
@@ -464,6 +480,7 @@ static uint32_t __cdecl hook_FSYS_fopen(const char *path, const char *mode)
     uint32_t ours;
 
     omk4_rep_record_call(g_st_fopen);
+    log_fsys_open("fopen", path);
     if (omk4_rep_get_mode() == OMK4_REP_SHADOW) {
         uint32_t orig = g_orig_FSYS_fopen(path, mode);
         ours = omk4_core_fsys_fopen(&g_fsys_state, path, &err, &bad_prefix);
@@ -661,6 +678,7 @@ static void __cdecl hook_FSYS_fload(const char *path, void *dst, uint32_t size)
     int err;
 
     omk4_rep_record_call(g_st_fload);
+    log_fsys_open("fload", path);
     if (omk4_rep_get_mode() == OMK4_REP_SHADOW) {
         uint8_t *shadow_buf;
         g_orig_FSYS_fload(path, dst, size);

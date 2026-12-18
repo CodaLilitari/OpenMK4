@@ -18,10 +18,10 @@ set "CFLAGS=/nologo /W4 /WX /O2 /MT /D_CRT_SECURE_NO_WARNINGS"
 
 set "REP_SRCS=replacements.c reg_thunk.c rep_fsys.c rep_config.c rep_audio.c rep_engine.c"
 
-cl %CFLAGS% /LD /Fe"%OUT%\dsound.dll" dsound_proxy.c hook.c mci_cue.c %REP_SRCS% trace.c sha256.c advapi32.lib /link /DEF:dsound.def
+cl %CFLAGS% /LD /Fe"%OUT%\dsound.dll" dsound_proxy.c hook.c mci_cue.c %REP_SRCS% trace.c sha256.c advapi32.lib gdi32.lib /link /DEF:dsound.def
 if errorlevel 1 exit /b 1
 
-cl %CFLAGS% /Fe"%OUT%\test_harness.exe" test_harness.c hook.c mci_cue.c %REP_SRCS% trace.c sha256.c advapi32.lib
+cl %CFLAGS% /Fe"%OUT%\test_harness.exe" test_harness.c hook.c mci_cue.c %REP_SRCS% trace.c sha256.c advapi32.lib gdi32.lib
 if errorlevel 1 exit /b 1
 
 del /q *.obj "%OUT%\*.exp" "%OUT%\*.lib" 2>nul

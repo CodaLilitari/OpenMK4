@@ -3,7 +3,7 @@
 Each entry below records a function from the 1998 CD `MK4.EXE` (SHA-256 `45791cdf120f825d422b51be96ce856395808dca43c5f983aed33541fa9140f5`, image base `0x00400000`) replaced in clean C inside `src/hook/`. Every function was:
 
 1. Disassembled directly from the CD `MK4.EXE` to verify its address, calling convention, globals, edge cases, exact stolen prologue byte length, and **zero stolen internal branch targets** (e.g., `DeobfuscateConfig` at `0x004ACFF0` is intentionally **never** patched because its loop jumps back to `+2 = 0x004ACFF2`; instead it is superseded cleanly via its only two callers).
-2. Implemented as a portable, host-testable C core (`omk4_core_*`) covered by `src/hook/test_harness.c` (**105/105 checks pass** under MSVC x86 `/W4 /WX`, printed as `ALL 105 CHECKS PASSED`).
+2. Implemented as a portable, host-testable C core (`omk4_core_*`) covered by `src/hook/test_harness.c` (**108/108 checks pass** under MSVC x86 `/W4 /WX`, printed as `ALL 108 CHECKS PASSED`).
 3. Checked live inside the running CD build in **shadow mode** (`OMK4_REPLACE=shadow`), running both the original trampoline and our C core and comparing return values, output buffers, registers, and global side effects (**0 mismatches** across **2,449,089** live calls).
 4. Switched on in **active mode** (`OMK4_REPLACE=active`, the default) with the legacy `ADVAPI32` HKLM→HKCU IAT shim **retired** and verified against the M6 unmodified-game observation traces ([traces.md](traces.md)) — both the 1,200-frame Arcade fight and the 1,750-frame 2P Versus fight match **byte-for-byte**.
 
@@ -25,7 +25,7 @@ The replacement runtime is controlled by `OMK4_REPLACE` and `OMK4_REG_IAT_SHIM`:
 | Arcade fight (`1,200` frames, `376` active) | `active` | **Retired** (native C) | 1,114,385 | **0** | `bf5ff83130e25c4909c8269de9b807b82769d0fc3eb84d453254c9f50aafe7fc` | **Exact match** |
 | Versus fight (`1,750` frames, `476` active) | `active` | **Retired** (native C) | 1,326,343 | **0** | `08ed60cb7a4e948ca27bf92ed328b3853a012c94dc1783fbe65ca4c426f548fd` | **Exact match** |
 
-*Note on previously shadow-checked boot-with-Config path:* `ComputeConfigHash` (`0x004ACFB0`) only runs during `ValidateInstall` when an HKCU/HKLM `Config` value already exists; fresh default-config M6 runs take `ResetConfigToDefaults`. `ComputeConfigHash` was additionally live shadow-verified in M7 with a valid 588-byte HKCU `Config` blob (**1 call, 0 mismatches**), and all exit-only or rarely hit helpers (`FSYS_Shutdown`, `Config_SaveToRegistry`, `CD_Pause`, `CD_Mute`, `Audio_GetActiveVoiceMask`, `Trig_Cos_Fixed`, `Trig_Sin_Fixed`, `ClampP1HealthRun`, `ClampP2HealthRun`, `IdentityMatrix`, `Timer_Shutdown`) are fully unit-tested offline in `test_harness.exe` (105/105 checks).
+*Note on previously shadow-checked boot-with-Config path:* `ComputeConfigHash` (`0x004ACFB0`) only runs during `ValidateInstall` when an HKCU/HKLM `Config` value already exists; fresh default-config M6 runs take `ResetConfigToDefaults`. `ComputeConfigHash` was additionally live shadow-verified in M7 with a valid 588-byte HKCU `Config` blob (**1 call, 0 mismatches**), and all exit-only or rarely hit helpers (`FSYS_Shutdown`, `Config_SaveToRegistry`, `CD_Pause`, `CD_Mute`, `Audio_GetActiveVoiceMask`, `Trig_Cos_Fixed`, `Trig_Sin_Fixed`, `ClampP1HealthRun`, `ClampP2HealthRun`, `IdentityMatrix`, `Timer_Shutdown`) are fully unit-tested offline in `test_harness.exe` (108/108 checks).
 
 ---
 

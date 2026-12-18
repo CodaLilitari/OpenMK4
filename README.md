@@ -5,7 +5,7 @@ OpenMK4 is a clean-room reverse-engineering and reimplementation project for **M
 **Can I play it yet?** **Yes.** All four phases (Phases 0–4) are implemented, verified, and packaged for **Windows (x64)**, **Linux (x64)**, and **macOS (Apple Silicon arm64)**:
 - **Prebuilt Releases**: Download the latest release for your OS from [GitHub Releases](https://github.com/CodaLilitari/OpenMK4/releases) — no copyrighted game files are bundled. Launch `openmk4` and use the built-in **Asset Setup GUI** (native OS folder/file picker, or drag-and-drop) to point at your own 1998 PC CD install, GOG install, or `.cue`/`.iso`/`.bin` disk image.
 - **Standalone 64-bit C11 engine (`openmk4`)**: runs natively on **Windows**, **Linux**, and **macOS** with SDL3, OpenGL 3.3 Core, built-in ISO-9660 + `.cue`/`.bin` asset importer, Classic 4:3 (320×240 software / 640×480 Glide + scanlines) and Enhanced 16:9 widescreen rendering up to **4K UHD + 200% SSAA**, hardware **MSAA (2×/4×/8×)** + **FXAA 3.11 HQ**, **16× Anisotropic Filtering**, **RGBA16F HDR Bloom**, **CAS sharpening**, smooth specular/rim lighting, **NVIDIA RTX** discrete-GPU + low-latency sync & live VRAM telemetry (`F7`), flexible 64-bit FNV-1a hash custom HD texture packs (zero missing textures), rebindable keyboard/mouse/gamepad controls, 32-voice ESF/ECM/CD-DA audio mixing (loose `.wav`/`.ogg` or direct Red Book `.cue`/`.bin`), deterministic 64-bit simulation with trace dump/replay, and controller-only UDP rollback netcode + relay.
-- **Phase 2 Hook-and-Replace (`src/hook/dsound.dll`)**: **66 active C detours** (plus superseded `DeobfuscateConfig` core) running inside the unmodified 1998 CD `MK4.EXE` (SHA-256 `45791cdf…40f5`), retiring the legacy `ADVAPI32` HKLM→HKCU IAT shim in active mode, passing **105/105** `test_harness.exe` unit checks and matching both M6 Arcade (`bf5ff831…`) and 2P Versus (`08ed60cb…`) live fight traces byte-for-byte in shadow and active modes ([replacements](docs/replacements.md)).
+- **Phase 2 Hook-and-Replace (`src/hook/dsound.dll`)**: **66 active C detours** (plus superseded `DeobfuscateConfig` core) running inside the unmodified 1998 CD `MK4.EXE` (SHA-256 `45791cdf…40f5`), retiring the legacy `ADVAPI32` HKLM→HKCU IAT shim in active mode, passing **108/108** `test_harness.exe` unit checks and matching both M6 Arcade (`bf5ff831…`) and 2P Versus (`08ed60cb…`) live fight traces byte-for-byte in shadow and active modes ([replacements](docs/replacements.md)).
 
 [Game plan](docs/game-plan.md) · [Developer handoff](docs/handoff.md) · [Binary notes](docs/binary-notes.md) · [File formats](docs/file-formats.md) · [Traces](docs/traces.md) · [Replacements](docs/replacements.md) · [Rules for contributors](AGENTS.md)
 
@@ -119,7 +119,7 @@ cmake --build /tmp/openmk4-build-win64
 src\hook\build.bat test
 ```
 
-Builds `dsound.dll` + `test_harness.exe` under MSVC x86 `/W4 /WX` and runs all 105 unit checks. See [src/hook/README.md](src/hook/README.md) and [docs/replacements.md](docs/replacements.md).
+Builds `dsound.dll` + `test_harness.exe` under MSVC x86 `/W4 /WX` and runs all 108 unit checks. See [src/hook/README.md](src/hook/README.md) and [docs/replacements.md](docs/replacements.md).
 
 ## Architecture Overview
 

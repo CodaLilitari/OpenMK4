@@ -240,13 +240,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scenario", choices=[*SCENARIOS.keys(), "all"], default="all")
     ap.add_argument("--timeout", type=int, default=60, help="Per-scenario timeout (seconds)")
     ap.add_argument("--json", action="store_true", help="Emit JSON summary")
+    ap.add_argument("--shot-frames", default="",
+                    help="Also capture the frames the game presents at these frame "
+                         "numbers (OMK4_SHOT_FRAMES, e.g. '100-1200/10,1185') as BMPs "
+                         "under <out-dir>/shots_<scenario>/ for retail comparisons")
+    ap.add_argument("--log-assets", action="store_true",
+                    help="Log every FILESYS.DAT open/load with its frame number to "
+                         "openmk4-hook.log (OMK4_LOG_FOPEN=1)")
     args = ap.parse_args(argv)
 
     names = list(SCENARIOS.keys()) if args.scenario == "all" else [args.scenario]
-    results = [
-        run_scenario(n, args.install, args.cue, args.out_dir, args.timeout)
-        for n in names
-    ]
+    results = []
+    for n in names:
+        extra: dict[str, str] = {}
+        if args.shot_frames:
+            extra["OMK4_SHOT_FRAMES"] = args.shot_frames
+            extra["OMK4_SHOT_DIR"] = to_windows_path(
+                str(to_host_path(args.out_dir) / f"shots_{n}"))
+        if args.log_assets:
+            extra["OMK4_LOG_FOPEN"] = "1"
+        results.append(run_scenario(n, args.install, args.cue, args.out_dir,
+                                    args.timeout, extra))
     if args.json:
         print(json.dumps(results, indent=2))
     else:

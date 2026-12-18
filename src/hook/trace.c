@@ -2,6 +2,7 @@
 #include "hook.h"
 #include "replacements.h"
 
+#include <ddraw.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -103,6 +104,69 @@ BOOL omk4_script_key_down(const struct omk4_input_script *script,
     return FALSE;
 }
 
+int omk4_parse_shot_frames(const char *spec, struct omk4_shot_frames *out)
+{
+    const char *p;
+    if (!out)
+        return -1;
+    memset(out, 0, sizeof(*out));
+    if (!spec || !spec[0])
+        return 0;
+
+    p = spec;
+    while (*p) {
+        unsigned long a, b, step = 1;
+        char *endp = NULL;
+        while (*p == ' ' || *p == ',' || *p == ';')
+            p++;
+        if (!*p)
+            break;
+        if (out->count >= OMK4_MAX_SHOT_RANGES)
+            return -1;
+        a = strtoul(p, &endp, 10);
+        if (endp == p)
+            return -1;
+        p = endp;
+        b = a;
+        if (*p == '-') {
+            p++;
+            b = strtoul(p, &endp, 10);
+            if (endp == p || b < a)
+                return -1;
+            p = endp;
+            if (*p == '/') {
+                p++;
+                step = strtoul(p, &endp, 10);
+                if (endp == p || step == 0)
+                    return -1;
+                p = endp;
+            }
+        }
+        if (*p && *p != ',' && *p != ';' && *p != ' ')
+            return -1;
+        out->ranges[out->count].first = (uint32_t)a;
+        out->ranges[out->count].last = (uint32_t)b;
+        out->ranges[out->count].step = (uint32_t)step;
+        out->count++;
+    }
+    return out->count;
+}
+
+BOOL omk4_shot_frame_selected(const struct omk4_shot_frames *frames,
+                              uint32_t frame)
+{
+    int i;
+    if (!frames)
+        return FALSE;
+    for (i = 0; i < frames->count; i++) {
+        const struct omk4_shot_range *r = &frames->ranges[i];
+        if (frame >= r->first && frame <= r->last &&
+            (frame - r->first) % r->step == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 typedef void (__cdecl *GameLogicStep_fn)(void);
 typedef SHORT (WINAPI *GetAsyncKeyState_fn)(int);
 
@@ -113,6 +177,22 @@ static struct omk4_input_script g_script;
 static BOOL g_script_active;
 static uint32_t g_stop_frame;
 static uint32_t g_key_polls_pre_loop;
+
+/* Frame capture (OMK4_SHOT_DIR + OMK4_SHOT_FRAMES): Renderer 4, the GDI
+ * software renderer, presents each frame through SetDIBitsToDevice
+ * (GDI32 IAT slot 0x004D0030, called from Renderer4_PresentFrame
+ * 0x004B1D50). Intercepting it hands us the exact 320x240 framebuffer
+ * the game shows, independent of window position or desktop scaling. */
+#define OMK4_CD_IAT_SETDIBITS_VA 0x004D0030u
+
+typedef int (WINAPI *SetDIBitsToDevice_fn)(HDC, int, int, DWORD, DWORD, int, int,
+                                           UINT, UINT, const VOID *,
+                                           const BITMAPINFO *, UINT);
+static SetDIBitsToDevice_fn g_orig_SetDIBitsToDevice;
+static struct omk4_shot_frames g_shot_frames;
+static char g_shot_dir[MAX_PATH];
+static uint32_t g_last_shot_frame = 0xFFFFFFFFu;
+static uint32_t g_shots_written;
 
 static uint32_t read_u32(uint32_t va)
 {
@@ -148,6 +228,177 @@ static void read_fighter(uint32_t node_idx_va, uint32_t probe_idx_va,
         *move_fn = 0;
 }
 
+static void write_shot_bmp(uint32_t frame, UINT lines, const VOID *bits,
+                           const BITMAPINFO *bmi, UINT color_use)
+{
+    const BITMAPINFOHEADER *h = &bmi->bmiHeader;
+    char path[MAX_PATH + 32];
+    BITMAPFILEHEADER fh;
+    BITMAPINFOHEADER out_h;
+    DWORD extra = 0, stride, bits_size;
+    FILE *fp;
+
+    if (color_use != DIB_RGB_COLORS) {
+        omk4_log("openmk4-hook: shot %u skipped (DIB_PAL_COLORS)", frame);
+        return;
+    }
+    if (h->biCompression == BI_BITFIELDS)
+        extra = 3 * sizeof(DWORD);
+    else if (h->biBitCount <= 8)
+        extra = (h->biClrUsed ? h->biClrUsed : (1u << h->biBitCount)) * sizeof(RGBQUAD);
+    stride = (((DWORD)h->biWidth * h->biBitCount + 31u) / 32u) * 4u;
+    bits_size = stride * lines;
+
+    out_h = *h;
+    out_h.biSize = sizeof(out_h);
+    /* Keep the source's top-down/bottom-up sign; only the lines passed in. */
+    out_h.biHeight = h->biHeight < 0 ? -(LONG)lines : (LONG)lines;
+    out_h.biSizeImage = bits_size;
+
+    memset(&fh, 0, sizeof(fh));
+    fh.bfType = 0x4D42; /* "BM" */
+    fh.bfOffBits = (DWORD)(sizeof(fh) + sizeof(out_h) + extra);
+    fh.bfSize = fh.bfOffBits + bits_size;
+
+    _snprintf(path, sizeof(path), "%s\\shot_%05u.bmp", g_shot_dir, frame);
+    path[sizeof(path) - 1] = '\0';
+    fp = fopen(path, "wb");
+    if (!fp) {
+        omk4_log("openmk4-hook: cannot write %s", path);
+        return;
+    }
+    fwrite(&fh, sizeof(fh), 1, fp);
+    fwrite(&out_h, sizeof(out_h), 1, fp);
+    if (extra)
+        fwrite((const uint8_t *)bmi + h->biSize, extra, 1, fp);
+    fwrite(bits, bits_size, 1, fp);
+    fclose(fp);
+    if (g_shots_written++ == 0)
+        omk4_log("openmk4-hook: first shot %s (%ldx%ld, %u bpp, compression %u)",
+                 path, h->biWidth, h->biHeight, h->biBitCount, h->biCompression);
+}
+
+static int WINAPI omk4_SetDIBitsToDevice(HDC hdc, int x, int y, DWORD w, DWORD h,
+                                         int sx, int sy, UINT start, UINT lines,
+                                         const VOID *bits, const BITMAPINFO *bmi,
+                                         UINT color_use)
+{
+    uint32_t frame = read_u32(OMK4_VA_FRAME_COUNTER);
+    if (bits && bmi && start == 0 && frame != g_last_shot_frame &&
+        omk4_shot_frame_selected(&g_shot_frames, frame)) {
+        g_last_shot_frame = frame;
+        write_shot_bmp(frame, lines, bits, bmi, color_use);
+    }
+    return g_orig_SetDIBitsToDevice(hdc, x, y, w, h, sx, sy, start, lines,
+                                    bits, bmi, color_use);
+}
+
+/* Renderers 2 and 5 (DirectDraw; Renderer2_PresentFrame 0x004AE6F0,
+ * Renderer5_PresentFrame 0x004AF430) present with
+ * IDirectDrawSurface::Flip (vtable +0x2C) on the primary surface held at
+ * 0x0058A718 (renderer 2) or 0x0058A7CC (renderer 5); renderer 2 passes
+ * its back buffer (0x0058A71C) as the flip target. The Flip vtable slot is
+ * patched once the primary exists, and the back buffer is copied through
+ * its GDI DC (GDI converts any 8/16-bit surface format to 24-bit RGB). */
+#define OMK4_VA_R2_PRIMARY 0x0058A718u
+#define OMK4_VA_R2_BACK    0x0058A71Cu
+#define OMK4_VA_R5_PRIMARY 0x0058A7CCu
+
+typedef HRESULT (WINAPI *DDFlip_fn)(LPDIRECTDRAWSURFACE, LPDIRECTDRAWSURFACE, DWORD);
+static DDFlip_fn g_orig_DDFlip;
+static void **g_flip_vtable;
+
+static void capture_dd_surface(uint32_t frame, LPDIRECTDRAWSURFACE surf)
+{
+    DDSURFACEDESC desc;
+    HDC sdc = NULL, mdc = NULL;
+    HBITMAP dib = NULL, old = NULL;
+    BITMAPINFO bmi;
+    void *bits = NULL;
+
+    memset(&desc, 0, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    if (FAILED(surf->lpVtbl->GetSurfaceDesc(surf, &desc)) ||
+        desc.dwWidth == 0 || desc.dwHeight == 0)
+        return;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+    bmi.bmiHeader.biWidth = (LONG)desc.dwWidth;
+    bmi.bmiHeader.biHeight = -(LONG)desc.dwHeight; /* top-down */
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 24;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    if (FAILED(surf->lpVtbl->GetDC(surf, &sdc)))
+        return;
+    mdc = CreateCompatibleDC(sdc);
+    dib = mdc ? CreateDIBSection(mdc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0) : NULL;
+    if (dib) {
+        old = (HBITMAP)SelectObject(mdc, dib);
+        BitBlt(mdc, 0, 0, (int)desc.dwWidth, (int)desc.dwHeight, sdc, 0, 0, SRCCOPY);
+        GdiFlush();
+    }
+    surf->lpVtbl->ReleaseDC(surf, sdc);
+    if (dib) {
+        write_shot_bmp(frame, desc.dwHeight, bits, &bmi, DIB_RGB_COLORS);
+        SelectObject(mdc, old);
+        DeleteObject(dib);
+    }
+    if (mdc)
+        DeleteDC(mdc);
+}
+
+static HRESULT WINAPI omk4_DDFlip(LPDIRECTDRAWSURFACE self, LPDIRECTDRAWSURFACE target,
+                                  DWORD flags)
+{
+    uint32_t frame = read_u32(OMK4_VA_FRAME_COUNTER);
+    if (frame != g_last_shot_frame && omk4_shot_frame_selected(&g_shot_frames, frame)) {
+        LPDIRECTDRAWSURFACE back = target;
+        BOOL release = FALSE;
+        if (!back) {
+            DDSCAPS caps;
+            caps.dwCaps = DDSCAPS_BACKBUFFER;
+            if (SUCCEEDED(self->lpVtbl->GetAttachedSurface(self, &caps, &back)))
+                release = TRUE;
+            else
+                back = NULL;
+        }
+        if (back) {
+            g_last_shot_frame = frame;
+            capture_dd_surface(frame, back);
+            if (release)
+                back->lpVtbl->Release(back);
+        }
+    }
+    return g_orig_DDFlip(self, target, flags);
+}
+
+/* Called every logic step while capture is armed: patch the primary's
+ * Flip slot once the DirectDraw renderer has created it. */
+static void arm_dd_flip_capture(void)
+{
+    LPDIRECTDRAWSURFACE prim;
+    void **vtbl;
+    DWORD old_protect;
+
+    if (g_flip_vtable || !g_shot_dir[0] || g_shot_frames.count == 0)
+        return;
+    prim = *(LPDIRECTDRAWSURFACE *)(uintptr_t)OMK4_VA_R2_PRIMARY;
+    if (!prim)
+        prim = *(LPDIRECTDRAWSURFACE *)(uintptr_t)OMK4_VA_R5_PRIMARY;
+    if (!prim)
+        return;
+    vtbl = *(void ***)prim;
+    if (!VirtualProtect(&vtbl[11], sizeof(void *), PAGE_READWRITE, &old_protect))
+        return;
+    g_orig_DDFlip = (DDFlip_fn)vtbl[11];
+    vtbl[11] = (void *)omk4_DDFlip;
+    VirtualProtect(&vtbl[11], sizeof(void *), old_protect, &old_protect);
+    g_flip_vtable = vtbl;
+    omk4_log("openmk4-hook: DirectDraw Flip capture armed (primary %p, vtable %p)",
+             (void *)prim, (void *)vtbl);
+}
+
 static SHORT WINAPI omk4_GetAsyncKeyState(int vk)
 {
     if (g_script_active) {
@@ -166,7 +417,7 @@ static SHORT WINAPI omk4_GetAsyncKeyState(int vk)
 static void __cdecl omk4_GameLogicStep_observer(void)
 {
     g_orig_GameLogicStep();
-
+    arm_dd_flip_capture();
     if (g_trace_fp) {
         uint32_t frame      = read_u32(OMK4_VA_FRAME_COUNTER);
         uint32_t fight_tick = read_u32(OMK4_VA_FIGHT_TICK);
@@ -241,6 +492,24 @@ void omk4_install_trace_if_configured(void)
         }
     }
 
+    n = GetEnvironmentVariableA("OMK4_SHOT_DIR", g_shot_dir, sizeof(g_shot_dir));
+    if (n > 0 && n < sizeof(g_shot_dir)) {
+        int nr = -1;
+        n = GetEnvironmentVariableA("OMK4_SHOT_FRAMES", script_buf, sizeof(script_buf));
+        if (n > 0 && n < sizeof(script_buf))
+            nr = omk4_parse_shot_frames(script_buf, &g_shot_frames);
+        if (nr > 0) {
+            CreateDirectoryA(g_shot_dir, NULL);
+            if (omk4_install_iat_hook(OMK4_CD_IAT_SETDIBITS_VA, "SetDIBitsToDevice",
+                                      (void *)omk4_SetDIBitsToDevice,
+                                      (void **)&g_orig_SetDIBitsToDevice))
+                omk4_log("openmk4-hook: frame capture active (%d range(s)) -> %s",
+                         nr, g_shot_dir);
+        } else {
+            omk4_log("openmk4-hook: OMK4_SHOT_DIR set but OMK4_SHOT_FRAMES missing or invalid");
+        }
+    }
+
     n = GetEnvironmentVariableA("OMK4_TRACE_OUT", trace_path, sizeof(trace_path));
     if (n > 0 && n < sizeof(trace_path)) {
         g_trace_fp = fopen(trace_path, "w");
@@ -255,7 +524,7 @@ void omk4_install_trace_if_configured(void)
         fflush(g_trace_fp);
     }
 
-    if (g_trace_fp || g_stop_frame) {
+    if (g_trace_fp || g_stop_frame || g_shot_frames.count > 0) {
         /* 0x004B1BE0: 8B 0D 10 D8 7A 00 (6 bytes: mov ecx, [0x7AD810]) */
         g_orig_GameLogicStep = (GameLogicStep_fn)omk4_install_detour(
             OMK4_CD_GAMELOGICSTEP_VA, "GameLogicStep",
