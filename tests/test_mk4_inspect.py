@@ -151,12 +151,15 @@ class CueImageTests(unittest.TestCase):
             entries = [(c, p) for p, c in contents.items()]
             track_bytes = (root / "track01.bin").read_bytes()
             entries.append((track_bytes, "track01.bin"))
+            # The cue sheet is a known file too (as in data/known-files.json).
+            entries.append((cue.read_bytes(), cue.name))
             known_path = root / "known.json"
             known_path.write_text(json.dumps(known_doc(entries, extra_missing=False)),
                                   encoding="utf-8")
             seen, info = insp.inspect_cue(cue)
             self.assertEqual(info["volume"], "MK4TEST")
             by_path = {s["path"]: s["sha256"] for s in seen}
+            self.assertEqual(by_path[cue.name], hashlib.sha256(cue.read_bytes()).hexdigest())
             for path, content in contents.items():
                 self.assertEqual(by_path[path], hashlib.sha256(content).hexdigest(), path)
             report = insp.build_report([cue], insp.load_known(known_path))

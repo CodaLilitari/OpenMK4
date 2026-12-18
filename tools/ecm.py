@@ -249,7 +249,8 @@ GROUP_AUDIO_END = 4 + AUDIO_BYTES + 3    # SEC magic + audio + 3 pad bytes
 
 class Ecm:
     def __init__(self, path):
-        self._data = open(path, "rb").read()
+        with open(path, "rb") as f:
+            self._data = f.read()
         if len(self._data) < ECM_HEADER_SIZE:
             raise ValueError(f"{path}: shorter than the ECM header")
         magic, self.frame_count = struct.unpack_from("<II", self._data, 0)
@@ -316,7 +317,8 @@ def main(argv=None):
         if not args.output:
             print("esf2wav needs an output WAV path", file=sys.stderr)
             return 2
-        pcm, bits, rate, channels = parse_esf(open(args.input, "rb").read())
+        with open(args.input, "rb") as f:
+            pcm, bits, rate, channels = parse_esf(f.read())
         write_wav(args.output, pcm, bits, rate, channels)
         print(f"{args.output}: {rate} Hz, {bits}-bit, {channels} ch, "
               f"{len(pcm)} bytes PCM")

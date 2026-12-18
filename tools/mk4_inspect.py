@@ -232,7 +232,10 @@ def inspect_folder(folder: Path) -> list[dict]:
 
 def inspect_cue(cue_path: Path) -> tuple[list[dict], dict]:
     tracks = parse_cue(cue_path)
-    seen: list[dict] = []
+    # The cue sheet is itself a known file (data/known-files.json), so hash it
+    # too; otherwise a complete image always reports its own cue as missing.
+    seen: list[dict] = [{"path": cue_path.name, "size": cue_path.stat().st_size,
+                         "sha256": sha256_file(cue_path), "origin": str(cue_path)}]
     info: dict = {"cue": str(cue_path), "tracks": []}
     data_track = None
     for t in tracks:

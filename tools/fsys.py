@@ -98,7 +98,8 @@ _STRING_RE = re.compile(rb"[\x20-\x7e]{4,}\x00")
 
 
 def exe_strings(exe_path):
-    data = open(exe_path, "rb").read()
+    with open(exe_path, "rb") as f:
+        data = f.read()
     return [m.group()[:-1].decode("latin-1") for m in _STRING_RE.finditer(data)]
 
 

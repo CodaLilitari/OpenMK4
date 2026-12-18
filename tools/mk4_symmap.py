@@ -56,7 +56,8 @@ class CdBuild:
     def __init__(self, exe_path, funcs_path):
         import pefile
 
-        data = open(exe_path, "rb").read()
+        with open(exe_path, "rb") as f:
+            data = f.read()
         digest = hashlib.sha256(data).hexdigest()
         if digest != CD_SHA256:
             raise SystemExit(
@@ -77,7 +78,9 @@ class CdBuild:
                 if imp.name:
                     self.iat[imp.address] = imp.name.decode()
         sizes = {}
-        for line in open(funcs_path):
+        with open(funcs_path) as f:
+            func_lines = f.readlines()
+        for line in func_lines:
             m = re.match(r"([0-9a-fA-F]{8}) \S+ size=(\d+)", line)
             if m:
                 sizes[int(m.group(1), 16)] = int(m.group(2))
@@ -158,8 +161,8 @@ class Decomp:
     def __init__(self, root):
         import yaml
 
-        doc = yaml.safe_load(
-            open(os.path.join(root, "config", "symbols.yaml")))
+        with open(os.path.join(root, "config", "symbols.yaml")) as f:
+            doc = yaml.safe_load(f)
         self.funcs = []
         for spec in doc["functions"]:
             a = spec["addr"]
@@ -209,8 +212,9 @@ class Decomp:
             src = ""
             if fn:
                 try:
-                    src = open(os.path.join(root, fn.replace("/", os.sep)),
-                               errors="replace").read()
+                    with open(os.path.join(root, fn.replace("/", os.sep)),
+                              errors="replace") as f:
+                        src = f.read()
                 except OSError:
                     src = ""
             fapis, fcalled, fstrs = self._extract(src, names)
@@ -424,7 +428,8 @@ def main(argv=None):
                    f"({t['file']}); evidence: {ev}")
         w.writerow([f"{cd.addrs[i]:08X}", t["name"], "func", conf, comment])
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    open(args.out, "w", newline="").write(buf.getvalue())
+    with open(args.out, "w", newline="") as f:
+        f.write(buf.getvalue())
 
     conf = Counter(r[2] for r in rows)
     carried = {r[1] for r in rows}
