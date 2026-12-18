@@ -634,7 +634,7 @@ static Omk4TextureHandle geo_tex_handle(const Omk4GpuGeo *g, uint16_t page)
 
 /* Look up a sprite record by its block-table index (as MK4.EXE's sprite
  * descriptors do: "sprite record index into the .geo's 16-byte table"). */
-static inline const Omk4GeoSprite *geo_sprite_by_block(const Omk4GpuGeo *g, uint32_t block_index)
+static const Omk4GeoSprite *geo_sprite_by_block(const Omk4GpuGeo *g, uint32_t block_index)
 {
     if (!g || !g->sprites) return NULL;
     for (uint32_t i = 0u; i < g->sprite_count; i++) {
@@ -647,9 +647,9 @@ static inline const Omk4GeoSprite *geo_sprite_by_block(const Omk4GpuGeo *g, uint
  * coordinates (x, y) and uniform scale (1/depth; 1.0 for HUD nodes), into the
  * current 640x480 2D pass. flip_x mirrors about the node origin, as MK4.EXE
  * does for the P2 health frame. Returns the drawn width in retail units. */
-static inline float draw_geo_sprite(Omk4Renderer *r, const Omk4GpuGeo *g, uint32_t block_index,
-                                    float x, float y, float scale, uint32_t tint,
-                                    bool flip_x, Omk4BlendMode blend)
+static float draw_geo_sprite(Omk4Renderer *r, const Omk4GpuGeo *g, uint32_t block_index,
+                             float x, float y, float scale, uint32_t tint,
+                             bool flip_x, Omk4BlendMode blend)
 {
     const Omk4GeoSprite *sp = geo_sprite_by_block(g, block_index);
     if (!r || !sp) return 0.0f;
@@ -3931,6 +3931,18 @@ static void render_fight_hud_2d(Omk4Game *game)
                                ? OMK4_RGBA(248, 42, 32, 255)
                                : OMK4_RGBA(255, 232, 128, 255);
             draw_centered_text(r, 320.0f, 102.0f, 2.55f, col, announce);
+        }
+    }
+
+    /* Retail "PUSH START" over the side no human has joined (mk4font_.geo
+     * block 27 at retail (-135, -111) / (135, -111), shown 10 frames of every
+     * 20; mk4decomp 0x477ED0, matches retail frames 830..1190). */
+    if (sim->mode == OMK4_MODE_ARCADE && ((sim->frame / 10u) & 1u) == 0u) {
+        for (int32_t slot = 0; slot < 2; slot++) {
+            if (!sim->fighters[slot].is_cpu) continue;
+            (void)draw_geo_sprite(r, &game->mk4font_geo, 27u, slot == 0 ? -135.0f : 135.0f,
+                                  -111.0f, 1.0f, OMK4_RGBA(255, 255, 255, 255), false,
+                                  OMK4_BLEND_ALPHA);
         }
     }
 }
