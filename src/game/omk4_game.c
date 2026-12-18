@@ -2532,10 +2532,9 @@ static void render_fighter_3d(Omk4Game *game,
     float pos[3];
     float facing_sign = 1.0f;
     float extra_yaw = override_yaw;
-    float mk_scale = 0.00335f * scale_mult;
-    if (fighter_id == (int32_t)OMK4_FIGHTER_GORO) {
-        mk_scale *= 1.12f;
-    }
+    /* MK4.EXE renders .GEO vertices (Q8) at 1/256 world units per unit for
+     * fighters and arenas alike (RenderSceneNode shifts 16.16 by 8). */
+    float mk_scale = (1.0f / 256.0f) * scale_mult;
 
     uint32_t tint = OMK4_RGBA(255, 255, 255, 255);
     Omk4BlendMode blend = OMK4_BLEND_OPAQUE;
@@ -3247,15 +3246,17 @@ static void render_fight_scene_3d(Omk4Game *game)
         sy = ((sim->frame & 2u) ? m * 0.6f : -m * 0.6f);
     }
     cam.eye[0] = OMK4_FP_TO_F(sim->cam_x) + sx;
-    cam.eye[1] = OMK4_FP_TO_F(sim->cam_y) + 0.55f + sy;
-    cam.eye[2] = OMK4_FP_TO_F(sim->cam_z) + 1.15f;
-    cam.target[0] = OMK4_FP_TO_F(sim->cam_target_x);
-    cam.target[1] = OMK4_FP_TO_F(sim->cam_target_y) + 0.25f;
+    cam.eye[1] = OMK4_FP_TO_F(sim->cam_y) + sy;
+    cam.eye[2] = OMK4_FP_TO_F(sim->cam_z);
+    cam.target[0] = OMK4_FP_TO_F(sim->cam_target_x) + sx;
+    cam.target[1] = OMK4_FP_TO_F(sim->cam_target_y) + sy;
     cam.target[2] = OMK4_FP_TO_F(sim->cam_target_z);
-    cam.vfov_deg = 42.0f;
-    cam.use_arena_bounds = true;
-    cam.arena_min_x = -7.2f;
-    cam.arena_max_x = 7.2f;
+    /* Retail projection: 819.2 x 960 px focal lengths at 640x480. */
+    cam.proj_xx_4x3 = 819.2f / 320.0f;
+    cam.proj_yy = 960.0f / 240.0f;
+    cam.near_plane = 0.05f;
+    cam.far_plane = 500.0f;
+    cam.use_arena_bounds = false;
     omk4_renderer_set_camera(r, &cam);
 
     /* Dynamic MK4 lighting (stage-specific mood + flickering torches + projectile glow) */

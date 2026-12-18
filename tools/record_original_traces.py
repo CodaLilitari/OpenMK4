@@ -247,6 +247,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--log-assets", action="store_true",
                     help="Log every FILESYS.DAT open/load with its frame number to "
                          "openmk4-hook.log (OMK4_LOG_FOPEN=1)")
+    ap.add_argument("--cam-trace", action="store_true",
+                    help="Also write the fight camera node (position + rotation, 16.16) "
+                         "every logic step to <out-dir>/cam_<scenario>.tsv (OMK4_CAM_OUT)")
     args = ap.parse_args(argv)
 
     names = list(SCENARIOS.keys()) if args.scenario == "all" else [args.scenario]
@@ -259,6 +262,9 @@ def main(argv: list[str] | None = None) -> int:
                 str(to_host_path(args.out_dir) / f"shots_{n}"))
         if args.log_assets:
             extra["OMK4_LOG_FOPEN"] = "1"
+        if args.cam_trace:
+            extra["OMK4_CAM_OUT"] = to_windows_path(
+                str(to_host_path(args.out_dir) / f"cam_{n}.tsv"))
         results.append(run_scenario(n, args.install, args.cue, args.out_dir,
                                     args.timeout, extra))
     if args.json:

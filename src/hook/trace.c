@@ -177,6 +177,8 @@ static struct omk4_input_script g_script;
 static BOOL g_script_active;
 static uint32_t g_stop_frame;
 static uint32_t g_key_polls_pre_loop;
+static FILE *g_cam_fp;
+#define OMK4_VA_CAM_NODE 0x00528A90u
 
 /* Frame capture (OMK4_SHOT_DIR + OMK4_SHOT_FRAMES): Renderer 4, the GDI
  * software renderer, presents each frame through SetDIBitsToDevice
@@ -418,6 +420,23 @@ static void __cdecl omk4_GameLogicStep_observer(void)
 {
     g_orig_GameLogicStep();
     arm_dd_flip_capture();
+    if (g_cam_fp) {
+        /* Fight camera node: packed index at 0x00528A90 (mk4decomp g_camRecIdx
+         * 0x0052AB10; this part of the CD .data sits 0x2080 lower), node
+         * +0x54..+0x5C position and +0x60..+0x68 rotation in 16.16 (MK4 axes:
+         * X right, Y down, Z into the screen; rotation in radians). */
+        uint32_t packed = read_u32(OMK4_VA_CAM_NODE);
+        uintptr_t ptr = (uintptr_t)packed << 2;
+        uint32_t fr = read_u32(OMK4_VA_FRAME_COUNTER);
+        if (packed && ptr >= OMK4_CD_DATA_MIN && ptr + 0x90u <= OMK4_CD_DATA_MAX) {
+            fprintf(g_cam_fp, "%u\t%d\t%d\t%d\t%d\t%d\t%d\n", fr,
+                    *(const volatile int32_t *)(ptr + 0x54u), *(const volatile int32_t *)(ptr + 0x58u),
+                    *(const volatile int32_t *)(ptr + 0x5Cu), *(const volatile int32_t *)(ptr + 0x60u),
+                    *(const volatile int32_t *)(ptr + 0x64u), *(const volatile int32_t *)(ptr + 0x68u));
+        }
+        if ((fr & 63u) == 0)
+            fflush(g_cam_fp);
+    }
     if (g_trace_fp) {
         uint32_t frame      = read_u32(OMK4_VA_FRAME_COUNTER);
         uint32_t fight_tick = read_u32(OMK4_VA_FIGHT_TICK);
@@ -454,6 +473,7 @@ static void __cdecl omk4_GameLogicStep_observer(void)
             g_trace_fp = NULL;
             omk4_log_replacement_summary();
             omk4_log("openmk4-hook: trace reached stop frame %u; exiting cleanly", frame);
+            if (g_cam_fp) fflush(g_cam_fp);
             ExitProcess(0);
         }
     } else if (g_stop_frame) {
@@ -461,6 +481,7 @@ static void __cdecl omk4_GameLogicStep_observer(void)
         if (frame >= g_stop_frame) {
             omk4_log_replacement_summary();
             omk4_log("openmk4-hook: reached stop frame %u; exiting cleanly", frame);
+            if (g_cam_fp) fflush(g_cam_fp);
             ExitProcess(0);
         }
     }
@@ -510,6 +531,15 @@ void omk4_install_trace_if_configured(void)
         }
     }
 
+    n = GetEnvironmentVariableA("OMK4_CAM_OUT", trace_path, sizeof(trace_path));
+    if (n > 0 && n < sizeof(trace_path)) {
+        g_cam_fp = fopen(trace_path, "w");
+        if (g_cam_fp) {
+            fputs("frame\tcam_x\tcam_y\tcam_z\trot_x\trot_y\trot_z\n", g_cam_fp);
+            omk4_log("openmk4-hook: camera trace -> %s", trace_path);
+        }
+    }
+
     n = GetEnvironmentVariableA("OMK4_TRACE_OUT", trace_path, sizeof(trace_path));
     if (n > 0 && n < sizeof(trace_path)) {
         g_trace_fp = fopen(trace_path, "w");
@@ -524,7 +554,7 @@ void omk4_install_trace_if_configured(void)
         fflush(g_trace_fp);
     }
 
-    if (g_trace_fp || g_stop_frame || g_shot_frames.count > 0) {
+    if (g_trace_fp || g_stop_frame || g_shot_frames.count > 0 || g_cam_fp) {
         /* 0x004B1BE0: 8B 0D 10 D8 7A 00 (6 bytes: mov ecx, [0x7AD810]) */
         g_orig_GameLogicStep = (GameLogicStep_fn)omk4_install_detour(
             OMK4_CD_GAMELOGICSTEP_VA, "GameLogicStep",

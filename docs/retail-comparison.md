@@ -121,3 +121,34 @@ The fighters start at the same simulation positions in both
 Each item above should be replaced with behaviour taken from the game (the
 decompilation's notes, or values read live through the hook), then checked
 against a retail capture of the same frame.
+
+## The retail fight camera, measured
+
+`OMK4_CAM_OUT` (or `record_original_traces.py --cam-trace`) writes the fight
+camera node every logic step: the packed index at `0x00528A90` (mk4decomp's
+`g_camRecIdx` `0x0052AB10`; this part of the CD build's `.data` sits `0x2080`
+lower), node `+0x54..+0x5C` position and `+0x60..+0x68` rotation, 16.16, in
+MK4 axes (x right, y down, z into the screen). Recorded on 17 December 2026:
+
+| Run | What the camera does |
+| --- | --- |
+| Arcade, `well_geo.geo` | Frame 825: (0, −1.5, −53.77). z gains 0.03/frame² to a cap of 1.0/frame (frames 855–875), then brakes inside −18 to a floor of 0.08/frame: −14.26 (880), −10.82 (885), −8.68 (890), −7.83 (895), −7.43 (900), −7.03 (905), and stops at −6.945. Rotation stays 0. |
+| Versus, `elder_ge.geo` | Frame 1275: (−7, −1.5, 0) with yaw π/2. Holds 22 frames, then orbits radius 7 round the centre: yaw 1.33 (1310), 0.61 (1325), 0.16 (1340), 0 by 1356, ending at (0, −1.5, −7). |
+| Both fighters walking right, `elder_ge.geo` | The camera keeps yaw 0 and only translates in x. It starts once the midpoint is about 1.6 units off-centre, follows at up to about 0.05/frame, and stops 1.63 behind the midpoint (midpoint 9.083, camera 7.456). Height stays −1.5 and distance about 7.0. |
+
+With fighters at x = ±1.3 the separation rule (mk4decomp
+`CameraAimSplineDriver`: clamp(sep × 1.7625, 7.05, 10.5)) never pulls back, so
+the camera stays at 7.0 throughout these runs.
+
+OpenMK4 now follows these numbers (`update_fight_camera`, `step_cam_intro`
+in `src/game/omk4_sim.c`): level gaze at 1.5, no yaw, a 1.6-unit pan dead zone
+at 0.05/frame, the separation pull-back, the Well approach and the Elder Gods
+quarter orbit as recorded. The Tower (tomb, prison, forest, snake) and Sky
+(wind) intros follow mk4decomp's start points and timings but use smoothstep
+paths, because their spline tables (`0x4E3A60`, `0x4E3AE0`, `0x4E3B38`) are
+not yet reproduced. The projection is retail's: focal lengths 819.2 × 960 px
+at 640×480 (`ProjectVertex`, mk4decomp `src/engine/project_vertex.c`), so a
+4:3 frame uses P[0][0] = 2.56 and P[1][1] = 4.0; Enhanced 16:9 keeps the same
+camera, vertical framing and proportions and widens the view
+(P[0][0] = 2.56 × (4/3) / aspect). Fighters render at 1/256 world unit per
+`.GEO` unit, as `RenderSceneNode` does.

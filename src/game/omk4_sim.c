@@ -208,6 +208,224 @@ static void reset_fighter_for_round(Omk4SimState *sim, int32_t slot)
     }
 }
 
+
+/* ---- Retail fight camera ----
+ * Measured from the 1998 CD MK4.EXE: the fight camera node (packed index at
+ * 0x00528A90, mk4decomp g_camRecIdx) recorded every logic step with
+ * tools/record_original_traces.py --cam-trace (docs/retail-comparison.md).
+ * The sim keeps the camera in GL axes (x right, y up, z toward the viewer);
+ * MK4's own axes are x right, y down, z into the screen.
+ *  - The camera never yaws during a fight: it translates and looks straight
+ *    ahead, level, from 1.5 units above the floor.
+ *  - It settles 7.0 units in front of the fighters (6.945 after the Well
+ *    fly-in, which ends on a 0.08/frame step) and only pulls back when they
+ *    separate (mk4decomp CameraAimSplineDriver: clamp(sep * 1.7625, 7.05, 10.5)).
+ *  - It pans only when the fighters' midpoint leaves a 1.6-unit dead zone,
+ *    at up to 0.05 units/frame (fit to a recorded walk across the Elder Gods
+ *    arena: rms error 0.10 units over 520 frames).
+ *  - Round starts fly in per stage (mk4decomp arena_intro_band.c). */
+enum {
+    OMK4_CAM_INTRO_NONE = 0,
+    OMK4_CAM_INTRO_APPROACH = 1, /* well: out of the back tunnel */
+    OMK4_CAM_INTRO_TOWER = 2,    /* tomb, prison, forest, snake: drop from above */
+    OMK4_CAM_INTRO_SKY = 3,      /* wind: swing round from behind the fighters */
+    OMK4_CAM_INTRO_SPIN = 4      /* elder, lair, ice pit, shaolin, skull: quarter orbit */
+};
+
+#define OMK4_CAM_HEIGHT        98304   /* 1.5 */
+#define OMK4_CAM_DIST_SETTLED  458752  /* 7.0 */
+#define OMK4_CAM_DIST_MIN      454033  /* 6.928: mk4decomp keeps d^2 >= 48 (0x300000) */
+#define OMK4_CAM_DIST_MAX      688128  /* 10.5 (0xA8000) */
+#define OMK4_CAM_DIST_K        115507  /* 1.7625 (0x1C333) */
+#define OMK4_CAM_PAN_DEAD      104858  /* 1.6 */
+#define OMK4_CAM_PAN_STEP      3277    /* 0.05 per frame */
+#define OMK4_FP_PI             205887
+#define OMK4_FP_HALF_PI        102944
+
+static int32_t fp_mul(int32_t a, int32_t b)
+{
+    return (int32_t)(((int64_t)a * (int64_t)b) >> 16);
+}
+
+/* Deterministic 16.16 sine (radians): odd 7th-order Taylor on [-pi/2, pi/2]. */
+static int32_t fp_sin(int32_t a)
+{
+    const int32_t two_pi = 2 * OMK4_FP_PI;
+    while (a > OMK4_FP_PI) a -= two_pi;
+    while (a < -OMK4_FP_PI) a += two_pi;
+    if (a > OMK4_FP_HALF_PI) a = OMK4_FP_PI - a;
+    if (a < -OMK4_FP_HALF_PI) a = -OMK4_FP_PI - a;
+    int64_t x = a;
+    int64_t x2 = (x * x) >> 16;
+    int64_t x3 = (x2 * x) >> 16;
+    int64_t x5 = (x3 * x2) >> 16;
+    int64_t x7 = (x5 * x2) >> 16;
+    return (int32_t)(x - x3 / 6 + x5 / 120 - x7 / 5040);
+}
+
+static int32_t fp_cos(int32_t a) { return fp_sin(a + OMK4_FP_HALF_PI); }
+
+/* Smoothstep 3t^2 - 2t^3 on a 16.16 t in [0, 1]. */
+static int32_t fp_smooth(int32_t t)
+{
+    if (t <= 0) return 0;
+    if (t >= OMK4_FP_ONE) return OMK4_FP_ONE;
+    int32_t t2 = fp_mul(t, t);
+    return 3 * t2 - 2 * fp_mul(t2, t);
+}
+
+static int32_t stage_cam_intro(int32_t stage)
+{
+    switch (stage) {
+    case OMK4_STAGE_WELL_OF_SOULS: return OMK4_CAM_INTRO_APPROACH;
+    case OMK4_STAGE_TOMB:
+    case OMK4_STAGE_PRISON:
+    case OMK4_STAGE_LIVING_FOREST:
+    case OMK4_STAGE_SNAKE_LAIR:    return OMK4_CAM_INTRO_TOWER;
+    case OMK4_STAGE_WIND_WORLD:    return OMK4_CAM_INTRO_SKY;
+    default:                       return OMK4_CAM_INTRO_SPIN;
+    }
+}
+
+/* Place the camera on a circle of radius 7 round the arena centre, at
+ * MK4 yaw a (0 = in front of the fighters, pi/2 = on P1's side), looking at
+ * the centre: MK4 pos (-7 sin a, -1.5, -7 cos a). */
+static void cam_set_orbit(Omk4SimState *sim, int32_t a)
+{
+    sim->cam_x = -fp_mul(OMK4_CAM_DIST_SETTLED, fp_sin(a));
+    sim->cam_y = OMK4_CAM_HEIGHT;
+    sim->cam_z = fp_mul(OMK4_CAM_DIST_SETTLED, fp_cos(a));
+    sim->cam_target_x = 0;
+    sim->cam_target_y = OMK4_CAM_HEIGHT;
+    sim->cam_target_z = 0;
+}
+
+static void cam_look_ahead(Omk4SimState *sim)
+{
+    sim->cam_target_x = sim->cam_x;
+    sim->cam_target_y = sim->cam_y;
+    sim->cam_target_z = sim->cam_z - OMK4_CAM_DIST_SETTLED;
+}
+
+static void start_cam_intro(Omk4SimState *sim)
+{
+    sim->cam_intro = stage_cam_intro(sim->selected_stage);
+    sim->cam_intro_t = 0;
+    sim->cam_intro_v = 0;
+    sim->cam_intro_a = 0;
+    switch (sim->cam_intro) {
+    case OMK4_CAM_INTRO_APPROACH:
+        /* Retail frame 825: MK4 (0, -1.5, -53.77). */
+        sim->cam_x = 0;
+        sim->cam_y = OMK4_CAM_HEIGHT;
+        sim->cam_z = 3523871; /* 53.77 */
+        cam_look_ahead(sim);
+        break;
+    case OMK4_CAM_INTRO_TOWER:
+        /* mk4decomp ArenaIntro_Tower: MK4 (0, -11, -1), pitched to look down. */
+        sim->cam_x = 0;
+        sim->cam_y = 11 * OMK4_FP_ONE;
+        sim->cam_z = OMK4_FP_ONE;
+        sim->cam_target_x = 0;
+        sim->cam_target_y = 0;
+        sim->cam_target_z = 0;
+        break;
+    case OMK4_CAM_INTRO_SKY:
+        sim->cam_intro_a = OMK4_FP_PI; /* MK4 (0, -1.5, +7): behind the fighters */
+        cam_set_orbit(sim, sim->cam_intro_a);
+        break;
+    case OMK4_CAM_INTRO_SPIN:
+    default:
+        sim->cam_intro = OMK4_CAM_INTRO_SPIN;
+        sim->cam_intro_a = OMK4_FP_HALF_PI; /* retail: MK4 (-7, -1.5, 0), yaw pi/2 */
+        sim->cam_intro_v = 655;             /* 0.01 rad (0x28F) */
+        cam_set_orbit(sim, sim->cam_intro_a);
+        break;
+    }
+}
+
+static void finish_cam_intro(Omk4SimState *sim)
+{
+    sim->cam_intro = OMK4_CAM_INTRO_NONE;
+    sim->cam_y = OMK4_CAM_HEIGHT;
+    cam_look_ahead(sim);
+}
+
+/* One logic step of the round-start fly-in. */
+static void step_cam_intro(Omk4SimState *sim)
+{
+    int32_t t = ++sim->cam_intro_t;
+    switch (sim->cam_intro) {
+    case OMK4_CAM_INTRO_APPROACH:
+        /* Recorded: +0.03/frame^2 up to 1.0/frame, braking -0.052/frame^2
+         * (floor 0.08/frame) inside 18 units, stopping at 7.0 or nearer
+         * (retail lands on 6.945). */
+        if (sim->cam_z > 18 * OMK4_FP_ONE) {
+            sim->cam_intro_v += 1966;                  /* 0.03 */
+            if (sim->cam_intro_v > OMK4_FP_ONE) sim->cam_intro_v = OMK4_FP_ONE;
+        } else {
+            sim->cam_intro_v -= 3408;                  /* 0.052 */
+            if (sim->cam_intro_v < 5243) sim->cam_intro_v = 5243; /* 0.08 */
+        }
+        sim->cam_z -= sim->cam_intro_v;
+        cam_look_ahead(sim);
+        if (sim->cam_z <= OMK4_CAM_DIST_SETTLED) finish_cam_intro(sim);
+        break;
+    case OMK4_CAM_INTRO_SPIN:
+        /* Recorded on Elder Gods: hold 22 frames at yaw pi/2, then the yaw
+         * step grows x1.08 (to 0.06) until yaw < pi/4 and shrinks x0.92
+         * (to 0.009) after; lands at yaw 0 about 80 frames in. */
+        if (t > 22) {
+            if (sim->cam_intro_a > OMK4_FP_HALF_PI / 2) {
+                sim->cam_intro_v = fp_mul(sim->cam_intro_v, 70779);  /* 1.08 */
+                if (sim->cam_intro_v > 3932) sim->cam_intro_v = 3932; /* 0.06 */
+            } else {
+                sim->cam_intro_v = fp_mul(sim->cam_intro_v, 60293);  /* 0.92 */
+                if (sim->cam_intro_v < 590) sim->cam_intro_v = 590;   /* 0.009 */
+            }
+            sim->cam_intro_a -= sim->cam_intro_v;
+            if (sim->cam_intro_a <= 0) {
+                sim->cam_intro_a = 0;
+                cam_set_orbit(sim, 0);
+                finish_cam_intro(sim);
+                break;
+            }
+        }
+        cam_set_orbit(sim, sim->cam_intro_a);
+        break;
+    case OMK4_CAM_INTRO_SKY: {
+        /* mk4decomp ArenaIntro_Sky: hold 8 frames behind the fighters, then a
+         * 100-frame S-curve to the front. Modelled as a smoothstep half orbit
+         * (the decomp's ease tables 0x4E3AE0/0x4E3B38 are not reproduced). */
+        if (t > 8) {
+            int32_t u = fp_smooth(((t - 8) * OMK4_FP_ONE) / 100);
+            sim->cam_intro_a = OMK4_FP_PI - fp_mul(OMK4_FP_PI, u);
+        }
+        cam_set_orbit(sim, sim->cam_intro_a);
+        if (t >= 108) finish_cam_intro(sim);
+        break;
+    }
+    case OMK4_CAM_INTRO_TOWER: {
+        /* mk4decomp ArenaIntro_Tower: hold 16 frames high above the arena,
+         * then descend along a spline at ~0.085/frame to the fight position.
+         * Modelled as a 110-frame smoothstep from MK4 (0,-11,-1) looking down
+         * to (0,-1.5,-7) looking level (spline 0x4E3A60 not reproduced). */
+        if (t > 16) {
+            int32_t u = fp_smooth(((t - 16) * OMK4_FP_ONE) / 110);
+            sim->cam_y = 11 * OMK4_FP_ONE + fp_mul(OMK4_CAM_HEIGHT - 11 * OMK4_FP_ONE, u);
+            sim->cam_z = OMK4_FP_ONE + fp_mul(OMK4_CAM_DIST_SETTLED - OMK4_FP_ONE, u);
+            sim->cam_target_y = fp_mul(OMK4_CAM_HEIGHT, u);
+            sim->cam_target_z = 0;
+        }
+        if (t >= 126) finish_cam_intro(sim);
+        break;
+    }
+    default:
+        finish_cam_intro(sim);
+        break;
+    }
+}
+
 static void spawn_stage_props(Omk4SimState *sim)
 {
     memset(sim->props, 0, sizeof(sim->props));
@@ -246,15 +464,10 @@ static void setup_round(Omk4SimState *sim, int32_t round_num)
     reset_fighter_for_round(sim, 0);
     reset_fighter_for_round(sim, 1);
 
-    /* Camera centered on arena at start of round */
-    sim->cam_x = 0;
-    sim->cam_y = 95000;
-    sim->cam_z = 290000;
-    sim->cam_target_x = 0;
-    sim->cam_target_y = 60000;
-    sim->cam_target_z = 0;
+    /* Retail round-start camera fly-in (per stage) */
     sim->cam_shake_frames = 0;
     sim->cam_shake_mag = 0;
+    start_cam_intro(sim);
 
     sim->desired_cd_track = stage_cd_track(sim->selected_stage);
     set_banner(sim, 1, 50); /* ROUND N */
@@ -1559,20 +1772,22 @@ static void update_fight_camera(Omk4SimState *sim)
     const Omk4FighterSim *p1 = &sim->fighters[0];
     const Omk4FighterSim *p2 = &sim->fighters[1];
 
-    int32_t mid_x = (p1->x + p2->x) / 2;
-    int32_t mid_y = 62000 + ((p1->y > p2->y ? p1->y : p2->y) / 3);
-    int32_t mid_z = (p1->z + p2->z) / 2;
-    int32_t sep_x = i32_abs(p2->x - p1->x);
+    if (sim->cam_shake_frames > 0) {
+        sim->cam_shake_frames--;
+    }
+    if (sim->cam_intro != OMK4_CAM_INTRO_NONE) {
+        step_cam_intro(sim);
+        return;
+    }
 
-    int32_t want_z = i32_clamp(210000 + (sep_x * 3) / 4, 215000, 390000);
-    int32_t want_y = 92000 + (sep_x / 10);
+    int32_t mid_x = (p1->x + p2->x) / 2;
+    int32_t mid_z = (p1->z + p2->z) / 2;
+    int32_t sep = i32_abs(p2->x - p1->x) + i32_abs(p2->z - p1->z) / 2;
+    int32_t want_dist = i32_clamp(fp_mul(sep, OMK4_CAM_DIST_K), OMK4_CAM_DIST_MIN, OMK4_CAM_DIST_MAX);
 
     if (sim->fight_phase == OMK4_FIGHT_FATALITY_EXEC) {
         int32_t vic = (sim->winner_slot == 0) ? 1 : 0;
-        mid_x = (p1->x + p2->x) / 2;
-        mid_y = 64000;
-        want_z = 195000;
-        want_y = 84000;
+        want_dist = OMK4_CAM_DIST_MIN;
         if (sim->sky_darken_fp < 54000) {
             sim->sky_darken_fp += 2200;
         }
@@ -1582,18 +1797,32 @@ static void update_fight_camera(Omk4SimState *sim)
         }
     }
 
-    /* Smooth deterministic 1/8 exponential follow */
-    sim->cam_target_x += (mid_x - sim->cam_target_x) / 6;
-    sim->cam_target_y += (mid_y - sim->cam_target_y) / 6;
-    sim->cam_target_z += (mid_z - sim->cam_target_z) / 6;
-
-    sim->cam_x += (mid_x - sim->cam_x) / 6;
-    sim->cam_y += (want_y - sim->cam_y) / 6;
-    sim->cam_z += (want_z - sim->cam_z) / 6;
-
-    if (sim->cam_shake_frames > 0) {
-        sim->cam_shake_frames--;
+    /* Pan only outside the dead zone, at most 0.05 units/frame. */
+    int32_t err = mid_x - sim->cam_x;
+    int32_t step = 0;
+    if (err > OMK4_CAM_PAN_DEAD) {
+        step = (err - OMK4_CAM_PAN_DEAD) / 2;
+        if (step > OMK4_CAM_PAN_STEP) step = OMK4_CAM_PAN_STEP;
+    } else if (err < -OMK4_CAM_PAN_DEAD) {
+        step = (err + OMK4_CAM_PAN_DEAD) / 2;
+        if (step < -OMK4_CAM_PAN_STEP) step = -OMK4_CAM_PAN_STEP;
     }
+    sim->cam_x += step;
+
+    /* Pull back / come in at 0.05 units/frame when the wanted distance moves
+     * more than 0.1 away from the current one. */
+    int32_t dist = sim->cam_z - mid_z;
+    int32_t ddist = want_dist - dist;
+    if (ddist > 6554 || ddist < -6554) {
+        dist += (ddist > 0) ? OMK4_CAM_PAN_STEP : -OMK4_CAM_PAN_STEP;
+    } else if (dist < OMK4_CAM_DIST_MIN) {
+        dist = OMK4_CAM_DIST_MIN;
+    }
+    sim->cam_z = mid_z + dist;
+    sim->cam_y = OMK4_CAM_HEIGHT;
+    sim->cam_target_x = sim->cam_x;
+    sim->cam_target_y = OMK4_CAM_HEIGHT;
+    sim->cam_target_z = mid_z;
 }
 
 /* ---- Fight Screen Tick ---- */
@@ -2532,6 +2761,10 @@ uint64_t omk4_sim_hash(const Omk4SimState *sim)
     h = hash_u32(h, (uint32_t)sim->cam_x);
     h = hash_u32(h, (uint32_t)sim->cam_y);
     h = hash_u32(h, (uint32_t)sim->cam_z);
+    h = hash_u32(h, (uint32_t)sim->cam_intro);
+    h = hash_u32(h, (uint32_t)sim->cam_intro_t);
+    h = hash_u32(h, (uint32_t)sim->cam_intro_v);
+    h = hash_u32(h, (uint32_t)sim->cam_intro_a);
     return h;
 }
 

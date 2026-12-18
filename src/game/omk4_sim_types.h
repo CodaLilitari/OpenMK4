@@ -388,6 +388,11 @@ typedef struct Omk4SimState {
     int32_t  cam_target_x, cam_target_y, cam_target_z;
     int32_t  cam_shake_frames;
     int32_t  cam_shake_mag;
+    /* Retail round-start fly-in (0 = done/none, else Omk4CamIntro) */
+    int32_t  cam_intro;
+    int32_t  cam_intro_t;      /* frames since the round started */
+    int32_t  cam_intro_v;      /* 16.16 speed (units or radians per frame) */
+    int32_t  cam_intro_a;      /* 16.16 orbit angle (radians) */
 
     /* Options & UI sync */
     Omk4SimOptions options;

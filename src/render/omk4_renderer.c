@@ -824,6 +824,10 @@ void omk4_camera_compute_matrices(const Omk4Camera3D *cam,
 
     omk4_mat4_look_at(out_view, eye, target, c.up);
     omk4_mat4_perspective(out_proj, vfov_rad, aspect, c.near_plane, c.far_plane);
+    if (c.proj_yy > 0.0f && c.proj_xx_4x3 > 0.0f) {
+        out_proj[0] = c.proj_xx_4x3 * (4.0f / 3.0f) / aspect;
+        out_proj[5] = c.proj_yy;
+    }
 }
 
 /* ---------------------------------------------------------------------------

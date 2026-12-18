@@ -103,6 +103,14 @@ typedef struct Omk4Camera3D {
     bool  use_arena_bounds;/* Clamp Hor+ widescreen pan/FOV inside arena walls */
     float arena_min_x;
     float arena_max_x;
+    /* Retail MK4 projection (0 = use vfov_deg). MK4.EXE's ProjectVertex uses
+     * fixed focal lengths of 819.2 x 960 px at 640x480 (non-square), i.e.
+     * P[0][0] = 2.56 and P[1][1] = 4.0 for a 4:3 frame. proj_xx_4x3 is
+     * P[0][0] for a 4:3 frame; wider frames keep the vertical framing and the
+     * retail horizontal proportions and simply see more (P[0][0] scaled by
+     * (4/3) / aspect). */
+    float proj_xx_4x3;
+    float proj_yy;
 } Omk4Camera3D;
 
 typedef struct Omk4PointLight {
