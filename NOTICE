@@ -4,7 +4,8 @@ Copyright 2026 Andrei Kiralv
 OpenMK4 is developed by Andrei Kiralv with AI collaborators, credited by name:
 
   Red (Claude, by Anthropic): game plan, prior-art survey, repository setup and
-  documentation
+  documentation; the port of the game's own fight code (src/port/) and the lab
+  that compares it with MK4.EXE (tools/port/)
   Muse Code (muse-wonder-full-1.0, by Meta): Phase 0 survey (CD and GOG
   hashes, data/known-files.json, docs/binary-notes.md, tools/mk4_inspect.py);
   Phase 1-2 M1-M3 & M5 scaffold: CD-build disassembly, symbols/mk4_cd.csv via

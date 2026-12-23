@@ -35,6 +35,12 @@ Notes and open items:
   throughout live round-1 combat in this build; live memory diffing pinned the
   actual 16.16 health scalars to `0x0053865C` (P1) and `0x00535EAC` (P2)
   instead.
+- **The two move columns are swapped.** The process at `0x00535FB8` is fighter
+  1's and the one at `0x00535FBC` fighter 2's: at frame 1000 of the `arcade`
+  fight, the first has `0x0014893C` in its AR6 (`+0x2C`), the object that
+  `0x005360D8` points to, and the second `0x0014895D`, that of `0x005360DC`. So
+  `p1_move_fn` is what fighter 2 is doing, and the other way round. The columns
+  stay as they are, because the recorded traces and their hashes have them so.
 - **Move handler VA (`+0x08` on `0x00535FBC`/`0x00535FB8`)**: confirmed to
   change across stances, movement, attacks and hitstun (10–17 distinct CD
   `.text` addresses per fighter per round); exact per-address move names are
@@ -49,6 +55,10 @@ python3 -B tools/record_original_traces.py \
     --out-dir E:\OpenMK4-work\traces \
     --scenario all
 ```
+
+The lab of `tools/port` ([port.md](port.md#how-it-is-checked)) plays the same two
+scenarios on Linux, without Windows, to the same traces, line ends apart:
+`python3 -B tools/port check GAME --work FOLDER` starts with that.
 
 `tools/record_original_traces.py` checks `MK4.EXE`'s SHA-256 read-only before
 launch, sets `OMK4_CD_CUE`, `OMK4_TRACE_OUT`, `OMK4_INPUT_SCRIPT` and

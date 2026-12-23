@@ -1,0 +1,233 @@
+"""Checks the port, src/port, against MK4.EXE (docs/port.md has the method, and what to do when something differs).
+
+Builds the lab, which runs the 1998 game inside a 32-bit Linux process, and then
+
+  1. plays the two fights of docs/traces.md, with the original's code and with the port in its place. Every frame has to
+     be as it was recorded on Windows;
+  2. plays them again with both versions of every routine, and compares what each call did. On the way it makes trial calls
+     of routines that a fight seldom needs;
+  3. lets the fighters begin each of their moves, some with a weapon, and play on for a second with random buttons, once with
+     the original and once with the port. The game's memory has to end up the same. Then the calls within those moves are
+     compared, too.
+
+GAME is a folder with MK4.EXE and FILESYS.DAT of the 1998 CD: its DATA folder, or an installed game. It is only read.
+Needs gcc and g++ that can build 32-bit programs (g++-multilib on Debian and Ubuntu) and Python's capstone.
+
+SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
+"""
+
+import argparse
+import collections
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+PORT, LAB = ROOT / "src" / "port", ROOT / "tools" / "port" / "lab"
+sys.path.insert(0, str(ROOT / "tools"))
+from record_original_traces import SCENARIOS                                # the keys of both fights
+
+RECORDED = {"arcade": "bf5ff83130e25c4909c8269de9b807b82769d0fc3eb84d453254c9f50aafe7fc",
+            "versus": "08ed60cb7a4e948ca27bf92ed328b3853a012c94dc1783fbe65ca4c426f548fd"}
+
+# 32 bits, because the game's pointers are addresses. No optimisation that would make a crash hard to read.
+FLAGS = ["-m32", "-fno-pie", "-O1", "-g", "-Wall", "-Wextra", "-Wshadow"]
+C_FLAGS = [*FLAGS, "-std=gnu11", "-Wstrict-prototypes", "-Wmissing-prototypes", "-Wno-pointer-to-int-cast"]
+CXX_FLAGS = [*FLAGS, "-std=c++20", "-Wpedantic", "-Wno-missing-braces", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
+# MK4.EXE wants the addresses from 0x400000 on, where Linux would put the lab itself.
+LINK_FLAGS = ["-m32", "-no-pie", "-Wl,-Ttext-segment=0x60000000", "-Wl,-z,noexecstack"]
+
+
+def ported():
+    """The addresses of the port's routines: {address: file:line}."""
+    found = {}
+    for path in sorted(PORT.glob("*.cpp")):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if m := re.match(r"PORT\(([0-9A-Fa-f]{8})\)", line):
+                address = int(m[1], 16)
+                if address in found:
+                    raise SystemExit(f"{path.name}:{n}: 0x{address:08X} is already in {found[address]}")
+                found[address] = f"{path.name}:{n}"
+    return found
+
+
+def build(sources, program, folder):
+    """Compiles what has changed, and links it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    headers = max(p.stat().st_mtime for p in [*PORT.glob("*.h"), *LAB.glob("*.h"), Path(__file__)])
+    c, cxx = shlex.split(os.environ.get("CC", "gcc")), shlex.split(os.environ.get("CXX", "g++"))
+    more = shlex.split(os.environ.get("CFLAGS", ""))
+
+    def compile_one(source):
+        o = folder / f"{source.parent.name}-{source.stem}.o"
+        if not o.exists() or o.stat().st_mtime < max(source.stat().st_mtime, headers):
+            compiler = [*c, *C_FLAGS] if source.suffix == ".c" else [*cxx, *CXX_FLAGS]
+            subprocess.run([*compiler, *more, "-c", str(source), "-o", str(o)], check=True)
+        return str(o)
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        objects = list(pool.map(compile_one, sources))
+    subprocess.run([*cxx, *LINK_FLAGS, "-o", str(program), *objects, "-lm"], check=True)
+    return program
+
+
+def build_lab(program, folder):
+    return build([*sorted(LAB.glob("*.c")), LAB / "port.cpp", *sorted(PORT.glob("*.cpp"))], program, folder)
+
+
+class Lab:
+    def __init__(self, game, work):
+        work = work.resolve()
+        if work == ROOT or ROOT in work.parents:
+            raise SystemExit("choose --work outside the checkout: what the lab writes is made from the game")
+        self.game, self.work, self.facts = game, work, work / "facts"
+        self.program = build_lab(work / "lab", work / "build")
+        # What is known about the game's routines only changes with the analysis, or if a routine is new to it.
+        import analyse
+        mark = hashlib.sha256(Path(analyse.__file__).read_bytes() + repr(sorted(ported())).encode()).hexdigest()
+        done = self.facts / "made-by.txt"
+        if not done.exists() or done.read_text() != mark:
+            print("Reading MK4.EXE", flush=True)
+            analyse.write_facts(game / "MK4.EXE", self.facts, ported())
+            done.write_text(mark)
+
+    def command(self, fight, *options):
+        keys = SCENARIOS[fight]
+        return [str(self.program), "--game", str(self.game), "--facts", str(self.facts), "--keys", str(keys["script"]),
+                "--stop", str(keys["stop_frame"]), *map(str, options)]
+
+    def play(self, fight, *options):
+        result = subprocess.run(self.command(fight, *options), capture_output=True, text=True)
+        if result.returncode:
+            raise SystemExit(f"{shlex.join(self.command(fight, *options))}\nended with {result.returncode}: {result.stderr[-2000:]}")
+        return result.stdout
+
+    def play_all(self, runs):
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            return list(pool.map(lambda run: self.play(*run), runs))
+
+
+def check_fights(lab):
+    ok = True
+    for name, option in ("the original", []), ("the port", ["--port"]):
+        for fight, recorded in RECORDED.items():
+            trace = lab.work / f"{fight}.tsv"
+            lab.play(fight, *option, "--trace", trace)
+            same = hashlib.sha256(trace.read_bytes().replace(b"\n", b"\r\n")).hexdigest() == recorded
+            print(f"{fight} fight with {name}: {'as recorded on Windows' if same else 'NOT as recorded, see ' + str(trace)}", flush=True)
+            ok &= same
+    return ok
+
+
+def add_up(reports):
+    """{routine: [where it is, calls compared, different, given up, the first difference]}"""
+    totals = {}
+    for report in reports:
+        for line in report.read_text().splitlines():
+            address, where, *counts, note = line.split("\t")
+            total = totals.setdefault(address, [where, 0, 0, 0, ""])
+            for n, count in enumerate(counts, 1):
+                total[n] += int(count)
+            total[4] = total[4] or note
+    return totals
+
+
+def print_totals(totals, what):
+    different = {address: total for address, total in totals.items() if total[2]}
+    for address, (where, compared, wrong, _, note) in list(different.items())[:40]:
+        print(f"  {address} {where}: {wrong} of {compared} calls differ, first: {note}")
+    print(f"{what}: {sum(t[1] for t in totals.values()):,} calls to {sum(1 for t in totals.values() if t[1]):,} routines compared, "
+          f"{len(different)} routines differ", flush=True)
+    return not different
+
+
+def compare_calls(lab, seeds, trials, more):
+    """One run for each seed: the reports, and what none of them has reached, as {(routine, stretch of code)}."""
+    reports = [lab.work / f"calls-{seed}.tsv" for seed in seeds]
+    unseen = [lab.work / f"unseen-{seed}.tsv" for seed in seeds]
+    lab.play_all([(("arcade", "versus")[n % 2], "--check", r, "--trials", trials, "--unseen", u, "--seed", seed, *more)
+                  for n, (r, u, seed) in enumerate(zip(reports, unseen, seeds))])
+    left = [{(line.split("\t")[0], block) for line in path.read_text().splitlines() for block in line.split("\t")[3].split()} for path in unseen]
+    return reports, set.intersection(*left)
+
+
+def check_calls(lab, seeds, trials, more):
+    reports, left = compare_calls(lab, seeds, trials, more)
+    if left:                                        # once more, only for those with something left
+        only = ["--only", ",".join(sorted({address for address, _ in left}))]
+        again, still_left = compare_calls(lab, [seed + 1000 for seed in seeds], trials, only)
+        reports += again
+        left &= still_left
+    totals = add_up(reports)
+    same = print_totals(totals, "Call by call")
+    if missing := [address for address, total in totals.items() if not total[1]]:
+        print(f"  {len(missing)} never compared: {' '.join(missing[:24])}{' ...' if len(missing) > 24 else ''}")
+    lengths = {}
+    for line in (lab.facts / "routines.txt").read_text().splitlines():
+        address, blocks, *_ = line.split()
+        if address in totals:
+            numbers = line.split()[7:7 + 2 * int(blocks)]
+            lengths.update(((address, b), int(n, 16)) for b, n in zip(numbers, numbers[int(blocks):]))
+    whole, missed = sum(lengths.values()), sum(lengths[b] for b in left)
+    print(f"  {whole - missed:,} of the originals' {whole:,} instructions ran in a comparison ({1 - missed / whole:.1%}); "
+          f"the others are in {lab.work / 'unseen.txt'}", flush=True)
+    by_routine = collections.defaultdict(list)
+    for address, block in sorted(left):
+        by_routine[address].append(f"{block}+{lengths[address, block]}")
+    (lab.work / "unseen.txt").write_text("".join(f"{a} {totals[a][0]}: {' '.join(blocks)}\n" for a, blocks in by_routine.items()))
+    return same
+
+
+def check_moves(lab, seeds, frames, more):
+    same, made = True, 0
+    options = ["--moves", frames, "--rounds", 60]           # in each of the 8 or 10 pauses of a fight: every move at least once
+    paths = [(seed, ("arcade", "versus")[n % 2], way, lab.work / f"moves-{seed}-{way or 'original'}.tsv")
+             for n, seed in enumerate(seeds) for way in ("", "port")]
+    lab.play_all([(fight, *options, "--seed", seed, "--sums", path, *([f"--{way}", *more] if way else [])) for seed, fight, way, path in paths])
+    for (seed, fight, _, original), (*_, port) in zip(paths[::2], paths[1::2]):
+        sums, ours = original.read_text().splitlines(), port.read_text().splitlines()
+        made += len(sums)
+        for n, (a, b) in enumerate(zip(sums, ours), 1):
+            if a != b:
+                print(f"  {fight}, seed {seed}: move {n} ends otherwise with the port ({a.split()[2]} {a.split()[3]})")
+                same = False
+                break
+        same &= len(sums) == len(ours)
+    print(f"Moves: {made:,} of {frames} frames each{', all with the same end' if same else ''}", flush=True)
+    reports = [lab.work / f"move-calls-{seed}.tsv" for seed in seeds]
+    lab.play_all([(("arcade", "versus")[n % 2], "--moves", frames, "--rounds", 8, "--seed", seed, "--check", r, *more)
+                  for n, (seed, r) in enumerate(zip(seeds, reports))])
+    return print_totals(add_up(reports), "Call by call within such moves") and same
+
+
+def main(command, argv):
+    parser = argparse.ArgumentParser(prog=f"tools/port {command}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("game", type=Path)
+    parser.add_argument("--work", type=Path, required=True, help="folder outside the checkout for the build and the results")
+    if command == "lab":
+        parser.add_argument("fight", choices=RECORDED)
+        parser.add_argument("options", nargs=argparse.REMAINDER, help="the lab's own; without any it lists them")
+        args = parser.parse_args(argv)
+        lab = Lab(args.game, args.work)
+        return subprocess.run(lab.command(args.fight, *args.options) if args.options else [str(lab.program)]).returncode
+    parser.add_argument("--seeds", default="1,2,3,4", help="one run for each, which differ in their random numbers (1,2,3,4)")
+    parser.add_argument("--trials", type=int, default=600, help="rounds of trials every 50 frames of a fight (600)")
+    parser.add_argument("--moves", type=int, default=60, help="frames for each of the moves (60; 0: no moves)")
+    parser.add_argument("--only", help="only these routines or files of the port, such as 0046cd20,hits.cpp")
+    args = parser.parse_args(argv)
+    started = time.time()
+    seeds = [int(seed) for seed in args.seeds.split(",")]
+    more = ["--only", re.sub(r"\b(0x)?00(?=[0-9a-f]{6}\b)", "", args.only.lower())] if args.only else []
+    lab = Lab(args.game, args.work)
+    ok = check_fights(lab)
+    ok &= check_calls(lab, seeds, args.trials, more)
+    if args.moves:
+        ok &= check_moves(lab, seeds, args.moves, more)
+    print(f"{'Everything agrees' if ok else 'SOMETHING DIFFERS'} ({time.time() - started:.0f} s). Reports: {lab.work}")
+    return 0 if ok else 1

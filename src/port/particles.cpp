@@ -1,0 +1,246 @@
+/* Particles: a part drawn many times over, once for each of them. Sparks, drops and dust are made this way.
+ *
+ * All of them are on one chain at first. A part that needs some takes them from there and gives them back when it goes.
+ *
+ * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
+ */
+#include "game.h"
+
+enum { PARTICLES = 400, PARTICLE_WORDS = sizeof(struct particle) / 4 };
+#define PARTICLE(r)      EDIT(struct particle, r)
+#define spare_particles  GLOBAL(ref, 0x00535EA4u)
+
+/* ---- the chain of spare ones ------------------------------------------------------------------------ */
+
+#define FIRST_PARTICLE REF(0x00528AD8u)
+void particles_init(void) {
+    *EDIT(int32_t, scratch_a) = -PARTICLE_WORDS;
+    ref after = 0;
+    for (int i = PARTICLES - 1; i >= 0; i--) {
+        ref particle = FIRST_PARTICLE + (ref)i * PARTICLE_WORDS;
+        PARTICLE(particle)->next = after;
+        after = particle;
+    }
+    AR0 = FIRST_PARTICLE;
+    AR1 = scratch_a;
+    IR0 = (uint32_t)-PARTICLE_WORDS;
+    spare_particles = R0 = FIRST_PARTICLE;
+}
+
+/* Takes that many, or as many as there are: from AR0 to AR1, and R0 says how many. */
+static void particles_take(uint32_t wanted) {
+    uint32_t taken = 0;
+    ref particle = AR0 = spare_particles;
+    while (particle) {
+        AR1 = particle;
+        struct particle *p = PARTICLE(particle);
+        p->position = p->velocity = vector{0, 0, 0};
+        particle = p->next;
+        if (++taken == wanted) {
+            p->next = 0;
+            break;
+        }
+    }
+    if (taken) spare_particles = particle;
+    R0 = taken;
+    set_flag(ZERO, !taken);
+}
+
+/* Gives a part that many more. AR0 is the first of them, with zero set if there were none. */
+void part_add_particles(ref part, uint32_t wanted) {
+    uint32_t kept = AR1;
+    particles_take(wanted);
+    if (R0) {
+        PARTICLE(AR1)->next = PART(part)->particles;
+        PART(part)->particles = AR0;
+    }
+    AR1 = kept;
+    set_flag(ZERO, !AR0);
+}
+
+/* The PC version takes half as many, if it is more than two. */
+void part_add_half(ref part, uint32_t wanted) {
+    R0 = wanted;
+    if ((int32_t)R0 > 2) R0 = (uint32_t)((int32_t)R0 / 2);
+    part_add_particles(part, R0);
+}
+
+void part_free_particles(ref part) {
+    ref first = PART(part)->particles;
+    R0 = first;
+    if (!first) return;
+    ref last = first;
+    for (;;) {
+        ref next = PARTICLE(last)->next;
+        if (!next) break;
+        last = next;
+    }
+    PARTICLE(last)->next = spare_particles;
+    spare_particles = R0 = first;
+}
+
+/* ---- moving them ------------------------------------------------------------------------------------- */
+
+/* One frame for the particles of a part. They stand still while the game is paused. */
+void part_step_particles(ref part) {
+    if (paused_by) return;
+    R0 = PART(part)->particles;
+    while (R0) {
+        struct particle *p = PARTICLE(R0);
+        p->position.x += p->velocity.x;
+        p->position.y += p->velocity.y;
+        p->position.z += p->velocity.z;
+        R0 = p->next;
+    }
+}
+
+void particle_place(ref particle, ref at) {
+    PARTICLE(particle)->position = *VIEW(struct vector, at);
+    R0 = VIEW(uint32_t, at)[2];
+}
+
+void particle_throw(ref particle, ref velocity) {
+    PARTICLE(particle)->velocity = *VIEW(struct vector, velocity);
+    R0 = VIEW(uint32_t, velocity)[2];
+}
+
+/* A number from -limit up to limit. With no limit nothing is drawn. */
+static fixed somewhere(fixed limit) { return F0 = limit == 0.0_f ? limit : random_around(limit); }
+
+/* Puts each particle from AR0 on somewhere in a box around the middle of the part. */
+static void particles_scatter(ref box) {
+    const struct vector *limit = VIEW(struct vector, box);
+    R0 = AR0;
+    while (AR0) {
+        struct particle *p = PARTICLE(AR0);
+        p->position.x = somewhere(limit->x);
+        p->position.y = somewhere(limit->y);
+        p->position.z = somewhere(limit->z);
+        AR0 = R0 = p->next;
+    }
+}
+
+/* ---- bursts ------------------------------------------------------------------------------------------- */
+
+struct burst {                                     /* how a bunch of particles flies */
+    ref script;                                    /* of the part that is drawn */
+    uint32_t routine;                              /* of the process that looks after it */
+    uint32_t count;
+    struct vector box;                             /* where they begin, around the middle */
+    struct vector angles, angles_spread;           /* which way they go: this, give or take that */
+    struct vector speed, speed_spread;
+};
+
+/* Gives each particle from AR0 on a direction and a speed. */
+static void particles_burst(ref first, ref burst) {
+    const struct burst *b = VIEW(struct burst, burst);
+    ref speed = scratch_a, angles = scratch_b, facing = scratch_rotation;
+    R0 = first;
+    for (ref particle = first; particle;) {
+        struct vector *v = VECTOR(speed), *a = VECTOR(angles);
+        v->x = b->speed.x + somewhere(b->speed_spread.x);
+        v->y = b->speed.y + somewhere(b->speed_spread.y);
+        v->z = b->speed.z + somewhere(b->speed_spread.z);
+        a->x = angle_wrap_r0(b->angles.x + somewhere(b->angles_spread.x));
+        a->y = angle_wrap_r0(b->angles.y + somewhere(b->angles_spread.y));
+        a->z = angle_wrap_r0(b->angles.z + somewhere(b->angles_spread.z));
+        rotation_from_angles(facing, angles);
+        rotate(particle + offsetof(struct particle, velocity) / 4, facing, speed);
+        R0 = PARTICLE(particle)->next;
+        if (!R0) break;
+        particle = R0;
+    }
+}
+
+/* Where the process AR0 is to set off its bursts: at object AR4, or at the place AR4 points at. */
+static void process_place(ref process, ref place) {
+    EDIT(struct process, process)->place = *VIEW(struct vector, place);
+    R0 = VIEW(uint32_t, place)[2];
+}
+void process_place_at(ref process, ref object) {
+    process_place(process, object + offsetof(struct object, position) / 4);
+}
+void process_place_still(ref process) {
+    EDIT(struct process, process)->velocity = vector{0, 0, 0};
+    R0 = 0;
+}
+
+/* An object goes where the running process says, and as fast. */
+static void object_place_by_process(ref object) {
+    const struct process *self = VIEW(struct process, AR7);
+    OBJECT(object)->position = self->place;
+    OBJECT(object)->velocity = self->velocity;
+}
+
+/* An object full of particles, placed by the running process, and a process with the id in R4 that looks after it. */
+static void burst_begin(ref burst) {
+    struct pointers kept = POINTERS;
+    const struct burst *b = VIEW(struct burst, burst);
+    AR3 = burst;
+    if (object_from_script(b->script)) {
+        ref object = AR6;
+        OBJECT(object)->kind = R4;
+        object_place_by_process(object);
+        OBJECT(object)->light = effect_light;
+        AR2 = b->routine;
+        R2 = R4;
+        process_create(AR2);
+        if (FLAGS & CARRY) {
+            object_free_quietly(object);
+        } else {
+            object_show_world(object);
+            if (LEAVE) return;
+            ref part = AR0 = OBJECT(object)->parts;
+            PART(part)->flags |= 0x4000;
+            R1 = b->count;
+            if ((int32_t)R1 > 2) R1 = (uint32_t)((int32_t)R1 / 3);      /* a third, and of that a half */
+            never_busy();
+            R0 = R1;
+            if (R1) {
+                part_add_half(part, R1);
+                if (AR0) {
+                    ref first = AR0;
+                    particles_scatter(burst + offsetof(struct burst, box) / 4);
+                    particles_burst(first, burst);
+                }
+            }
+        }
+    }
+    if (LEAVE) return;
+    POINTERS = kept;
+}
+
+/* ---- where they stand in the game --------------------------------------------------------------------- */
+
+PORT(0049cd30) { particles_init(); }
+PORT(0049cdf0) { particles_take(R0); }
+PORT(0049cf60) { part_add_particles(AR0, R0); }
+PORT(0049d070) { part_add_half(AR0, R0); }
+PORT(0049d090) { part_free_particles(AR0); }
+PORT(0049d1f0) { part_step_particles(AR0); }
+PORT(0049d2c0) { particle_place(AR0, AR1); }
+PORT(0049d370) { particles_scatter(AR1); }
+PORT(0049d670) { particles_burst(AR0, AR1); }
+PORT(0049d8d0) { object_place_by_process(AR6); }
+PORT(0040a7e0) { process_place_at(AR0, AR4); }
+PORT(0040a870) { process_place(AR0, AR4); }
+PORT(0040a8b0) { process_place_still(AR0); }
+PORT(0049d930) { burst_begin(AR1); }
+
+/* A process that sets off bursts by the script in AR5. Each word has the burst and how many frames to wait after it. */
+PORT(0049db30) {
+    step_now();
+    for (;;) {
+        uint32_t word = R0 = *VIEW(uint32_t, AR5++);
+        if (!word) {
+            process_end_self();
+            return;
+        }
+        AR2 = R1 = (uint32_t)((int32_t)word >> 24);
+        AR1 = R0 = word & 0xFFFFFF;
+        if (AR1) burst_begin(AR1);
+        if (LEAVE) return;
+        if (AR2) break;
+    }
+    process_sleep(AR2, 0x0049DB30u, 1);
+}

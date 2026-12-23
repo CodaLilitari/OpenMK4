@@ -37,6 +37,7 @@ Every claim in `docs/` should point at something checkable: an address, a string
 ## Code
 
 - MK4.EXE was built with Microsoft Visual C++ 5.0 (per mk4decomp). Most functions use the standard `__cdecl` and `__stdcall` conventions, but some, in the software rasterizer and the fight state machine, pass arguments in registers. Hooks for those need assembly thunks.
+- The port of the fight code (`src/port/`) is C++20 and builds for 32 bits, because it works on the original's memory; everything else is C11. Before a change to it is committed, `python3 -B tools/port check` has to agree ([docs/port.md](docs/port.md)).
 - Python tools target Python 3.10+ and prefer the standard library; name any extra dependency at the top of the script.
 - Tools that read game files must be read-only.
 

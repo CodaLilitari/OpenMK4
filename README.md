@@ -5,9 +5,10 @@ OpenMK4 is a clean-room reverse-engineering and reimplementation project for **M
 **Can I play it yet?** **Yes.** All four phases (Phases 0–4) are implemented, verified, and packaged for **Windows (x64)**, **Linux (x64)**, and **macOS (Apple Silicon arm64)**:
 - **Prebuilt Releases**: Download the latest release for your OS from [GitHub Releases](https://github.com/CodaLilitari/OpenMK4/releases) — no copyrighted game files are bundled. Launch `openmk4` and use the built-in **Asset Setup GUI** (native OS folder/file picker, or drag-and-drop) to point at your own 1998 PC CD install, GOG install, or `.cue`/`.iso`/`.bin` disk image.
 - **Standalone 64-bit C11 engine (`openmk4`)**: runs natively on **Windows**, **Linux**, and **macOS** with SDL3, OpenGL 3.3 Core, built-in ISO-9660 + `.cue`/`.bin` asset importer, Classic 4:3 (320×240 software / 640×480 Glide + scanlines) and Enhanced 16:9 widescreen rendering up to **4K UHD + 200% SSAA**, hardware **MSAA (2×/4×/8×)** + **FXAA 3.11 HQ**, **16× Anisotropic Filtering**, **RGBA16F HDR Bloom**, **CAS sharpening**, smooth specular/rim lighting, **NVIDIA RTX** discrete-GPU + low-latency sync & live VRAM telemetry (`F7`), flexible 64-bit FNV-1a hash custom HD texture packs (zero missing textures), rebindable keyboard/mouse/gamepad controls, 32-voice ESF/ECM/CD-DA audio mixing (loose `.wav`/`.ogg` or direct Red Book `.cue`/`.bin`), deterministic 64-bit simulation with trace dump/replay, and controller-only UDP rollback netcode + relay.
+- **In the making: the game's own fight (`src/port/`)**. The engine's fight is still our own approximation. The port rewrites MK4.EXE's fight code in C++, routine by routine: so far 1,534 of them, a quarter of what came from the arcade game, each compared with the 1998 original call by call. Nothing you can play uses it yet ([port](docs/port.md)).
 - **Phase 2 Hook-and-Replace (`src/hook/dsound.dll`)**: **66 active C detours** (plus superseded `DeobfuscateConfig` core) running inside the unmodified 1998 CD `MK4.EXE` (SHA-256 `45791cdf…40f5`), retiring the legacy `ADVAPI32` HKLM→HKCU IAT shim in active mode, passing **108/108** `test_harness.exe` unit checks and matching both M6 Arcade (`bf5ff831…`) and 2P Versus (`08ed60cb…`) live fight traces byte-for-byte in shadow and active modes ([replacements](docs/replacements.md)).
 
-[Game plan](docs/game-plan.md) · [Developer handoff](docs/handoff.md) · [Binary notes](docs/binary-notes.md) · [File formats](docs/file-formats.md) · [Traces](docs/traces.md) · [Replacements](docs/replacements.md) · [Rules for contributors](AGENTS.md)
+[Game plan](docs/game-plan.md) · [Developer handoff](docs/handoff.md) · [Binary notes](docs/binary-notes.md) · [File formats](docs/file-formats.md) · [Traces](docs/traces.md) · [Replacements](docs/replacements.md) · [Port](docs/port.md) · [Rules for contributors](AGENTS.md)
 
 ## Screenshots
 
@@ -121,6 +122,15 @@ src\hook\build.bat test
 
 Builds `dsound.dll` + `test_harness.exe` under MSVC x86 `/W4 /WX` and runs all 108 unit checks. See [src/hook/README.md](src/hook/README.md) and [docs/replacements.md](docs/replacements.md).
 
+### The Port of the Fight Code (32-bit Linux or WSL)
+
+```bash
+python3 -B tools/port test                                  # needs no game
+python3 -B tools/port check /path/to/mk4 --work /tmp/port   # compares it with your own MK4.EXE from the 1998 CD
+```
+
+Needs `g++-multilib` and Python's `capstone`. [docs/port.md](docs/port.md) explains the port and how to add to it.
+
 ## Architecture Overview
 
 | Module | Target | Responsibility |
@@ -131,6 +141,7 @@ Builds `dsound.dll` + `test_harness.exe` under MSVC x86 `/W4 /WX` and runs all 1
 | `src/net/` | `omk4_net` | Controller-only UDP rollback netcode (0–6f delay, up to 12f rollback, snapshot re-sim, checksum desync detection) + lightweight UDP relay/lobby |
 | `src/game/` | `omk4_sim`, `omk4_game`, `openmk4` | Pure deterministic 16.16 fixed-point MK4 fight state machine (`omk4_sim`, `omk4_moves`, `omk4_trace`), full menus/select/tower/theater/3D combat presentation (`omk4_game`), CLI entry (`src/main.c`) |
 | `src/hook/` | `dsound.dll` | 32-bit Phase 2 hook-and-replace proxy DLL with 66 active C detours, shadow/active verification, and deterministic trace capture for unmodified 1998 CD `MK4.EXE` |
+| `src/port/` | (`tools/port`) | The game's own fight code in C++20, 32-bit and on MK4.EXE's memory for now; to replace `omk4_sim` when it is complete |
 
 ## Why another MK4 project
 
@@ -148,7 +159,7 @@ This repository contains code, documentation, screenshots, and file hashes only:
 ## Credits & Attribution
 
 - **Andrei Kiralv**: project lead
-- **Red** (Claude, by Anthropic): game plan, prior-art survey, repository setup and documentation
+- **Red** (Claude, by Anthropic): game plan, prior-art survey, repository setup and documentation; the [port](docs/port.md) of the game's own fight code and the lab that compares it with `MK4.EXE`
 - **Muse Code** (muse-wonder-full-1.0, by Meta): Phase 0 survey (CD/GOG unpacking and hashes, `data/known-files.json`, [binary notes](docs/binary-notes.md), `tools/mk4_inspect.py`); Phase 1–2 M1–M3 and M5 scaffold — CD-build disassembly, [symbol map](symbols/mk4_cd.csv) via `tools/mk4_symmap.py`, `tools/fsys.py` + ECM readers, [file formats](docs/file-formats.md), install-check analysis, initial `dsound.dll` proxy scaffold
 - **Vespera** (Antigravity, Google DeepMind): Phase 1–2 M4–M7 completion (`WinMain` SHA-256 gate, HKLM→HKCU fallback shim, read-only CUE/BIN MCI TOC provider, live CD & GOG verification, deterministic Arcade & 2P Versus fight traces, and Phase 2 66-detour C subsystem replacements across FSYS, Config/Registry, ESF/CD-DA audio, naked register-argument thunks, and math/PRNG/timing/fight-FSM); Phase 3–4 clean-room 64-bit C11 standalone engine (`omk4_core`, `omk4_platform`, `omk4_render`, `omk4_net`, `omk4_sim`, `omk4_game`, `openmk4`, multi-toolchain Linux/Win64 CMake build, CTest suites, and live visual verification)
 

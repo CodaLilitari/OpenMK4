@@ -70,6 +70,10 @@ Behind an **SDL3** platform layer, switched on one at a time inside the hooked g
 - Replay the traces from Phase 1 and match the original on every frame. A fighting game's simulation is small and deterministic, which makes this checkable.
 - Builds for Windows, Linux and macOS.
 
+## Phase 5: the game's own fight
+
+Added 23 December 2026. The standalone engine of Phase 4 has a fight of its own making, so it can't match the traces frame by frame. The [port](port.md) (`src/port/`) rewrites MK4.EXE's own code instead, routine by routine, each compared with the original call by call. When it has the whole fight, it takes the place of `omk4_sim`, and Phase 4's check against the traces can be made. OpenMKGold writes the same routines for the Dreamcast game, so each batch serves both.
+
 ## Andrei's goals
 
 Set on 16 December 2026. Some arrive in Phase 3 inside the hooked game; all of them in the standalone engine:
@@ -92,6 +96,12 @@ All four phases are implemented and verified end-to-end across Linux (GCC 15.2.0
 | Phase 2 — Hook-and-replace | 32-bit `src/hook/dsound.dll`: 66 active C detours + superseded `DeobfuscateConfig` (FSYS, Config/Registry retiring HKLM→HKCU IAT shim, ESF/CD-DA audio, naked register-arg thunks, math/PRNG/timing/fight-FSM) | MSVC x86 `/W4 /WX` 0 warnings, 108/108 `test_harness.exe` PASS, 67/67 Capstone prologue audit PASS, live shadow & active Arcade/Versus byte-identical to M6 SHA-256s ([replacements.md](replacements.md)) |
 | Phase 3 — Modern subsystems | Portable 64-bit C11 `omk4_core` (FSYS, ESF/ADPCM, ECM/EDL/MPC, TGA/GEO/AP0-AP1, INI config, Red Book CUE/BIN + WAV/OGG), SDL3 `omk4_platform` (window, 60 Hz pacer, rebindable kbd/mouse/gamepad, 32-voice mixer), OpenGL 3.3 `omk4_render` (Classic 4:3, Glide + scanlines, Enhanced 16:9, 64-bit hash texture packs) | GCC 15, Clang 21, and MinGW-w64 Win64 strict `-Werror` 0 warnings; `omk4_core_unit`, `omk4_platform_audio_input`, `omk4_render_gl` PASS on Linux & native Windows |
 | Phase 4 — Standalone engine & rollback | Zero-global-state deterministic 64-bit `omk4_sim` + `omk4_game` + `openmk4` (18 fighters, 12 stages, special moves, weapons, arena rocks/skulls, Kombat Tower, 35-movie ECM Theater, trace dump/replay) + controller-only UDP rollback netcode & relay (`omk4_net`) + first-run/in-game GUI Asset & Disk-Image Setup (`omk4_importer` + SDL3 native dialogs & drag-and-drop) + cross-platform CI/Release packaging | 38/38 Linux & 39/39 Win64 targets built w/ 0 warnings; 6/6 CTests PASS on Linux GCC, Linux Clang, and native Win64; cross-platform bit-identical sim & rollback hashes (`0` desyncs under lag/jitter/10% drops); direct `.cue`/`.bin` 265 MB extraction verified in ~4s; automated Windows/Linux/macOS release workflow (`.github/workflows/release.yml`) |
+
+Since then, 23 December 2026:
+
+| Phase | Scope | Verified receipt |
+| --- | --- | --- |
+| Phase 5 — The game's own fight | 1,534 routines in C++ (`src/port/`), 25.0% of the code that came from the arcade game: most of a plain fight, without special moves, fatalities and drawing. Nothing playable uses them yet. | Both traces reproduced frame by frame with the port in the original's place; every routine compared call by call ([port.md](port.md#how-it-is-checked)) |
 
 ## Relationship to OpenMKGold
 

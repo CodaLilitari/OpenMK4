@@ -72,6 +72,28 @@ jobs:
       - name: Run Python tools test suite
         run: python3 -m unittest discover -s tests -v
 
+  port:
+    name: Port of the fight code (Linux x86, GCC + Clang)
+    runs-on: ubuntu-latest
+    env:
+      CFLAGS: -Werror
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install 32-bit compilers and Capstone
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-multilib clang python3-capstone
+
+      - name: Build port and lab, run the port's tests (GCC)
+        run: python3 -B tools/port test
+
+      - name: The same with Clang
+        run: CC=clang CXX=clang++ python3 -B tools/port test
+
+      - name: Test the tools
+        run: python3 -B -m unittest discover -s tests -p "test_port*.py" -v
+
   windows:
     name: Windows x64 (MinGW-w64 + MSVC x86 hook)
     runs-on: windows-latest
