@@ -9,7 +9,6 @@
 
 /* ---- first or second ------------------------------------------------------------------------------------- */
 
-#define sides_swapped GLOBAL(uint32_t, 0x005386B0u)    /* the first one stands to the right on the screen */
 
 /* One of two words in the program's data: the first is the first player's. */
 ref of_player(uint32_t where) {
@@ -148,7 +147,7 @@ void opponent_in_air(void) {
 PORT(0048eeb0) { opponent_in_air(); }
 
 /* Does the next step bring him nearer? Only along x. */
-static void test_nearer(void) {
+void test_nearer(void) {
     AR0 = AR6 == fighter_1 ? fighter_2 : fighter_1;
     F0 = OBJECT(AR0)->position.x;
     const struct object *o = OBJECT(AR6);
@@ -224,11 +223,13 @@ void opponent_guards_low(void) {
     set_flag(CARRY, (R1 & R0) != 0);
 }
 PORT(0048e850) { opponent_guards_low(); }
-PORT(0048e810) {
+/* Can nothing hurt him just now? */
+void opponent_safe(void) {
     AR1 = SELF->opponent;
     R1 = OBJECT(AR1)->state;
     set_flag(CARRY, (R1 & 4) != 0);
 }
+PORT(0048e810) { opponent_safe(); }
 
 /* ---- the edge of the arena -------------------------------------------------------------------------------------- */
 
@@ -272,7 +273,6 @@ void test_opponent_at_edge(void) {
 PORT(0048f150) { test_opponent_at_edge(); }
 
 /* If he is further out than the opponent, and nearer to the edge than R2, both move away from it a little. */
-#define arena_radius GLOBAL(fixed, 0x005383ECu)
 #define MOVE_IN 0x0042B930u
 void both_move_in(void) { process_start(MOVE_IN, 20); }
 PORT(0042b920) { both_move_in(); }
@@ -469,6 +469,8 @@ void set_hook_at(uint32_t where) {                 /* the routine's address stan
     set_hook(*VIEW(uint32_t, REF(where)));
 }
 
+PORT(00490b30) { set_hook_at(c->argument[0]); }
+
 /* A hook that lets him slide to a stop. */
 PORT(004913e0) { set_hook_at(0x004EF2B0u /* SLIDE */); }
 PORT(004913f0) {
@@ -501,7 +503,7 @@ void turn_to_opponent(void) {
 PORT(00491280) { turn_to_opponent(); }
 
 /* The opponent is put where he is, turned the same way. */
-static void opponent_to_him(void) {
+void opponent_to_him(void) {
     AR4 = SELF->opponent;
     struct object *to = OBJECT(AR4);
     const struct object *from = OBJECT(AR6);
@@ -557,7 +559,7 @@ void face_opponent(void) {
 PORT(00490c20) { face_opponent(); }
 
 /* With his back to the opponent. */
-static void face_away(void) { face_opponent(); turn_over(); }
+void face_away(void) { face_opponent(); turn_over(); }
 PORT(00490c50) { face_away(); }
 
 /* A blow drives him R0 fast: negative is away from the opponent. If that one looks the other way the blow was from
@@ -782,7 +784,8 @@ void empty_run_meter(void) {
     *meter = F1 = 0.0_f > left ? 0.0_f : left;
 }
 PORT(0048fb30) { empty_run_meter(); }
-PORT(0048fbc0) { F0 = 1.0_f; R1 = 40; empty_run_meter(); }
+void empty_whole_run_meter(void) { F0 = 1.0_f; R1 = 40; empty_run_meter(); }
+PORT(0048fbc0) { empty_whole_run_meter(); }
 PORT(0048fbb0) { opponent_calls(0x004EF2A8u /* 0048FBC0 */); }
 
 /* ---- the end of a move, and of a round -------------------------------------------------------------------------------------- */
@@ -904,7 +907,8 @@ void opponent_in_front(void) {
     other->position.z = F1 = F3 + o->position.z;
 }
 PORT(0048ff30) { opponent_in_front(); }
-PORT(0048ff20) { opponent_calls(0x004EF2ACu /* 0048FF30 */); }
+void before_opponent(void) { opponent_calls(0x004EF2ACu /* 0048FF30 */); }
+PORT(0048ff20) { before_opponent(); }
 
 /* One looks the same way as the other, or the opposite. */
 static void look_back(ref object) { R0 = OBJECT(object)->flags ^= MIRRORED; }
@@ -933,20 +937,30 @@ static void height_of(ref fighter) {
 void own_height(void) { AR0 = AR6; height_of(AR0); }
 PORT(0048ee80) { height_of(AR0); }
 PORT(0048ee70) { own_height(); }
-PORT(0048ee40) {
+void opponent_height(void) {
     AR0 = fighter_2;
     if (AR6 == AR0) AR0 = fighter_1;
     height_of(AR0);
 }
+PORT(0048ee40) { opponent_height(); }
 
-PORT(0048f260) { F0 = AR6 == fighter_1 ? from_centre_1 : from_centre_2; }
+void own_from_centre(void) { F0 = AR6 == fighter_1 ? from_centre_1 : from_centre_2; }
+PORT(0048f260) { own_from_centre(); }
 void closing_in(void) { R0 = GLOBAL(uint32_t, AR6 == fighter_1 ? 0x0052B6CCu : 0x00535FE8u); }
 PORT(0048f940) { closing_in(); }
+/* The square of how far something is from the middle of the arena. */
+void from_centre_of(ref object) {
+    F0 = OBJECT(object)->position.x;
+    F1 = OBJECT(object)->position.z;
+    F0 = F0 * F0;
+    F1 = F1 * F1;
+    F0 = F1 + F0;
+}
 
 /* As an angle about the upright axis: to the opponent, or R7 more than of (R2, R3). */
 PORT(004911b0) { direction_to_opponent(); F2 = F4; F3 = F5; direction_of(F2, F3); }
 /* He goes to object AR5 with speed R5. */
-PORT(00490eb0) {
+void towards_ar5(void) {
     F0 = OBJECT(AR6)->position.x;
     F1 = OBJECT(AR6)->position.z;
     F2 = OBJECT(AR5)->position.x - F0;
@@ -961,6 +975,7 @@ PORT(00490eb0) {
     OBJECT(AR6)->velocity.x = F0;
     OBJECT(AR6)->velocity.z = F1;
 }
+PORT(00490eb0) { towards_ar5(); }
 
 /* He looks to the camera's side. */
 PORT(00490e80) { look_ahead(); }
@@ -973,13 +988,16 @@ static void put_aside(const struct vector *v) {
 }
 void put_velocity_aside(void) { put_aside(&OBJECT(AR6)->velocity); }
 PORT(0048f730) { put_velocity_aside(); }
-PORT(0048f800) { put_aside(&OBJECT(AR6)->position); }
-PORT(0048f7a0) { memcpy(&OBJECT(AR6)->velocity, &SELF->spare[3], 12); R0 = SELF->spare[5]; }
-PORT(0048f870) { memcpy(&OBJECT(AR6)->position, &SELF->spare[3], 12); R0 = SELF->spare[5]; }
+void put_place_aside(void) { put_aside(&OBJECT(AR6)->position); }
+PORT(0048f800) { put_place_aside(); }
+void take_velocity_back(void) { memcpy(&OBJECT(AR6)->velocity, &SELF->spare[3], 12); R0 = SELF->spare[5]; }
+PORT(0048f7a0) { take_velocity_back(); }
+void take_place_back(void) { memcpy(&OBJECT(AR6)->position, &SELF->spare[3], 12); R0 = SELF->spare[5]; }
+PORT(0048f870) { take_place_back(); }
 
 /* ---- small things about characters ------------------------------------------------------------------------------------------- */
 
-static void test_character(uint32_t which) {       /* zero is set if he is that one */
+void test_character(uint32_t which) {       /* zero is set if he is that one */
     R0 = AR6 == fighter_1 ? character_1 : character_2;
     set_flag(ZERO, R0 == which);
 }
@@ -1002,12 +1020,13 @@ PORT(0048eb10) {                               /* does the player hold up? */
     set_flag(CARRY, (R1 & R0) != 0);
 }
 PORT(0048e3d0) { R0 = game_phase; if (R0 != 2) R0 = game_phase = 11; }
-PORT(0048e370) {
+void finish_music(void) {
     camera_does(0x004EF2F8u /* 0048E3B0 */);
     R2 = 60;
     play_numbered();
     if (!LEAVE) R0 = finish_timer = 4095;
 }
+PORT(0048e370) { finish_music(); }
 PORT(0048e3b0) { port_call(0x00431350u); if (!LEAVE) wait_forever(); }
 
 /* A blow that only makes the opponent stagger: he gets R4 and AR4 to work with. */

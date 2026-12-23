@@ -84,6 +84,7 @@ static void show_list(uint32_t routine, int ducked_counts) {
 }
 PORT(00470d00) { show_list(SHOW_LIST, 0); }
 PORT(00470b80) { show_list(0x00470B80u, 1); }
+void show_frames(uint32_t list) { AR4 = REF(list); show_list(0x00470B80u, 1); }
 static void blow_list(uint32_t list) {
     AR4 = REF(list);
     F6 = 0.0_f;
@@ -299,7 +300,7 @@ PORT(0046b3a0) {
     OBJECT(AR6)->animation = animation_for(0x005409F8u);
     process_call(play_from_first, 0x0046B3A0u, 1);
 }
-static void go_down(void) {
+void go_down(void) {
     if (step_now()) {
         doing(0x2001);
         animation_for(0x00540A10u);
@@ -699,10 +700,11 @@ static void maybe_throw(void) {
     for (uint32_t what : safe) if (does == what) return;
     port_go_on(THROW_HIGH);
 }
-PORT(0046dc00) { maybe_throw(); }
+void may_throw(void) { maybe_throw(); }
+PORT(0046dc00) { may_throw(); }
 static void low_punch(void) {
     state_clear(1);
-    maybe_throw();
+    may_throw();
     if (LEAVE) return;
     doing(267);
     R0 = SELF->spare[6] = 257;
@@ -723,7 +725,7 @@ static void take_again(void) {                     /* zero is set if he did not 
     *EDIT(uint32_t, AR0) = 0;
     set_flag(ZERO, !R0);
 }
-static void pressed_again(void) {
+void pressed_again(void) {
     if (round_is_over()) return;
     again_at(AGAIN_1, AGAIN_2);
     take_again();
@@ -1126,7 +1128,7 @@ PORT(0046d220) {
     do_script(0x004E92A8u);
 }
 PORT(0046d2b0) {
-    port_call(0x004930D0u);
+    arm();
     if (LEAVE) return;
     no_moves();
     do_script(0x004E92C0u);

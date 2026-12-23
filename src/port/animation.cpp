@@ -7,22 +7,18 @@
  */
 #include "game.h"
 
-struct animation {
-    uint32_t frames;                               /* address of the first */
-    int32_t count;
-    uint16_t flags;                                /* MOVES_OBJECT */
-    uint16_t words;                                /* to a frame */
-};
-enum { MOVES_OBJECT = 1, POSE_WORDS = 3 };
 #define ANIMATION(r) VIEW(struct animation, r)
 
 /* Where a frame lies. Some animations are packed: their frames are unpacked into one of twelve places, which goes by
  * the object it is for, AR6, and `only_pose` may spare some of the work. */
+static ref frame_shown(ref animation, int32_t frame, int only_pose) {
+    return ((ref (*)(ref, int32_t, int32_t))0x00401000)(animation, frame, only_pose);
+}
 enum { OTHER_FRAME = -1, OWN_FRAME = -2, POSE_ONLY = -3 };     /* these stand for AR6 when a frame is not for showing */
 static ref frame_at(ref animation, int32_t frame, int32_t what) {
     uint32_t ar6 = AR6;
     AR6 = (uint32_t)what;
-    ref at = ((ref (*)(ref, int32_t, int32_t))0x00401000)(animation, frame, what == POSE_ONLY);
+    ref at = frame_shown(animation, frame, what == POSE_ONLY);
     AR6 = ar6;
     return at;
 }
@@ -48,6 +44,8 @@ static void turns_unpack(ref to, uint32_t packed) {
     out->y = (int32_t)(R1 = (packed >> 11 & 2047) << 1);
     out->z = (int32_t)(R0 = packed >> 22 << 2);
 }
+PORT(00407c00) { turns_unpack(AR2, R0); }
+PORT(00407c60) { angles_unpack(VECTOR(AR2), R0); }
 static void part_turn(ref part, uint32_t packed) {
     AR2 = part + offsetof(struct part, angles) / 4;
     if (PART(part)->flags & ANIMATED) turns_unpack(AR2, packed);
@@ -65,7 +63,7 @@ static void part_unpack_angles(void) {
 }
 
 /* The same with a position before each set of angles. */
-static void part_unpack_places(void) {
+void part_unpack_places(void) {
     ref part = AR0;
     PART(part)->position = *VIEW(struct vector, AR1);
     AR1 += 3;
@@ -117,7 +115,7 @@ static void frame_after(ref object, ref shown, int32_t step) {
     }
 }
 
-static void object_step(int32_t step) {
+void object_step(int32_t step) {
     frame_after(AR6, AR0, step);
     OBJECT(AR6)->frame = (int32_t)R0;
 }
@@ -135,7 +133,7 @@ static void object_displace(ref object, ref by) {
 }
 
 /* What the pose moved the object by becomes its position, and the pose is gone. */
-static void object_settle(ref object) {
+void object_settle(ref object) {
     ref pose = R0 = OBJECT(object)->pose;
     if (!pose) return;
     object_displace(object, pose);
@@ -219,7 +217,28 @@ void object_blend(void) {
 /* ---- a frame at a time ------------------------------------------------------------------------------ */
 
 /* The pose of the frame that AR6 shows. */
-static void pose(void) { port_call(0x00407920u); }
+void pose(void) {
+    const struct object *o = VIEW(struct object, AR6);
+    R0 = o->animation;
+    if (!R0) return;
+    ref ar0 = AR0, ar1 = AR1, ar2 = AR2;
+    const struct animation *a = ANIMATION(o->animation);
+    R0 = (uint32_t)o->frame;
+    AR1 = frame_shown(o->animation, o->frame, 0);
+    OBJECT(AR6)->pose = AR1;
+    AR1 += POSE_WORDS;
+    AR2 = (uint32_t)(a->words - POSE_WORDS);
+    AR0 = o->numbered;
+    if (AR0) parts_unpack_angles();
+    AR1 = o->animation;
+    R0 = *VIEW(uint32_t, AR1 + 2);
+    TESTED = a->flags & MOVES_OBJECT;
+    if (TESTED) object_settle(AR6);
+    AR2 = ar2;
+    AR1 = ar1;
+    AR0 = ar0;
+}
+PORT(00407920) { pose(); }
 
 /* The same, with zero set if the frame is past the end. Then it becomes the one just after the last. */
 void frame_show(void) {
@@ -338,7 +357,7 @@ static void animation_begin(ref animation) {
 
 /* One frame of a part's motion. A step of its script is a word: the mesh to show, how many frames until the next step,
  * and in the top bit whether a routine is to be called, whose address follows. */
-static void motion_step(ref part, ref motion) {
+void motion_step(ref part, ref motion) {
     struct part *p = PART(part);
     struct motion *m = MOTION(motion);
     AR3 = part;
@@ -408,7 +427,7 @@ static void object_step_motions(void) {
 }
 
 /* Gives parts of object AR0 the scripts in a list: a number and the address of a script in each word, then 0. */
-static void object_set_scripts(void) {
+void object_set_scripts(void) {
     ref object = AR0, list = AR1, kept = AR6;
     AR6 = object;
     for (ref at = list; (R0 = *VIEW(uint32_t, at++));) {
@@ -444,7 +463,7 @@ PORT(004078e0) { object_step(1); }
 PORT(00407a70) {
     uint32_t ar6 = AR6;
     AR6 = AR0;
-    port_call(0x00407920u);
+    pose();
     if (LEAVE) return;
     object_step(1);
     AR6 = ar6;

@@ -26,6 +26,8 @@
 #define WEAPONS    0x541180u                       /* a list of what each is; its first word is the kind of the object */
 #define NEAR_BY    0x533D70u                       /* the first in the list of weapons that lie about */
 enum { WEAPON_COUNT = 38 };
+#define SCENES_GET_READY 0x41FCF0u                 /* what a fatality begins with: it puts addresses into the scenes' tables */
+#define TAKES_WEAPON     0x4930D0u                 /* a fighter takes out his weapon */
 
 static uint32_t word(uint32_t pointer) {           /* 0 if it is no pointer */
     uint32_t a = pointer << 2;
@@ -218,6 +220,18 @@ static void in_a_script(uint32_t process) {
     }
     poke(process + 0x48, script - 2);
 }
+/* As in a scene at the end of a fight: its processes know both fighters, and keep them and other things in their own words. */
+static void in_a_scene(uint32_t process) {
+    uint32_t side = dice() & 4u, one = WORD(FIGHTERS + side), other = WORD(FIGHTERS + 4 - side);
+    poke(AR(4), one);
+    poke(AR(5), other);
+    if (dice() & 3u) poke(AR(6), dice() & 1u ? one : other);
+    for (uint32_t d = 0x4C; d < 0x78; d += 4) {
+        uint32_t what = some_object();
+        if (dice() & 1u) what = d == 0x64 ? one : d == 0x68 ? other : dice() & 1u ? one : other;
+        if (dice() % 4u) poke(process + d, what);
+    }
+}
 static void give_registers(uint32_t steps) {
     uint32_t side = dice() & 4u, object = WORD(FIGHTERS + side), process = WORD(PROCESSES + side), other = word(process + 15);
     if (!process || !object) return;
@@ -236,6 +250,7 @@ static void give_registers(uint32_t steps) {
     if (dice() % 12u == 0) poke(AR(5), some_burst());
     if (dice() % 12u == 0) poke(AR(1), word(some_burst()) & 0xFFFFFF);
     if (dice() % 3u == 0) in_a_script(process);
+    if (dice() % 3u == 0) in_a_scene(process);
     if (dice() & 1u) {                             /* and somewhere to go back to */
         poke(process + 0x88, 0x4314E0);
         poke(process + 0x04, (process + 0x8C) >> 2);
@@ -361,6 +376,12 @@ static void one_trial(struct fact *x) {
         x->start[x->starts++] = now;
     }
 }
+static void original(uint32_t routine) { ((void (*)(void))(uintptr_t)(routine + MIRROR))(); }
+static void one_takes_weapon(uint32_t side) {
+    WORD(AR(6)) = WORD(FIGHTERS + side);
+    WORD(AR(7)) = WORD(PROCESSES + side);
+    original(TAKES_WEAPON);
+}
 static uint32_t waiting_command(void) {            /* the word for the script command that waits for good */
     enum { COMMANDS = 0x4E6970, WAITS = 0x45B580 };
     static uint32_t number;
@@ -370,7 +391,11 @@ static uint32_t waiting_command(void) {            /* the word for the script co
 void trials_now(int rounds) {
     if (!fact_count || !WORD(FIGHTERS) || !WORD(PROCESSES)) return;
     while (replant.count) plant(replant.at[--replant.count]);
-    if (!spare_words) spare_words = (uint32_t)(uintptr_t)heap_take(4 * SPARE) >> 2;
+    if (!spare_words) {
+        spare_words = (uint32_t)(uintptr_t)heap_take(4 * SPARE) >> 2;
+        original(SCENES_GET_READY);                /* or there is nothing in their scripts */
+        for (uint32_t side = 0; side < 8; side += 4) if (dice() & 1u) one_takes_weapon(side);
+    }
     for (uint32_t i = 0; i < SPARE; i++) WORD((spare_words + i) << 2) = i < WAITS_FROM ? a_number() : waiting_command();
     while (rounds--) {
         struct fact *x = choose();
@@ -385,7 +410,11 @@ void trials_now(int rounds) {
 /* ---- moves -------------------------------------------------------------------------------------------------------------------- */
 
 #define DO_MOVE 0x45F640u                          /* begins the move that r4 names: a bit for its list, and its number */
-static struct { uint32_t routine, move; } moves[512];
+#define CHARACTER_1  0x535EC8u
+#define CHARACTER_2  0x536060u
+#define ROUND_WINNER 0x535F14u
+enum { FATALITIES = 64, FATALITY_COUNT = 4, CHARACTERS = 18, LONGER = 16 };                 /* where the former are on the first list */
+static struct { uint32_t routine, move, as; } moves[512];                                   /* as: a character's number, and 1 more */
 static uint32_t move_count, next_move, moves_made;
 const char *changes_path;
 
@@ -400,6 +429,15 @@ static void collect_moves(void) {
             moves[move_count].routine = bit ? DO_MOVE : routine;
             moves[move_count++].move = bit ? bit << 16 | n : 0;
         }
+    for (uint32_t n = 0; n < CHARACTERS * FATALITY_COUNT; n++) {                            /* the finishing moves of each character */
+        moves[move_count].routine = DO_MOVE;
+        moves[move_count].move = 1u << 16 | (FATALITIES + n % FATALITY_COUNT);
+        moves[move_count++].as = 1 + n / FATALITY_COUNT;
+    }
+}
+static void becomes_winner(uint32_t side, uint32_t character) {
+    WORD(side ? CHARACTER_2 : CHARACTER_1) = WORD((WORD(PROCESSES + 4 * side) << 2) + 0x34) = character;
+    WORD(ROUND_WINNER) = side + 1;
 }
 static void begin(uint32_t side, uint32_t routine, uint32_t move) {
     uint32_t process = WORD(PROCESSES + 4 * side) << 2, fighter = WORD(FIGHTERS + 4 * side) << 2, other = WORD(FIGHTERS + 4 - 4 * side) << 2;
@@ -427,12 +465,13 @@ void moves_now(int rounds, int frames) {
         next_move++;
         moves_made++;
         world_keep();
+        if (moves[which].as) becomes_winner(side, moves[which].as - 1);
         begin(side, moves[which].routine, moves[which].move);
         int wanted = (int)moves_made == one_move;
         watching = wanted && watched;
         other_move = one_move && !wanted;
         depth = 0;                                 /* the last one may have ended in the middle of something */
-        run_frames(frames);
+        run_frames(moves[which].as ? LONGER * frames : frames);
         watching = 0;
         other_move = one_move != 0;
         if (wanted && changes_path) {
@@ -442,7 +481,7 @@ void moves_now(int rounds, int frames) {
             fclose(f);
         }
         if (sums) {
-            fprintf(sums, "%u\t%u\t%06x\t%x", WORD(0x7AD810), side + 1, moves[which].routine, moves[which].move);
+            fprintf(sums, "%u\t%u\t%06x\t%x", WORD(0x7AD810), side + 1, moves[which].routine, moves[which].as << 24 | moves[which].move);
             fprintf(sums, "\t%016llx\n", (unsigned long long)world_changes(NULL));
         }
         world_back();

@@ -43,7 +43,7 @@ static void usage(void) {
         "  --check REPORT           both run at every call, and what they did is compared; the game goes on from the original's\n"
         "  --only LIST              only these addresses, or source files of the port\n"
         "  --trials N               and N rounds of trials every 50 frames of a fight\n"
-        "  --unseen FILE            what the trials have not reached\n"
+        "  --unseen FILE            what the trials or moves have not reached\n"
         "  --moves FRAMES           simulated moves of that length every 50 frames, --rounds N of them (12)\n"
         "  --sums FILE              a line for each, with a sum over all that it changed\n"
         "  --seed N\n"
@@ -100,7 +100,7 @@ static void read_facts(void) {
         if (r) r->after = after, r->returns = returns;
     }
     fclose(f);
-    if (trial_rounds) {
+    if (trial_rounds || unseen_path) {
         f = open_facts("routines.txt");
         trials_read(f);
         fclose(f);
@@ -144,7 +144,7 @@ static void finish(void) {
         fclose(f);
     }
     if (report_path) check_report(report_path);
-    if (trial_rounds) trials_report(unseen_path);
+    if (trial_rounds || unseen_path) trials_report(unseen_path);
     exit(0);
 }
 
@@ -184,9 +184,19 @@ void run_frames(int frames) {
 
 uint32_t crash_at, crash_on;
 int time_limit;
+static int game_ended;
 static void on_time(int sig) {
     (void)sig;
     if (guarding && ++guarding > time_limit) guard_leave(2);
+}
+
+void game_ends(uint32_t code) {
+    if (guarding || running_on) {                  /* the way out is through the signal handler */
+        game_ended = 1;
+        __builtin_trap();
+    }
+    fprintf(stderr, "lab: the game ended itself with %u, in frame %u\n", code, FRAME);
+    _exit(5);
 }
 
 uint32_t watched;
@@ -231,8 +241,11 @@ static void on_signal(int sig, siginfo_t *info, void *context) {
     if (guarding) {
         crash_at = at;
         crash_on = on;
-        guard_leave(1);
+        int why = game_ended ? 5 : 1;
+        game_ended = 0;
+        guard_leave(why);
     }
+    game_ended = 0;
     if (running_on) siglongjmp(no_more, 1);
     fprintf(stderr, "lab: signal %d at %08x, on %08x, in frame %u; called from", sig, at, on, FRAME);
     for (uint32_t i = 0, n = 0; i < 400 && n < 16; i++) {

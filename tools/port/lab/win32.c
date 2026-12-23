@@ -179,7 +179,7 @@ static u WINAPI yes2(u a, u b) { (void)a; (void)b; return 1; }
 static u WINAPI yes3(u a, u b, u c) { (void)a; (void)b; (void)c; return 1; }
 static u WINAPI yes7(u a, u b, u c, u d, u e, u f, u g) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; return 1; }
 static u WINAPI GetEnvironmentStrings_(void) { static char none[4]; return (u)(uintptr_t)none; }
-static u WINAPI ExitProcess_(u code) { fflush(stdout); exit((int)code); }
+static u WINAPI ExitProcess_(u code) { game_ends(code); }
 static u WINAPI TerminateProcess_(u p, u code) { (void)p; return ExitProcess_(code); }
 static u WINAPI InterlockedIncrement_(u p) { return ++AT(p); }
 static u WINAPI InterlockedDecrement_(u p) { return --AT(p); }

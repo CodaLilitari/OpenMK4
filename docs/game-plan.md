@@ -4,7 +4,7 @@ Written 16 December 2026, the day the project started. The plan follows the path
 
 ## The direction
 
-Our own reimplementation, not a fork of the existing decompilation, and not byte-matching. Each function we write in C is checked against the original while the game runs. Once the game no longer needs the original's code, the engine moves to 64-bit with its own data structures, on Windows, Linux and macOS, reading the player's own files.
+Our own reimplementation, not a fork of the existing decompilation, and not byte-matching. Each function we write is checked against the original while the game runs. Once the game no longer needs the original's code, the engine moves to 64-bit with its own data structures, on Windows, Linux and macOS, reading the player's own files.
 
 ## Prior art
 
@@ -101,7 +101,7 @@ Since then, 23 December 2026:
 
 | Phase | Scope | Verified receipt |
 | --- | --- | --- |
-| Phase 5 — The game's own fight | 1,534 routines in C++ (`src/port/`), 25.0% of the code that came from the arcade game: most of a plain fight, without special moves, fatalities and drawing. Nothing playable uses them yet. | Both traces reproduced frame by frame with the port in the original's place; every routine compared call by call ([port.md](port.md#how-it-is-checked)) |
+| Phase 5 — The game's own fight | 3,442 routines in C++ (`src/port/`), 76.7% of the code that came from the arcade game: nearly the whole fight with special moves, weapons, effects and fatalities, without the menus, the way from match to match and the drawing. Nothing playable uses them yet. | Both traces reproduced frame by frame with the port in the original's place; every move and finishing move ends the same; nearly every routine compared call by call ([port.md](port.md#how-it-is-checked)) |
 
 ## Relationship to OpenMKGold
 

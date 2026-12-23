@@ -126,7 +126,7 @@ PORT(0045eb00) {                               /* held for two seconds */
 /* What is held down on both ports, against a list: what each has to have, and which bits count. The list begins with the
  * four words for the first player, and those for the second follow. */
 struct held { uint32_t port[2], counts[2]; };
-static void both_ports(void) {
+void both_ports(void) {
     R0 = ~input_1 & 0xFFFF;
     R1 = ~input_2 & 0xFFFF;
 }
@@ -267,14 +267,12 @@ PORT(0045e5f0) {                               /* only in arena 8 */
 
 /* One that lies still within a step of him: AR0, and carry. */
 enum { WEAPONS = 96, WEAPONS_END = 111 };         /* their kinds */
-static void find_weapon(void) {
+void find_weapon(void) {
     AR0 = GLOBAL(ref, 0x00533D70u);
     for (;;) {
         const struct object *o = VIEW(struct object, AR0);
         R1 = o->kind;
-        if ((int32_t)R1 < WEAPONS) {
-        } else if ((int32_t)R1 > WEAPONS_END) {
-        } else {
+        if ((int32_t)R1 >= WEAPONS && (int32_t)R1 <= WEAPONS_END) {
             F0 = o->velocity.x;
             if (F0 != 0.0_f) break;
             F0 = o->velocity.y;
@@ -300,9 +298,9 @@ static void find_weapon(void) {
 PORT(0045f940) { find_weapon(); }
 
 /* He takes it up. */
-static void take_weapon(void) {
+void take_weapon(void) {
     R0 = 10;
-    port_call(0x004937A0u);
+    take_into_hand();
     if (LEAVE) return;
     play_from_list(SOUNDS_2, AR6 == fighter_1 ? 38 : 39);
 }
@@ -330,7 +328,7 @@ PORT(0045f010) {                           /* he ducks, and has none yet */
 
 enum { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8 };
 #define nobody_plays GLOBAL(uint32_t, 0x00536014u) /* the players' buttons do nothing */
-static uint32_t stick(void) {                      /* those of fighter AR6: R0, with the punches and kicks */
+uint32_t stick(void) {                      /* those of fighter AR6: R0, with the punches and kicks */
     R0 = nobody_plays;
     if (R0) return R0 = 0;
     R0 = ~input_1;
@@ -402,8 +400,8 @@ static void duck(void);
 static void walk_right(void);
 static void walk_left(void);
 static void jump_up(void);
-static void jump_right(void);
-static void jump_left(void);
+void jump_right(void);
+void jump_left(void);
 
 /* He keeps facing the opponent, unless that one is just passing him. */
 static void face_unless_passing(void) {
@@ -461,7 +459,7 @@ PORT(0045fa80) { stand_anew(); }
 #define DUCK_MOVES REF(0x004E8058u)                     /* the moves he has there */
 static void block_low(void);
 
-static void show_ducked(void) { animation_for(0x00540900u); animation_run(); }
+void show_ducked(void) { animation_for(0x00540900u); animation_run(); }
 PORT(00460460) { show_ducked(); }
 
 /* He turns round without getting up. */
@@ -599,7 +597,7 @@ PORT(00460480) {
     AR3 = *VIEW(uint32_t, AR3 + R0);
     port_go_on(AR3);
 }
-static void lower_block(void) {
+void lower_block(void) {
     F6 = F7 = 0.2_f;
     AR5 = 0x00460480u;
     blend_into_stand();
@@ -653,8 +651,8 @@ static void jump(uint32_t state) {      /* 3 is towards the opponent, and 4 away
     stack_push(NEXT_MOVE);
     go_through(state);
 }
-static void jump_right(void) { jump(opponent_on_right() ? 3 : 4); }
-static void jump_left(void) { jump(opponent_on_right() ? 4 : 3); }
+void jump_right(void) { jump(opponent_on_right() ? 3 : 4); }
+void jump_left(void) { jump(opponent_on_right() ? 4 : 3); }
 PORT(00460cf0) { jump(3); }
 PORT(00460d30) { jump(4); }
 PORT(00460c90) { jump_right(); }
@@ -786,8 +784,7 @@ PORT(00460a40) {
     if (FLAGS & CARRY) {
         use_run(0.02_f);
         if (F1 > 0.0_f) {
-            if (--R5) {
-            } else {
+            if (!--R5) {
                 run_sound();
                 if (LEAVE) return;
             }

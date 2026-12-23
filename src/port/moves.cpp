@@ -489,8 +489,6 @@ PORT(0045acc0) { GLOBAL(ref, 0x0053FD04u) = AR6; next_command(); }
 PORT(0045bb40) { R0 = GLOBAL(uint32_t, 0x00535E84u) = 1; next_command(); }
 PORT(00459850) { after_move(); and_next(); }
 
-/* The process of fighter AR6. */
-
 /* ---- blows ------------------------------------------------------------------------------------------------------------------------ */
 
 /* Does it land? Carry says so. The number is that of the blow, in one of four lists. */
@@ -525,7 +523,7 @@ PORT(0045b2c0) {                              /* if he is near enough, and carry
     set_flag(CARRY, so);
     next_command();
 }
-static void opponent_changes_back(void) { for_opponent(0x00494570u); }
+void opponent_changes_back(void) { for_opponent(0x00494570u); }
 PORT(00483b30) { opponent_changes_back(); }
 PORT(0045b080) { opponent_changes_back(); and_next(); }
 

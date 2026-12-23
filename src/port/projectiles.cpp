@@ -5,7 +5,7 @@
 #include "game.h"
 
 /* A picture of AR6 that is drawn after the world, sized and turning, by a routine that also changes it. */
-static void picture_begin(fixed size, fixed spin, uint32_t draw) {
+void picture_begin(fixed size, fixed spin, uint32_t draw) {
     AR0 = OBJECT(AR6)->parts;
     PART(AR0)->flags |= 0x40;
     AR1 = PART(AR0)->motion;
@@ -17,14 +17,14 @@ static void picture_begin(fixed size, fixed spin, uint32_t draw) {
     m->draw = R0 = draw;
     process_end();
 }
-static void picture_leave_world(void) {
+void picture_leave_world(void) {
     AR0 = AR6;
     object_leave_list(AR0);
     object_show(drawn_fe0c, AR0);
 }
 
 /* The purple blast of a projectile that hits: a glow, bursts of particles and two rings. */
-PORT(0040fe40) {
+void purple_blast(void) {
     glow_add(0xFB43FB);
     glow_from(AR6);
     struct pointers kept = POINTERS;
@@ -43,6 +43,7 @@ PORT(0040fe40) {
     }
     POINTERS = kept;
 }
+PORT(0040fe40) { purple_blast(); }
 
 /* A ring that grows to a certain size. */
 PORT(0040ff70) {
@@ -75,7 +76,7 @@ PORT(004101a0) {
 }
 
 /* The purple trail of a projectile: a picture stays behind and fades. */
-PORT(00413760) {
+void purple_trail(void) {
     never_busy();
     glow_add(0x3E103E);
     glow_from(AR6);
@@ -102,6 +103,7 @@ PORT(00413760) {
     AR6 = ar6;
     AR4 = ar4;
 }
+PORT(00413760) { purple_trail(); }
 PORT(00413930) {
     if (!paused_by) {
         int32_t shade = (int32_t)MOTION(AR1)->shade - 25;

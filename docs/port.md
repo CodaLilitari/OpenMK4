@@ -6,24 +6,32 @@ Started 23 December 2026. [`src/port/`](../src/port) holds routines of `MK4.EXE`
 
 ## What is there
 
-**1,534 routines, a quarter of the code that MK4 took over from the arcade game** (165,787 of 663,424 bytes). Most of what two fighters do in a plain fight is among them: standing, walking, jumping, punches, kicks, throws, being hit and getting up. The special moves, the fatalities, the menus and the drawing are not. `python3 -B tools/port coverage GAME` counts again.
+**3,442 routines, three quarters of the code that MK4 took over from the arcade game** (512,114 of 668,090 bytes). That is nearly everything that happens in a fight: walking, punches, kicks and throws, the special moves, weapons and missiles, the effects, how the computer thinks, the win poses and all fatalities. The course of a game from match to match, the menus and the drawing are not. `python3 -B tools/port coverage GAME` counts again.
 
 | Files in `src/port/` | What they do | Routines |
 | --- | --- | ---: |
-| `process.cpp`, `lists.cpp`, `heap.cpp`, `stack.cpp` | The scheduler's processes, linked lists, memory blocks, the arcade's software stack | 56 |
-| `objects.cpp`, `animation.cpp`, `playing.cpp` | Objects and their parts, animations, and playing one while a move waits for it | 183 |
-| `vectors.cpp`, `chance.cpp` | Angles, vectors, rotations, and random numbers | 32 |
-| `particles.cpp`, `projectiles.cpp`, `hits.cpp`, `lights.cpp` | Sparks and dust, projectiles, blood, the glow of explosions | 43 |
-| `camera.cpp`, `ring.cpp`, `scene.cpp` | The camera, how the two stand to each other and the edge of the arena, clearing a scene | 46 |
-| `match.cpp`, `buttons.cpp`, `sounds.cpp` | Who fights and which round it is, what a button starts, which sound plays when | 131 |
-| `moves.cpp`, `blows.cpp` | The scripts moves are written in, and what happens when a blow lands | 145 |
-| `fighters.cpp`, `stances.cpp`, `states.cpp`, `air.cpp`, `throws.cpp` | What a fighter does himself | 517 |
-| `reactions.cpp` | What is done to him: the reactions to blows, blocking, falling, getting up | 348 |
-| `drone.cpp` | The fighter the computer plays | 33 |
+| `process.cpp`, `lists.cpp`, `heap.cpp`, `stack.cpp` | The scheduler's processes, linked lists, memory blocks, the arcade's software stack | 58 |
+| `objects.cpp`, `animation.cpp`, `playing.cpp` | Objects and their parts, animations, and playing one while a move waits for it | 193 |
+| `vectors.cpp`, `chance.cpp` | Angles, vectors, rotations, and random numbers | 38 |
+| `particles.cpp`, `projectiles.cpp`, `hits.cpp`, `lights.cpp` | Sparks and dust, projectiles, blood, the glow of explosions | 50 |
+| `effects.cpp`, `effects_moves.cpp`, `explosion.cpp` | Fire, smoke, rings, lightning, acid, and a man blown to pieces | 193 |
+| `camera.cpp`, `ring.cpp`, `scene.cpp` | What the camera is made of, how the two stand to each other and the edge of the arena, clearing a scene | 45 |
+| `camera_work.cpp` | Where the camera goes: following the fight, the views before it, the curves in a finishing scene | 62 |
+| `match.cpp`, `buttons.cpp`, `sounds.cpp` | Who fights and which round it is, what a button starts, which sound plays when | 141 |
+| `moves.cpp`, `blows.cpp` | The scripts moves are written in, and what happens when a blow lands | 146 |
+| `fighters.cpp`, `stances.cpp`, `states.cpp`, `air.cpp`, `throws.cpp` | What a fighter does himself | 518 |
+| `reactions.cpp` | What is done to him: the reactions to blows, blocking, falling, getting up | 350 |
+| `specials.cpp`, `goro.cpp`, `own_moves.cpp` | The characters' special moves, what only Goro does, and states that only some have a use for | 270 |
+| `shots.cpp` | Everything that is thrown or shot | 146 |
+| `weapons.cpp` | Taking a weapon out, losing it, picking it up, and the blows with each | 106 |
+| `drone.cpp`, `thinking.cpp`, `drone_moves.cpp`, `answers.cpp` | The fighter the computer plays: what he sees, what he is up to, and how he answers each move | 298 |
+| `fatalities.cpp`, `finish_parts.cpp`, `scenes.cpp` | How a match ends: win poses, the first fatalities, and what a scene is made of | 274 |
+| `second_fatalities.cpp`, `seconds1.cpp`–`seconds8.cpp` | The second fatalities, the fan and the spikes | 519 |
+| `last_foe.cpp`, `places.cpp` | The end of the last opponent, and the places for models that are read during a fight | 35 |
 | `game.h`, `port.h` | The game's structures; its registers, its memory and its numbers | |
 | `install.cpp`, `install.h` | Puts all of it in the place of MK4.EXE's own code | |
 
-**Where it comes from.** Mortal Kombat 4 for the PC and Mortal Kombat Gold for the Dreamcast were both translated from the arcade game's assembly, routine by routine. [OpenMKGold](https://github.com/CodaLilitari/OpenMKGold) has been [rewriting Gold's](https://github.com/CodaLilitari/OpenMKGold/blob/main/docs/port.md) since 22 December 2026. 1,441 of the 1,614 routines it had by then have a twin in `MK4.EXE`, so their C became the first version of this, and the comparison with the original showed [where the two games differ](#where-pc-and-gold-differ). From now on, work on one of them is most of the work for the other.
+**Where it comes from.** Mortal Kombat 4 for the PC and Mortal Kombat Gold for the Dreamcast were both translated from the arcade game's assembly, routine by routine. [OpenMKGold](https://github.com/CodaLilitari/OpenMKGold) has been [rewriting Gold's](https://github.com/CodaLilitari/OpenMKGold/blob/main/docs/port.md) since 22 December 2026. 3,401 of the 3,786 routines it has so far have a twin in `MK4.EXE`, so their C became the first version of this, and the comparison with the original showed [where the two games differ](#where-pc-and-gold-differ). The other 41 here were written from the original alone. Work on one of the two games is most of the work for the other.
 
 ## What the game's code is like
 
@@ -59,11 +67,13 @@ mk4decomp's notes call several of these something else (`g_walkCallback` is R0, 
 | `0x004ED4D0` | The reactions to a blow, 216 of them |
 | `0x004F11D8` | Names of the 18 characters, in the order of their numbers |
 
-How a move works, with its states, its script and its box, is explained in [OpenMKGold's page](https://github.com/CodaLilitari/OpenMKGold/blob/main/docs/port.md#how-a-move-works). All of it holds here.
+How [a move](https://github.com/CodaLilitari/OpenMKGold/blob/main/docs/port.md#how-a-move-works) and [a fatality](https://github.com/CodaLilitari/OpenMKGold/blob/main/docs/port.md#how-a-fatality-works) work is explained on OpenMKGold's page. All of it holds here.
 
 ## Where PC and Gold differ
 
-Found by comparing, each at the address given:
+Found by comparing, each at the address given.
+
+**The fight**
 
 - **Characters.** MK4 has 18. Kitana (16) borrows Sonya's moves and throws and Reptile's voice (`0x0048A040`), Noob Saibot (17) Reiko's moves and Sub-Zero's throws.
 - **Weapons** are objects of the kinds 96 to 111. In Gold they are 208 and up.
@@ -72,7 +82,18 @@ Found by comparing, each at the address given:
 - **Tables instead of values.** Where Gold hands over two or three numbers, many PC routines get the address of a small table, and leave `AR3`, `AR0` or `AR4` just behind it.
 - **An uppercut can end the match in three ways** (`0x0046CD20`: `0x005416B8`, `0x005416BC`, `0x005416C0`). Gold's low punch has a check of that kind too, MK4's has not (`0x0046DCF0`).
 - **`allow_if_held`** (`0x0045F300`) also says yes while `0x00540440` is set. The routines that ask for a fatality's buttons copy that from `0x00541A00`, a switch the PC version has. What turns it on is not known yet.
+- **When the next man of a pair comes in** (`0x004694B0`), a picture asks for patience while the disc is read, and everything else stands still (`0x004AA830`). Gold reads without one.
+
+**The finishing moves**
+
+- **Kitana and Noob Saibot have none of their own.** Kitana does Sonya's, Noob Saibot Reiko's (`0x0043BDC0`, `0x00467D30`). In Gold, Kitana has both.
+- **Both fighters are read from the disc again** before one (`0x0048BCE0`, which only works while the byte `0x0054169C` is set). They have memory of their own. Gold keeps them in the four places for models that a scene also uses.
+- **The scenes' tables are filled in only then.** The 1998 program can't store the address of its own data as a word address, so it has lists of places and addresses that it goes through (`0x0041FCC0`). The list for the scenes, 301 entries at `0x004DC3F8`, waits for the first finishing move (`0x0041FCF0`). All others are gone through at the start.
+
+**Numbers**
+
 - **Products that go wrong.** Where a factor is known, the compiler sometimes made shifts and sums of the multiplication. Those have only 32 bits, so from a certain size on the result is wrong. The port has `times_constant` for them, because the game does play by those numbers.
+- **Mistakes the port keeps.** `0x004094D0` copies five of the nine numbers of a rotation. `0x0049D300` puts a particle at `F0`, `F1`, `F2`, though its callers have the place in `F1`, `F2`, `F3`. `0x0049D420` lays only the first particle of a cloud down.
 - **What the original forgets on its stack.** When a process gives up the CPU in the middle of a routine that has saved registers, they stay on the software stack until it is emptied (`0x004049C0`). Nothing ever reads them. The port keeps such things in variables and leaves nothing there.
 
 ## How a replacement fits in
@@ -81,7 +102,7 @@ Found by comparing, each at the address given:
 PORT(00409870) { list_append(AR1, AR0); }
 ```
 
-This line in `lists.cpp` says that `list_append` is the game's routine at `0x00409870`. The work is an ordinary function, and the rest of the port calls it directly. `port_install` ([`install.h`](../src/port/install.h)) writes a jump at each such address in MK4.EXE's code, so that the original's callers arrive here too. Both kinds of code work on the same memory, which is why a game that is a quarter ours still runs. It also means that the port is **32-bit** for now: the game's pointers are its addresses.
+This line in `lists.cpp` says that `list_append` is the game's routine at `0x00409870`. The work is an ordinary function, and the rest of the port calls it directly. `port_install` ([`install.h`](../src/port/install.h)) writes a jump at each such address in MK4.EXE's code, so that the original's callers arrive here too. Both kinds of code work on the same memory, which is why a game that is only partly ours still runs. It also means that the port is **32-bit** for now: the game's pointers are its addresses.
 
 It is C++20, for literals like `0.2_f`, numbers with a type of their own, and lists of routines that build themselves. No exceptions, no library beyond C's.
 
@@ -107,26 +128,28 @@ What the C++ has to respect:
 `python3 -B tools/port check GAME --work FOLDER` builds the **lab** ([`tools/port/lab`](../tools/port/lab)): a program that loads `MK4.EXE` at its own addresses inside a 32-bit Linux process and stands in for the 139 Windows functions it imports. Time is made up, so every run is the same. It needs no Windows, no screen and no emulator, and plays both fights of [traces.md](traces.md) in about two seconds. The check has three parts:
 
 1. **The two recorded fights.** The lab plays them with the original's code and then with the port in its place. The trace of each has to be the one that was recorded from the unmodified game on Windows, all 1,200 and 1,750 frames of it.
-2. **Call by call.** Whenever the game calls a routine the port has, the original runs first. Then the memory is put back, ours runs, and everything that either of them wrote is compared. The game goes on from the original's work, so a check never changes a run. The two fights use only 237 of the routines, so there are **trials** too: every 50 frames, thousands of calls on what is there at the moment, with a fighter and his process, objects, parts and small numbers. A routine with code that no comparison has reached yet gets more of them, with one of the two in the air, with a weapon, at another step, or with exactly the number in a field that the routine compares it with. What leads to new code is built upon. A second round then goes only to the routines that still have something left.
-3. **Moves.** A fighter begins one of the game's 228 moves and reactions, now and then with a weapon in his hand, and the game's logic plays on for 60 frames with random buttons. That is done once by the original alone and once with the port in place, and a sum over all the memory it has changed has to be the same. Then the calls within such moves are compared one by one.
+2. **Call by call.** Whenever the game calls a routine the port has, the original runs first. Then the memory is put back, ours runs, and everything that either of them wrote is compared. The game goes on from the original's work, so a check never changes a run. The two fights get to a small part of the routines only, so there are **trials** too: every 50 frames, thousands of calls on what is there at the moment, with a fighter and his process, objects, parts and small numbers. In a third of them the process is one of a finishing scene, with both fighters in its own words. A routine with code that no comparison has reached yet gets more of them, with one of the two in the air, with a weapon, at another step, or with exactly the number in a field that the routine compares it with. What leads to new code is built upon. A second round then goes only to the routines that still have something left. When the original crashes, never comes back or ends the game, the trial is given up.
+3. **Moves.** A fighter begins one of the game's 228 moves and reactions, now and then with a weapon in his hand, and the game's logic plays on for 60 frames with random buttons. Or he becomes one of the 18 characters and begins one of the finishing moves. Those get 960 frames, and what they need is read from the disc. All of it is done once by the original alone and once with the port in place, and a sum over all the memory it has changed has to be the same. Then the calls within such moves are compared one by one.
 
 **What counts as the same.** Every word of the game's memory, and every arcade register that somebody may read afterwards. [`analyse.py`](../tools/port/analyse.py) finds out which those are. It follows all paths through the whole program, and where a call goes through a pointer, it counts every routine whose address is used anywhere. `eax` counts where a caller reads it. These may differ:
 
 - registers that nobody reads any more, and what lies above the top of a stack;
-- *private* words, which the original writes only for itself, as `analyse.py` shows for each. The port may leave one alone, but not write something else there. It leaves 20 of them alone, 16 of which are the edges of the two boxes in the test whether a blow lands (`0x0048D7A0`);
+- *private* words, which the original writes only for itself, as `analyse.py` shows for each. The port may leave one alone, but not write something else there. It leaves about 20 of them alone, most of which are the edges of the two boxes in the test whether a blow lands (`0x0048D7A0`);
 - after a process has given up the CPU, the registers that the scheduler does not keep, and the stack pointer (see above);
 - 4 of the 28 bytes of each entry in the list of what is to be drawn (`0x00F6F1E0`), which the original copies from its stack without having set them.
 
-**The result of 23 December 2026**, with twelve seeds and 900 trials at a time (`--seeds 1,2,3,4,5,6,7,8,9,10,11,12 --trials 900`, 14 minutes on two cores; without these options it uses four seeds and takes 4 minutes):
+**The result of 23 December 2026**, with twelve seeds and 900 trials at a time (`--seeds 1,2,3,4,5,6,7,8,9,10,11,12 --trials 900`, about 45 minutes on two cores; without these options it uses four seeds and fewer trials):
 
 | Part | Compared | Differences |
 | --- | --- | ---: |
 | The two fights | all 2,950 frames, with the original's code and with the port | 0 |
-| Call by call | 1,300,653 calls to all 1,534 routines | 0 |
-| Moves | 6,480 of 60 frames each | 0 |
-| Call by call within moves | 1,193,056 calls to 520 routines | 0 |
+| Call by call | 1,280,843 calls to 3,408 routines | 0 |
+| Moves | 6,480, a quarter of them finishing moves | 0 |
+| Call by call within moves | 3,136,534 calls to 819 routines | 0 |
 
-37,018 of the 37,652 instructions of the original routines ran in one of these comparisons, 98.3%. The other 634 have been read beside the C++. 291 of those are nothing but the `ret` of a routine that would have returned early.
+106,800 of the 111,117 instructions of the original routines ran in one of these comparisons, 96.1%.
+
+**32 routines were never compared.** Some read models from the disc, which the lab does not do within a trial. The others need something that no trial has hit upon, such as a certain part of a certain model. Each of them has been read beside the original instead.
 
 **What this can't show.** A branch that never ran in a comparison proves nothing. The check writes the list of those into `unseen.txt`; most are for things that take more than a few changed values to set up. A trial need not make sense: now and then one overwrites a table or jumps into the middle of something, and the two then go wrong in different ways. A difference "in a trial" has to be looked at, but need not be a fault. One without these words always is.
 
@@ -141,6 +164,6 @@ The tests that need no game are `python3 -B tools/port test` and `tests/test_por
 
 ## Next
 
-- **The characters' special moves**, then fatalities and the rest of the fight. They are being written for Gold now and will be carried over in batches.
-- **Use it in the 1998 game on Windows.** The hook DLL ([replacements](replacements.md)) could call `port_install`. It is C and built with Microsoft's compiler, which has not seen this code yet. 12 of the hook's 66 replacements stand at addresses the port has as well.
+- **The rest of the fight** first: the conditions of the special moves, the texts for a row of blows, the characters' costumes. Then the course of a game, from choosing a character to the endings, the menus, and at last the drawing. They are written for [Gold](https://github.com/CodaLilitari/OpenMKGold/blob/main/docs/port.md#what-is-left) first and carried over in batches.
+- **Use it in the 1998 game on Windows.** The hook DLL ([replacements](replacements.md)) could call `port_install`. It is C and built with Microsoft's compiler, which has not seen this code yet. 16 of the hook's 66 replacements stand at addresses the port has as well.
 - **Use it in the standalone engine**, in the place of `omk4_sim`. The fight's rules only need the game's memory, not its program: a 32-bit address space filled from the player's own `MK4.EXE`. The step after that is a game whose pointers are not addresses, and so 64 bits.

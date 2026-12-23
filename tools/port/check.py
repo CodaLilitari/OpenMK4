@@ -147,14 +147,19 @@ def print_totals(totals, what):
     return not different
 
 
+def left_by_all(paths):
+    """What none of the runs has reached, as {(routine, stretch of code)}."""
+    left = [{(line.split("\t")[0], block) for line in path.read_text().splitlines() for block in line.split("\t")[3].split()} for path in paths]
+    return set.intersection(*left)
+
+
 def compare_calls(lab, seeds, trials, more):
-    """One run for each seed: the reports, and what none of them has reached, as {(routine, stretch of code)}."""
+    """One run for each seed: the reports, and what none of them has reached."""
     reports = [lab.work / f"calls-{seed}.tsv" for seed in seeds]
     unseen = [lab.work / f"unseen-{seed}.tsv" for seed in seeds]
     lab.play_all([(("arcade", "versus")[n % 2], "--check", r, "--trials", trials, "--unseen", u, "--seed", seed, *more)
                   for n, (r, u, seed) in enumerate(zip(reports, unseen, seeds))])
-    left = [{(line.split("\t")[0], block) for line in path.read_text().splitlines() for block in line.split("\t")[3].split()} for path in unseen]
-    return reports, set.intersection(*left)
+    return reports, left_by_all(unseen)
 
 
 def check_calls(lab, seeds, trials, more):
@@ -166,8 +171,12 @@ def check_calls(lab, seeds, trials, more):
         left &= still_left
     totals = add_up(reports)
     same = print_totals(totals, "Call by call")
+    return same, totals, left
+
+
+def report_unseen(lab, totals, left):
     if missing := [address for address, total in totals.items() if not total[1]]:
-        print(f"  {len(missing)} never compared: {' '.join(missing[:24])}{' ...' if len(missing) > 24 else ''}")
+        print(f"{len(missing)} routines were never compared: {' '.join(missing[:24])}{' ...' if len(missing) > 24 else ''}")
     lengths = {}
     for line in (lab.facts / "routines.txt").read_text().splitlines():
         address, blocks, *_ = line.split()
@@ -175,16 +184,16 @@ def check_calls(lab, seeds, trials, more):
             numbers = line.split()[7:7 + 2 * int(blocks)]
             lengths.update(((address, b), int(n, 16)) for b, n in zip(numbers, numbers[int(blocks):]))
     whole, missed = sum(lengths.values()), sum(lengths[b] for b in left)
-    print(f"  {whole - missed:,} of the originals' {whole:,} instructions ran in a comparison ({1 - missed / whole:.1%}); "
+    print(f"{whole - missed:,} of the originals' {whole:,} instructions ran in a comparison ({1 - missed / whole:.1%}); "
           f"the others are in {lab.work / 'unseen.txt'}", flush=True)
     by_routine = collections.defaultdict(list)
     for address, block in sorted(left):
         by_routine[address].append(f"{block}+{lengths[address, block]}")
     (lab.work / "unseen.txt").write_text("".join(f"{a} {totals[a][0]}: {' '.join(blocks)}\n" for a, blocks in by_routine.items()))
-    return same
 
 
 def check_moves(lab, seeds, frames, more):
+    """Whether they end the same, and how often each routine was compared in them, and what none has reached."""
     same, made = True, 0
     options = ["--moves", frames, "--rounds", 60]           # in each of the 8 or 10 pauses of a fight: every move at least once
     paths = [(seed, ("arcade", "versus")[n % 2], way, lab.work / f"moves-{seed}-{way or 'original'}.tsv")
@@ -199,11 +208,13 @@ def check_moves(lab, seeds, frames, more):
                 same = False
                 break
         same &= len(sums) == len(ours)
-    print(f"Moves: {made:,} of {frames} frames each{', all with the same end' if same else ''}", flush=True)
+    print(f"Moves: {made:,}{', all with the same end' if same else ''}", flush=True)
     reports = [lab.work / f"move-calls-{seed}.tsv" for seed in seeds]
-    lab.play_all([(("arcade", "versus")[n % 2], "--moves", frames, "--rounds", 8, "--seed", seed, "--check", r, *more)
-                  for n, (seed, r) in enumerate(zip(seeds, reports))])
-    return print_totals(add_up(reports), "Call by call within such moves") and same
+    unseen = [lab.work / f"move-unseen-{seed}.tsv" for seed in seeds]
+    lab.play_all([(("arcade", "versus")[n % 2], "--moves", frames, "--rounds", 8, "--seed", seed, "--check", r, "--unseen", u, *more)
+                  for n, (seed, r, u) in enumerate(zip(seeds, reports, unseen))])
+    totals = add_up(reports)
+    return print_totals(totals, "Call by call within such moves") and same, totals, left_by_all(unseen)
 
 
 def main(command, argv):
@@ -218,7 +229,7 @@ def main(command, argv):
         return subprocess.run(lab.command(args.fight, *args.options) if args.options else [str(lab.program)]).returncode
     parser.add_argument("--seeds", default="1,2,3,4", help="one run for each, which differ in their random numbers (1,2,3,4)")
     parser.add_argument("--trials", type=int, default=600, help="rounds of trials every 50 frames of a fight (600)")
-    parser.add_argument("--moves", type=int, default=60, help="frames for each of the moves (60; 0: no moves)")
+    parser.add_argument("--moves", type=int, default=60, help="frames for each of the moves, and 16 times that for a finishing move (60; 0: no moves)")
     parser.add_argument("--only", help="only these routines or files of the port, such as 0046cd20,hits.cpp")
     args = parser.parse_args(argv)
     started = time.time()
@@ -226,8 +237,14 @@ def main(command, argv):
     more = ["--only", re.sub(r"\b(0x)?00(?=[0-9a-f]{6}\b)", "", args.only.lower())] if args.only else []
     lab = Lab(args.game, args.work)
     ok = check_fights(lab)
-    ok &= check_calls(lab, seeds, args.trials, more)
+    same, totals, left = check_calls(lab, seeds, args.trials, more)
+    ok &= same
     if args.moves:
-        ok &= check_moves(lab, seeds, args.moves, more)
+        same, in_moves, left_in_moves = check_moves(lab, seeds, args.moves, more)
+        ok &= same
+        left &= left_in_moves
+        for address, total in in_moves.items():
+            totals[address][1] += total[1]
+    report_unseen(lab, totals, left)
     print(f"{'Everything agrees' if ok else 'SOMETHING DIFFERS'} ({time.time() - started:.0f} s). Reports: {lab.work}")
     return 0 if ok else 1

@@ -11,7 +11,6 @@
 enum { PROCESSES = 64, GUARD = 0x12345678, ENDED = -1 };
 
 #define SLOTS      0x0053C2E8u
-#define live_count GLOBAL(int32_t, 0x0053FDE4u)
 #define run_list   GLOBAL(uint32_t, 0x00528ABCu)   /* address of the first to run */
 
 static const struct process *process_at(uint32_t address) { return &GLOBAL(const struct process, address); }
@@ -205,11 +204,12 @@ void process_start_as_this(uint32_t routine) {      /* with the running one's id
     R2 = SELF->id;
     process_create(routine);
 }
-void process_kill_id(uint32_t id) {                /* every one that has it */
+void process_kill_like(uint32_t id, uint32_t mask) {       /* every one whose id has these bits */
     R0 = id;
-    R1 = 0xFFFFFFFFu;
+    R1 = mask;
     through(process_kill_all);
 }
+void process_kill_id(uint32_t id) { process_kill_like(id, 0xFFFFFFFFu); }
 
 /* ---- the running process's stack ----------------------------------------------------------------- */
 
@@ -242,22 +242,67 @@ PORT(0041fc50) { process_kill_all(); }
 PORT(0049cb30) { process_start(c->argument[0], c->argument[1]); }
 PORT(0049cb50) { process_create(AR2); }
 PORT(0049cb60) { through(process_find); }
-PORT(0049cb70)  { through(process_kill); }
+void process_stop(void) { through(process_kill); }
+PORT(0049cb70)  { process_stop(); }
 PORT(0049cb80) { process_find_id(R0); }
 PORT(0049cb90) { through(process_find_exact); }
 PORT(0049cba0)   { through(process_end_self); }
 PORT(0049cbb0)   { through(process_end_self); }
 PORT(0049cbc0)   { through(process_restart); }
+/* The same with a routine whose address stands somewhere. */
+void process_restart_from(uint32_t where) {
+    AR3 = REF(where);
+    AR1 = *VIEW(uint32_t, AR3++);
+    process_restart();
+}
+PORT(0048e670)   { process_restart_from(c->argument[0]); }
 PORT(0049cbf0) { through(process_kill_all); }
 
-PORT(00404b10) {
+/* The one with an id, but R0 and R1 stay: carry says whether there is one. */
+void process_look_for(uint32_t id) {
     uint32_t r0 = R0, r1 = R1;
-    R0 = c->argument[0];
+    R0 = id;
     R1 = 0xFFFF;
     through(process_find);
     R0 = r0;
     R1 = r1;
 }
+PORT(00404b10) { process_look_for(c->argument[0]); }
+/* From the process AR0 on, one with the id R0 that belongs to the object AR6: carry, or zero and AR0 is 0. */
+static void process_find_own(void) {
+    for (uint32_t at = ADDRESS(AR0); at; at = process_at(at)->next) {
+        if (process_at(at)->running) {
+            AR0 = REF(at);
+            R2 = process_at(at)->id;
+            if (R2 == R0 && process_at(at)->ar6 == AR6) {
+                FLAGS = (FLAGS | CARRY) & ~(uint32_t)ZERO;
+                return;
+            }
+        }
+    }
+    AR0 = 0;
+    FLAGS = (FLAGS & ~(uint32_t)CARRY) | ZERO;
+}
+void process_kill_own(uint32_t id) {
+    ref ar0 = AR0;
+    R2 = id;
+    process_find_id(id);
+    while (!(FLAGS & ZERO)) {
+        if (EDIT(struct process, AR0)->ar6 == AR6) {
+            AR2 = AR0;
+            through(process_kill);
+            process_find_id(id);
+            continue;
+        }
+        set_flag(ZERO, !AR0);
+        if (!AR0) break;
+        R1 = 0xFFFFFFFFu;
+        R0 = id;
+        through(process_find_own);
+    }
+    AR0 = ar0;
+}
+PORT(0049cc20) { process_kill_own(R0); }
 /* Ends every process with an id. */
 void process_kill_all_of(uint32_t id) {
     uint32_t r1 = R1, ar0 = AR0, ar2 = AR2;

@@ -38,7 +38,12 @@ struct process {
         uint32_t local[21];
         fixed number[21];
         ANONYMOUS struct { uint32_t two[2]; struct vector place, velocity; };        /* where what it makes is to be, and how fast */
-        ANONYMOUS struct { uint32_t frames; struct vector goal, goal_angles; };      /* where the camera is to be, and when */
+        ANONYMOUS struct {                         /* where the camera is to be, and when, and its way there */
+            uint32_t frames;
+            struct vector goal, goal_angles, goal_velocity, goal_spin;
+            uint32_t unused13;
+            ref starts, stops, starts_turning, stops_turning;
+        };
         ANONYMOUS struct {                         /* a fighter's */
             ref weapon;                            /* 30: the one in his hand, with animations and moves of its own, or 0 */
             uint32_t character;                    /* 34 */
@@ -69,6 +74,7 @@ enum { WAS_DOING = 4 };                            /* of the spare ones */
 
 /* While this is set, only processes with that routine run: whoever paused the game. */
 #define paused_by GLOBAL(uint32_t, 0x00541780u)
+#define live_count GLOBAL(int32_t, 0x0053FDE4u)    /* how many there are */
 
 /* The step a process's routine goes on with: 0 at first, and again unless it asks for another. */
 static inline uint32_t step_now(void) {
@@ -95,6 +101,7 @@ static inline void process_call(void (*routine)(void), uint32_t back, uint32_t s
     AR0 = self->stack;
     *EDIT(uint32_t, AR0) = step << 24 | (back & 0xFFFFFF);
     self->stack = ++AR0;
+    self->step = 0;
     routine();
     LEAVE = 1;
 }
@@ -105,13 +112,18 @@ void process_start(uint32_t routine, uint32_t id);
 void process_end(void);
 void process_end_self(void);
 void process_restart(void);
+void process_restart_from(uint32_t where);
 void process_find_exact(void);
 void process_replace(uint32_t routine, uint32_t id);
 void process_start_as_this(uint32_t routine);
 void process_kill_others(void);
+void process_stop(void);                           /* the process AR2 */
 void process_kill_all_of(uint32_t id);
 void process_kill_id(uint32_t id);
+void process_kill_like(uint32_t id, uint32_t mask);
 void process_find_id(uint32_t id);
+void process_look_for(uint32_t id);
+void process_kill_own(uint32_t id);                /* those that were started for the object AR6 */
 
 /* ---- chance (chance.cpp) ----------------------------------------------------------------------------- */
 
@@ -183,7 +195,7 @@ struct part {                                      /* a piece of an object's mod
 };
 static_assert(sizeof(struct part) == 19 * 4, "a part is 19 words");
 enum { PART_SIBLINGS = 4 };                        /* words to a part's link */
-enum { ANIMATED = 0x100 };                         /* the object's animation has angles for it */
+enum { UNSEEN = 4, ANIMATED = 0x100 };             /* it is not drawn; the object's animation has angles for it */
 
 struct motion {                                    /* what a part does by itself */
     uint32_t flags;                                /* 00: MOVES, TURNS, SIZED */
@@ -192,13 +204,18 @@ struct motion {                                    /* what a part does by itself
     int32_t wait;                                  /* 0C: frames until then */
     uint32_t draw;                                 /* 10: routine that draws the part */
     uint32_t shade;                                /* 14: how bright, up to 255; the process that made it at first */
-    struct vector velocity;                        /* 18 */
-    struct vector spin;                            /* 24 */
-    fixed unknown30[6];                            /* 30 */
+    union {
+        ANONYMOUS struct { struct vector velocity, spin, point; };   /* 18, 24; 30: a point on the part (PLACED) */
+        struct rotation turned;                    /* 18: how the part is turned in the world (TURNED) */
+        ANONYMOUS struct { ref with; uint32_t unused[2]; ref target; uint32_t unused2[2]; uint32_t frames; };    /* for effects:
+                                                      whom it stays with, whom it may hit, and for how long */
+    };
+    struct vector place;                           /* 3C: where that point is in the world */
     fixed size;                                    /* 48 */
 };
 static_assert(sizeof(struct motion) == 19 * 4, "a motion is 19 words");
-enum { MOVES = 1, TURNS = 2, SIZED = 8 };
+/* SCRIPT_OVER is set at the end of its script. */
+enum { MOVES = 1, TURNS = 2, PLACED = 4, SIZED = 8, TURNED = 0x10, SCRIPT_OVER = 0x400 };
 
 struct particle {                                  /* one of the places a part is drawn at */
     ref next;
@@ -230,17 +247,25 @@ static_assert(sizeof(struct particle) == 7 * 4, "a particle is 7 words");
 #define drawn_fe1c     GLOBAL(ref, 0x0053FE1Cu)
 
 ref  object_create(void);
+ref  object_from_model(void);                 /* AR1; 0, with zero set, if it failed. AR0 has the object */
+ref  object_from_mesh(void);
+ref  object_from_model_numbered(void);        /* the same with numbers and motions for its parts, and in AR6 as well */
+void object_draw_solid(void);
+ref  parts_from_model(void);                       /* AR1; the first of its parts in AR0, or 0 with zero set */
+void motion_with(uint32_t number);                 /* that part's motion of object AR6, in AR1 */
 void object_free(ref object);
 ref  part_create(void);
 void part_free(ref part, ref object);
 ref  part_with(ref object, uint32_t number);
 void part_set_mesh(ref part, ref mesh);
 void motion_set_script(ref motion, ref script);
+void object_change_meshes(void);                    /* of AR6: one after the other from the list AR1 */
 int  object_number_parts(ref object);
 int  object_add_motions(ref object);
 ref  object_find_part(ref object, uint32_t number);
 void object_free_quietly(ref object);
 ref  object_find_kind(uint32_t kind);
+void find_kind(void);                         /* AR0 is one of the kind R0, or 0 */
 void object_free_kind(uint32_t kind);
 void objects_init(void);
 void object_start(ref object);
@@ -253,6 +278,17 @@ void object_stop_turning(ref object);
 ref  part_from_mesh(ref mesh);
 ref  part_object(ref part);
 ref  part_add_motion(ref part);
+void part_enter(void);
+void part_detach(ref part, ref object);
+void part_attach(void);
+void part_add_beside(ref part, ref other);
+void object_hide(ref object);
+void show_flat(ref list, ref object, uint32_t flags);
+void picture_set_layer(uint32_t layer);
+void objects_free_kind(void);                 /* all in the world of the kind R0 */
+void all_unseen(ref list);                         /* none on the list is drawn any more */
+void height_from_part(void);                       /* the object AR6 is as high as its part 4 */
+void object_plain(void);
 void part_and_motion_with(uint32_t number);
 void object_sized(void);
 ref  opponent_of(ref object);
@@ -261,16 +297,12 @@ static inline void object_show(ref list, ref object) { list_prepend(list, object
 static inline void object_show_last(ref object) { list_append(world_objects, object); }
 void never_busy(void);
 
-/* Two of the game's own routines, not ours yet. */
-static inline int object_from_script(ref script) {              /* AR0 and AR6; 0, with zero set, if it failed */
-    R0 = script;
-    port_call(0x00407140u);
-    return !LEAVE && !(FLAGS & ZERO);
-}
-static inline void object_show_world(ref object) {
-    AR0 = object;
-    port_call(0x00406340u);
-}
+int  object_from_script(ref script);              /* AR0 and AR6; 0, with zero set, if it failed */
+void object_show_world(ref object);
+void object_clear_80(void);
+void show_in_world(void);                     /* AR6; AR0 stays */
+/* Works out where the points of the parts of object AR6 are, and how those are turned that want to know (struct motion). */
+static inline void parts_find_places(void) { port_call(0x004B8380u); }
 
 #define the_camera    GLOBAL(ref, 0x00528A90u)     /* the object the scene is seen from */
 #define light_1       GLOBAL(ref, 0x00535EF8u)     /* the scene's two, and one for effects */
@@ -309,6 +341,9 @@ enum : uint32_t {                                  /* characters, as in the list
     SCORPION, RAIDEN, SONYA, LIU_KANG, SUB_ZERO, FUJIN, SHINNOK, REIKO, QUAN_CHI, TANYA, REPTILE, KAI,
     JAREK, JAX, CAGE, GORO, KITANA, NOOB_SAIBOT
 };
+/* Weapons are objects of the kinds from 96 on (weapons.cpp). One of these has a motor: Sonya's. The other is nobody's, and
+ * lies about (guess: the rocks that some arenas have). */
+enum { WITH_MOTOR = 98, A_ROCK = 108 };
 /* Two are hidden, and have the animations and sounds of others. */
 static inline uint32_t as_another(uint32_t character, uint32_t kitana, uint32_t noob_saibot) {
     return character == KITANA ? kitana : character == NOOB_SAIBOT ? noob_saibot : character;
@@ -316,6 +351,7 @@ static inline uint32_t as_another(uint32_t character, uint32_t kitana, uint32_t 
 static inline uint32_t moves_like(uint32_t character) { return as_another(character, SONYA, REIKO); }
 static inline uint32_t throws_like(uint32_t character) { return as_another(character, SONYA, SUB_ZERO); }
 #define the_arena     GLOBAL(int32_t, 0x0053849Cu)
+#define arena_radius  GLOBAL(fixed, 0x005383ECu)
 #define kodes         GLOBAL(uint32_t, 0x00528AC0u)    /* a bit for each that two players can enter before a match */
 enum { ENDLESS_RUN = 0x4000 };
 #define frames_passed GLOBAL(uint32_t, 0x00538418u)
@@ -337,6 +373,7 @@ static constexpr struct {                          /* the direction from the fir
 /* The camera keeps to one side of the line between the two: a place on that side, and the direction to it. */
 #define camera_side FLAT_APART(0x00533CE8u, 0x00533CE0u)
 #define camera_way  FLAT_APART(0x00538734u, 0x0053FCE8u)   /* from the middle: length 1 */
+#define sides_swapped GLOBAL(uint32_t, 0x005386B0u)    /* the first one stands to the right on the screen */
 
 #define finishing_move GLOBAL(uint32_t, 0x005383B0u)   /* which one is on, or 0 */
 
@@ -368,10 +405,15 @@ void look_ahead(void);
 void shift_height(fixed by);
 void settle_height(void);
 void own_height(void);
+void opponent_height(void);
+void own_from_centre(void);
+void opponent_safe(void);
 void closing_in(void);
 void direction_to_opponent(void);
 void take_hold(void);
+void hook_timer(void);                             /* throws.cpp */
 void empty_run_meter(void);
+void empty_whole_run_meter(void);
 void happens_now(uint32_t what);
 uint32_t frames_since(uint32_t what);
 void test_block_held(void);
@@ -386,6 +428,7 @@ ref  own_animations(void);
 ref  animation_for(uint32_t where);
 void animation_of_three(uint32_t where);
 void fighter_ready_kept(void);
+void finish_music(void);
 #define FIGHTER_LANDS 0x00457D00u
 void fighter_lands(void);
 void face_opponent(void);
@@ -403,11 +446,29 @@ void both_move_in(void);
 void test_at_edge(void);
 void stand_as_first(void);
 void opponent_in_front(void);
+void before_opponent(void);                   /* the other way round: he is put there, in front of the opponent */
 void opponent_same_way(void);
 void look_same_way(ref object);
 void onto_line(fixed side);                        /* throws.cpp */
+void on_spiral(void);                              /* reactions.cpp: F0 and F1, by the angle F2 and F5 steps from F3 and F4 */
 void dust_at(void);
 void put_velocity_aside(void);
+void take_velocity_back(void);
+void put_place_aside(void);
+void take_place_back(void);
+void test_character(uint32_t which);
+void own_costume(void);                            /* match.cpp */
+int  plays_in_pairs(void);
+void until_he_fights(void);                   /* for process_call: until AR6 is one of the two */
+void is_meat(void);
+void turns_to_ice(void);                           /* the fighter AR6 */
+void own_colours(void);                                /* zero is set if AR6 is not */
+void is_fighter(void);                             /* zero is set if the object R0 is one of the two */
+void towards_ar5(void);
+void test_nearer(void);
+void face_away(void);
+void from_centre_of(ref object);
+void own_process(void);                            /* air.cpp */
 void allow_if_held(uint32_t list);                 /* stances.cpp */
 #define along_line FLAT_APART(0x0053839Cu, 0x0053835Cu) /* the direction of a throw */
 void driven(void);
@@ -423,8 +484,17 @@ ref  own_table(uint32_t number);
 
 /* ---- animation (animation.cpp, playing.cpp) --------------------------------------------------------------- */
 
+struct animation {
+    uint32_t frames;                               /* address of the first */
+    int32_t count;
+    uint16_t flags;                                /* MOVES_OBJECT */
+    uint16_t words;                                /* to a frame */
+};
+enum { MOVES_OBJECT = 1, POSE_WORDS = 3 };
+
 /* Pictures of the animation of object AR6. */
 void frame_show(void);
+void pose(void);                              /* as its frame says */
 void frame_go(uint32_t frame);
 void frame_play(void);
 void frame_play_fast(void);
@@ -434,12 +504,22 @@ void frame_run_new(void);
 void frame_next(void);
 void frame_go_next(void);
 void frame_run_back(void);
+void frame_go_on(void);
+void show_first(void);
+void show_last(void);
+void changes_to_ar1(void);
 void show_last_of(ref animation);
 void show_one_new(void);
 void frame_count_up(void);
+void object_step(int32_t step);
+void object_settle(ref object);
 void both_play(void (*play)(void));
 void object_blend(void);
+void part_unpack_places(void);
+void motion_step(ref part, ref motion);
+void object_set_scripts(void);
 void animation_waits(ref animation);
+void animation_hold(void);
 void animation_runs(ref animation);
 void animation_runs_at(uint32_t where);
 void animation_run(void);
@@ -448,6 +528,7 @@ enum { SOMERSAULT = REF(0x004FEB88u), JUMP = REF(0x004FEBACu), TURN = REF(0x004F
 /* For process_call: these return when it is done. */
 void play_from_here(void);
 void play_from_here_fast(void);
+void play_fast(void);
 void play_back_from_here(void);
 void play_from_first(void);
 void play_back(void);
@@ -458,6 +539,7 @@ void play_until(void);
 void play_from_first_until(void);
 void play_until_fast(void);
 void play_back_until(void);
+void play_faster_until(void);
 void play_slowly(void);
 void play_slowly_on(void);
 void play_slowly_frames(void);
@@ -476,6 +558,7 @@ void play_new_from_first(void);
 void play_or_think(void);
 void play_then(uint32_t list);          /* throws.cpp */
 void glow_while_above(void);
+void glow_until_lower(void);
 void show_first_picture(ref animation);
 void show_last_picture(ref animation);
 
@@ -502,22 +585,31 @@ void put_into(uint32_t state);
 void go_into(uint32_t state);
 void go_through(uint32_t state);
 
-enum { BLOWS_1 = REF(0x00540E28u), BLOWS_2 = REF(0x00540E78u), BLOWS_3 = REF(0x00540C80u), BLOWS_4 = REF(0x00540D38u) };   /* lists of them */
+/* Lists of them. The last one is for missiles. */
+enum { BLOWS_1 = REF(0x00540E28u), BLOWS_2 = REF(0x00540E78u), BLOWS_3 = REF(0x00540C80u), BLOWS_4 = REF(0x00540D38u), BLOWS_FROM_AFAR = REF(0x00540DC8u) };
+void test_blow(void);
 void try_blow(ref list);
 void take_health(void);
 void opponent_reacts(void);
 void opponent_begins(void);
 void for_opponent(uint32_t routine);
 void opponent_calls(uint32_t routine);
-void bleed(void);                             /* hits.cpp */
+void bleed(void);
+void bursts_of_blood(void);                             /* hits.cpp */
 
 void opponent_does(void);
 void opponent_suffers(void);
+void opponent_changes_back(void);
 void interrupt_opponent(void);
+void drop_weapon(void);                       /* reactions.cpp */
 
 /* What a fighter does by himself (stances.cpp, air.cpp). */
 void sway(void);
 void show_block(void);
+void lower_block(void);
+void show_ducked(void);
+void find_weapon(void);
+void take_weapon(void);
 void stand_anew(void);
 void by_stick(uint32_t list);
 void may_finish(void);
@@ -531,6 +623,47 @@ void blocking_low(void);
 void low_kick(void);
 void landing(void);
 void somersault(void);
+void tries_from_air(uint32_t list);
+void show_frames(uint32_t list);        /* states.cpp */
+void go_down(void);
+void both_ports(void);
+uint32_t stick(void);
+void jump_right(void);
+void jump_left(void);
+
+/* Weapons (weapons.cpp). */
+void arm(void);                               /* he takes his out */
+void lose_weapon(void);
+void take_into_hand(void);
+void weapon_comes_down(void);                        /* the weapon AR4, for process_call */
+#define WEAPON_FALLS 0x004945E0u                    /* the process of one that has been lost */
+void weapon_falls(void);
+void begins_to_turn(void);
+void turns_on(void);
+void turns_no_more(void);
+void hook_with(uint32_t list);
+void may_throw(void);                         /* states.cpp */
+void pressed_again(void);
+
+/* The special moves (specials.cpp). */
+void steered(void);
+void slows_down(void);
+void until_higher(void);
+void until_lower(void);
+void bounce_off(void);
+void bounce_off_far(void);
+void opponent_place(void);
+void opponent_to_him(void);
+void flight_over(void);
+void blades_in(void);
+void may_hit(void);                           /* goro.cpp. For process_call: R4 pictures in which the blow R5 may land */
+
+/* What they throw (shots.cpp). */
+void aims(void);
+int missile_from(uint32_t list);        /* AR0; zero is set if there is none left */
+void missile_begins(void);
+void set_off(void);
+void weapon_by_character(void);
 
 void after_move(void);
 void look_and_go_on(void);
@@ -550,8 +683,12 @@ void play_voice(void);
 void play_one_of(uint32_t list);
 void play_by_character(void);
 void play_random_step(void);
+void play_at(void);                           /* the one in the word R0 */
 void air_sound(void);
 void sounds_let_go(void);
+void motor_on(void);                          /* the noise of a weapon with a motor */
+void motor_off(void);
+void wanted_begin(void);                      /* the voices that were asked for */
 
 /* ---- buttons (buttons.cpp) ------------------------------------------------------------------------------ */
 
@@ -561,10 +698,14 @@ void buttons_reset(void);
 
 void shake(uint32_t how);
 void after_finish(uint32_t where);
+fixed off_centre(ref object);
 void camera_does(uint32_t where);
 void towards_place(void);
 void camera_forward(fixed steps);
 void camera_begin(void);
+void face_camera(void);
+void camera_flies(void);                      /* camera_work.cpp. For process_call: to the goal of the process */
+void view_numbered(void);                          /* R5, of the fighter AR4 */
 
 /* ---- particles (particles.cpp) ------------------------------------------------------------------------ */
 
@@ -573,10 +714,94 @@ void part_free_particles(ref part);
 void part_step_particles(ref part);
 void part_add_particles(ref part, uint32_t wanted);
 void part_add_half(ref part, uint32_t wanted);
+void particles_scatter(ref box);
+void particles_burst(ref first, ref burst);
+void particles_carry(void);                        /* those from AR0 on, by the vector AR1 */
+void particles_lie_down(void);                     /* those from AR0 on, all at the same height */
+void particles_slow(void);                         /* their velocity times the vector AR1 */
+void part_drop_particle(void);                     /* AR1 goes from the part AR0 */
+void particle_at(void);                            /* AR0, at F1, F2 and F3 */
+void process_place(ref process, ref place);
+void burst_begin(ref burst);
 void particle_place(ref particle, ref at);
 void particle_throw(ref particle, ref velocity);
 void process_place_at(ref process, ref object);
 void process_place_still(ref process);
+
+void picture_begin(fixed size, fixed spin, uint32_t draw);         /* projectiles.cpp */
+void picture_leave_world(void);
+void purple_blast(void);
+void purple_trail(void);
+
+/* ---- what flies off a fighter (hits.cpp), effects (effects.cpp) ----------------------------------------------- */
+
+enum { BLOOD = 194 };                              /* a kind of object */
+#define blood_is_on GLOBAL(int8_t, 0x004F160Cu)    /* a player can turn it off */
+fixed about_length(fixed x, fixed y);
+void splash_with(uint32_t numbers);
+void flash_begin(void);
+#define DROP_DRAW 0x00411890u
+void drop_draw(void);
+void vanish(void);                                 /* the object AR6 and the running process */
+void drops_there(void);                            /* bursts at the place AR0, with the velocity at AR1 */
+void ice_there(void);
+void ring_there(void);                        /* where AR6 is: a ring, */
+void orange_flash(void);                      /* and flashes */
+void large_flash(void);
+void green_flash(void);
+void slow_flash(void);
+void green_flash_too(void);
+void bursts_slower(void);                          /* with a fifth of its speed */
+void pieces_bounce(void);                     /* burning ones */
+void fire_trail(void);                        /* what the missile AR6 leaves behind */
+void skull_trail(void);
+void spark_near(void);
+void swarm_gathers(void);                     /* around the fighter AR6 */
+void splinters_fly(void);                     /* off him */
+void bursts_on_him(void);                          /* on his opponent */
+void part_to_object(void);                    /* part number R0 of AR6 comes off: AR0, or zero is set */
+void part_to_model(void);
+
+void screen_set(uint32_t brightness);
+void screen_flashes(void);                         /* effects_moves.cpp */
+void reptile_hurt(void);
+void into_the_camera(void);
+void light_gathers(void);                          /* in his hand */
+void green_light(void);                       /* where AR6 is */
+void streaks(void);
+#define shadow_is_other GLOBAL(uint32_t, 0x0053FF7Cu)       /* which of the two colours Cage's has */
+void whirlwind(void);
+void whirled(void);                                /* it is AR6 that it lifts */
+void ring_of_flames(void);
+void sprays(void);
+void mask_off(void);                               /* Scorpion's */
+void mask_on(void);
+void breathes_fire(void);
+void light_rises(void);                          /* it grows and rises between AR6 and the camera */
+void mouth_closed(void);
+void smoke_rises(void);                            /* from AR6 */
+void blood_drops_there(void);                      /* at the place AR0 */
+void blood_bursts_there(void);
+void burns(void);
+void stiffens(void);                               /* nothing moves any more on AR6, and nothing burns */
+void burns_no_more(void);
+void stops_572(void);
+void drop_from(void);
+void pool_there(void);
+void place_as(fixed sign);                         /* the part AR0 is where AR1 is, or on the other side */
+void bursts_to_pieces(void);                  /* explosion.cpp. For process_call: his opponent does */
+void drop_ahead(void);
+
+/* ---- places for models (places.cpp) ------------------------------------------------------------------ */
+
+void places_for_two(void);
+void place_find(void);                             /* R0, or -1 */
+void place_keep(void);
+void models_go(uint32_t group);
+void fighters_read(void);                          /* in the version for a fatality */
+void model_read(void);                        /* the model AR0 */
+void model_read_and_tell(void);               /* the word AR4 is 1 then */
+void model_read_into(void);                   /* place R1 */
 
 /* ---- memory blocks (heap.cpp) ----------------------------------------------------------------------- */
 
@@ -590,6 +815,7 @@ void words_clear(uint32_t address, int32_t count);
 void lights_init(void);
 void glow_reset(void);
 void glow_add(uint32_t colour);
+void glow_add_times(uint32_t colour, uint32_t times);
 void glow_from(ref object);
 void part_shade(ref motion);
 
@@ -609,10 +835,16 @@ void part_shade(ref motion);
 #define quarter_turn GLOBAL(fixed, 0x004D331Cu)
 
 fixed angle_wrap(fixed angle);
+void cosine_fine(void);                            /* of the angle R2, in finer steps */
+void sine_fine(void);
+void angles_wrap(void);                            /* the three at AR0 */
+void angles_half(ref angles);                      /* between half a turn back and half a turn on */
+void angles_whole(ref angles);                     /* between none and a whole turn */
 static inline fixed turn_back(fixed angle) { return angle < 0.0_f ? full_turn : minus_turn; }
 void angles_add(struct vector *out, const struct vector *a, const struct vector *b);
 void vector_add(struct vector *out, const struct vector *a, const struct vector *b);
 void vector_subtract(struct vector *out, const struct vector *a, const struct vector *b);
+void angles_between(struct vector *out, const struct vector *a, const struct vector *b);
 void rotation_from_angles_or_none(struct rotation *out, const struct vector *angles);
 void rotate_and_add(struct vector *out, const struct rotation *r, const struct vector *v, const struct vector *add);
 
@@ -629,5 +861,11 @@ void rotation_from_angles(ref out, ref angles);
 void rotate(ref out, ref rotation, ref v);
 void rotation_upright_of(ref out);                 /* by the angle in R2, about the upright axis */
 void vector_negate(ref v);
+void vector_normalize(void);                       /* AR0 */
+void vector_scale(void);                           /* AR0 is AR1 times F0 */
+void angles_towards(void);                    /* AR0: under which angles the place AR1 is seen from AR2 */
+void distance_on_ground(void);                     /* F0: from R2 to AR2. AR0 is R2 then */
+void vector_limit(struct vector *out, const struct vector *v, fixed limit);
+void vector_vary(void);                            /* AR0: each axis times something from F1 to F2 */
 
 #endif

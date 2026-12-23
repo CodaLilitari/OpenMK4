@@ -69,7 +69,7 @@ static void measure(fixed direction) {
 }
 
 /* Is the opponent in the blow's box? AR0 and R0 are the list and the number in it, and AR0 is the blow afterwards. */
-static void test_blow(void) {
+void test_blow(void) {
     R1 = no_blows;
     if (R1) {
         misses();
@@ -80,7 +80,7 @@ static void test_blow(void) {
     AR2 = AR6;
     AR6 = SELF->opponent;
     motions_start_over();
-    port_call(0x004B8380u);                     /* where all his parts are */
+    parts_find_places();
     if (LEAVE) return;
     ref him = AR6;
     AR6 = AR2;
@@ -308,5 +308,6 @@ void try_blow(ref list) {
 }
 PORT(0048d420) { try_blow(BLOWS_1); }
 PORT(0048d440) { try_blow(BLOWS_2); }
+PORT(0048d460) { try_blow(BLOWS_FROM_AFAR); }
 PORT(0048d480) { try_blow(BLOWS_3); }
 PORT(0048d4a0) { try_blow(BLOWS_4); }

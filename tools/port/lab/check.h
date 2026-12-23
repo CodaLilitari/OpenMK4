@@ -51,9 +51,10 @@ uint64_t world_changes(FILE *list);                /* a sum over all that is dif
 /* ---- for the signal handler (play.c) ------------------------------------------------------------------------------------ */
 
 int  tracked_write(uint32_t address);              /* 1 if it was the first write to a page */
-void guard_leave(int why);                         /* out of a call that has gone wrong: 1 a crash, 2 no end, 3 too much written */
+void guard_leave(int why);                         /* out of a call that has gone wrong: 1 a crash, 2 no end, 3 too much written, 5 it calls Windows */
 int  trap_hit(uint32_t eip);                       /* a mark of trials.c */
 void stepped(uint32_t eip);                        /* one instruction, for --step */
+_Noreturn void game_ends(uint32_t code);           /* it calls ExitProcess; in a trial that is only the end of the call */
 extern volatile int guarding;
 extern int time_limit;                             /* for a call, in hundredths of a second */
 extern uint32_t crash_at, crash_on;                /* where the last one that went wrong stopped, and the address it wanted */

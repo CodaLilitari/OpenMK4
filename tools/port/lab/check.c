@@ -254,6 +254,12 @@ static void write_note(const char *format, ...) {
     note += n < note_end - note ? n : note_end - note - 1;
 }
 
+/* A few routines leave the address of a variable on the PC's stack in a register. It means nothing once they are back. */
+static int on_pc_stack(uint32_t ref) {
+    uint32_t a = ref << 2;
+    return a < apart_top + 1024 && a >= apart_top - (1 << 19);
+}
+
 /* Has ours left the same behind? A private word it may have left alone. */
 static int same_as_theirs(const struct routine *r) {
     int same = 1;
@@ -268,6 +274,7 @@ static int same_as_theirs(const struct routine *r) {
             int number = register_number(a);
             if (ours[w] == their[w] || (leaves && forgotten(a)) || above_a_stack(a, sp)) continue;
             if (number >= 0 && !(r->after >> number & 1)) continue;             /* nobody reads this register after it */
+            if (number >= 0 && on_pc_stack(their[w])) continue;
             if (is_private(a) && ours[w] == ((const uint32_t *)(const void *)inner.old[i])[w]) continue;            /* ours has left it alone */
             same = 0;
             write_note("%s %x, ours %x; ", name_of(a), their[w], ours[w]);
@@ -310,6 +317,27 @@ static void step_both(const struct routine *r, const struct frame *f, const stru
     step_through = 0;                              /* once is enough */
 }
 
+/* With a model that is none, the original goes down from part to part until it has none left. It may read its own software
+ * stack as part of that model, where ours has something else. The game never needs that many words of it. */
+static int went_deep(void) {
+    enum { MANY = STACK_START + 4 * 200 };
+    for (int i = 0; i < inner.count; i++) {
+        uint32_t page = page_address(inner.page[i]);
+        if (page + PAGE <= MANY || page >= STACK_END) continue;
+        const uint32_t *now = (const uint32_t *)(uintptr_t)page, *was = (const uint32_t *)(const void *)inner.old[i];
+        for (uint32_t w = page < MANY ? (MANY - page) / 4 : 0; w < PAGE / 4 && page + 4 * w < STACK_END; w++) if (now[w] != was[w]) return 1;
+    }
+    return 0;
+}
+
+/* For the report: why a routine has never been compared. */
+static void why_not(struct routine *r, int why) {
+    static const char *const reasons[] = {"", "", "does not come back", "writes too much", "spoils the registers or its stack", "calls Windows"};
+    if (r->compared) return;
+    if (why != 1) snprintf(r->note, sizeof r->note, "the original %s", reasons[why]);
+    else snprintf(r->note, sizeof r->note, "the original crashes at %08x, on %08x", crash_at >= MIRROR + TEXT_START && crash_at < MIRROR + TEXT_END ? crash_at - MIRROR : crash_at, crash_on);
+}
+
 /* 1 the same, 0 different, -1 given up: then nothing has happened. */
 static int compare(struct routine *r, const struct frame *f, uint32_t *result) {
     uint64_t clock_before = clock_us, clock_after;
@@ -322,6 +350,7 @@ static int compare(struct routine *r, const struct frame *f, uint32_t *result) {
     original_runs = 0;
     sp = WORD(STACK_POINTER) * 4;
     if (WORD(LEAVES) > 1 || sp < STACK_START - 32 || sp >= STACK_END) why = 4;     /* a trial made it write over the registers */
+    if (trial && went_deep()) why = 4;
     if (went_outside || (trial && called_windows)) why = 5;
     last_fresh = fresh_after(!why);
     if (why) {
@@ -330,6 +359,7 @@ static int compare(struct routine *r, const struct frame *f, uint32_t *result) {
         clock_us = clock_before;
         inside = 0;
         r->given_up++;
+        why_not(r, why);
         return -1;
     }
     clock_after = clock_us;
@@ -481,7 +511,7 @@ void check_report(const char *path) {
     for (int i = 0; i < routine_count; i++) {
         const struct routine *r = &routines[i];
         fprintf(f, "%06x\t%s:%d\t%llu\t%llu\t%llu\t%s\n", r->address, r->file, r->line, (unsigned long long)r->compared,
-                (unsigned long long)r->different, (unsigned long long)r->given_up, r->different ? r->note : "");
+                (unsigned long long)r->different, (unsigned long long)r->given_up, r->different || !r->compared ? r->note : "");
     }
     fclose(f);
 }

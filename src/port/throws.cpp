@@ -49,7 +49,7 @@ PORT(0042cc80) { change_if_he_is(); }
 
 static void hold_timer(void) { R0 = finish_timer = 2; }
 PORT(0042c3c0) { hold_timer(); }
-static void hook_timer(void) { OBJECT(AR6)->hook = AR0 = 0x0042C3C0u; }
+void hook_timer(void) { OBJECT(AR6)->hook = AR0 = 0x0042C3C0u; }
 PORT(0042c3a0) { hook_timer(); }
 static void opponent_held(void) {
     doing(1281);

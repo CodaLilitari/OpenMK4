@@ -18,7 +18,7 @@ static uint16_t brighter(uint16_t now, uint32_t by) {
 }
 
 /* Adds a colour given as RRGGBB, that many times. It then comes from nowhere in particular. */
-static void glow_add_times(uint32_t colour, uint32_t times) {
+void glow_add_times(uint32_t colour, uint32_t times) {
     struct glow *glow = &the_glow;
     glow->red.is = brighter(glow->red.is, times * (uint32_t)((int32_t)colour >> 16));
     glow->green.is = brighter(glow->green.is, times * (colour >> 8 & 0xFF));
@@ -76,8 +76,6 @@ void lights_init(void) {
     }
 }
 PORT(00464340) { lights_init(); }
-
-/* Two more for a fight, straight above. */
 
 /* Object AR0 is lit by the effects' light, which stands close behind the camera. */
 PORT(00403c20) {

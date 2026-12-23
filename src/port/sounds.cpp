@@ -10,6 +10,15 @@ void play_sound(int32_t number) { ((void (*)(int32_t))0x004BD7C0)(number); }
 static int32_t sound_at(uint32_t address) { return GLOBAL(const uint16_t, address); }
 static void play_if_any(uint32_t address) { if (sound_at(address)) play_sound(sound_at(address)); }
 
+/* The one that the word at R0 names. */
+void play_at(void) {
+    if (GLOBAL(int32_t, 0x0053FD40u) < 0 || (int32_t)R0 < 0) return;
+    AR0 = R0;
+    R0 = *VIEW(uint32_t, AR0);
+    play_sound((int32_t)R0);
+}
+PORT(0048a010) { play_at(); }
+
 void play_from_list(int list, uint32_t which) {
     static const struct { uint32_t first, count; } lists[] = {         /* SOUNDS_1 to SOUNDS_4 */
         {0x004ED998u, 51}, {0x004EDA00u, 113}, {0x004EDAE0u, 20}, {0x004EDD18u, 66}};
@@ -82,8 +91,9 @@ PORT(0048a280) { play_by_character(); }
 #define second_voice GLOBAL(uint32_t, 0x0053FF28u)
 #define last_voice   GLOBAL(uint32_t, 0x005386F0u)     /* that of the sound started last */
 
-PORT(0048a180) { wanted |= R0; R1 = wanted; }
-PORT(0048a1b0) {
+static void want(uint32_t which) { R0 = which; wanted |= which; R1 = wanted; }
+PORT(0048a180) { want(R0); }
+void wanted_begin(void) {
     if (!first_voice && wanted & 1) {
         R2 = 505;
         play_numbered();
@@ -95,17 +105,24 @@ PORT(0048a1b0) {
         second_voice = last_voice;
     }
 }
+PORT(0048a1b0) { wanted_begin(); }
+void motor_on(void) {
+    if (wanted & 1) return;
+    want(1);
+    wanted_begin();
+}
 PORT(0048a1a0) { first_voice = 0; }
 static void stop(uint32_t *voice) {
     if (*voice) ((void (*)(int32_t, uint32_t))0x004C27E0)(-1, *voice);
     *voice = 0;
 }
 static void second_off(void) { R1 = wanted &= ~2u; stop(&second_voice); }
-static void first_off(void) { R1 = wanted &= ~1u; stop(&first_voice); }
+void motor_off(void) { R1 = wanted &= ~1u; stop(&first_voice); }
 PORT(0048a210) { second_off(); }
-PORT(004988f0) { first_off(); }
+PORT(004988f0) { motor_off(); }
 void sounds_let_go(void) {
     wanted = 0;
-    first_off();
+    motor_off();
     second_off();
 }
+PORT(0048a250) { play_one_of(0x004ED828u); }                                /* somebody burns */

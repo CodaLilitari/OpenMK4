@@ -12,19 +12,19 @@
 /* ---- what most of them begin with ------------------------------------------------------------------------------------ */
 
 /* He lets go of his weapon, unless a kode says that he keeps it. */
-static void drop_weapon(void) {
+void drop_weapon(void) {
     R0 = SELF->weapon;
     if (!R0) return;
     AR0 = R0;
     R0 = *VIEW(uint32_t, AR0);
-    if (R0 != 108) {
+    if (R0 != A_ROCK) {
         R0 = kodes;
         if (R0 & 1024) return;
     }
-    port_call(0x004933C0u);                     /* it is an object of its own now */
+    lose_weapon();
     if (LEAVE) return;
     AR4 = AR0;
-    process_start(0x004945E0u, 96);
+    process_start(WEAPON_FALLS, 96);
 }
 PORT(00494570) { drop_weapon(); }
 
@@ -311,7 +311,7 @@ static void forgets_all(void) {
     AR0 = SELF->weapon;
     if (AR0) {
         R0 = *VIEW(uint32_t, AR0);
-        if (R0 == 108) {
+        if (R0 == A_ROCK) {
             drop_weapon();
             if (LEAVE) return;
         }
@@ -343,10 +343,7 @@ static void forgets_all(void) {
     settle_height();
     if (LEAVE) return;
     R0 = AR6 == fighter_1 ? character_1 : character_2;
-    if (R0 == REPTILE) {
-        port_call(0x0040EB80u);
-        if (LEAVE) return;
-    }
+    if (R0 == REPTILE) reptile_hurt();
     R0 = kodes;
     if (R0 & 0x2000) return;
     F0 = SELF->damage;
@@ -374,9 +371,8 @@ enum { FROZEN = 0x1003 };
 static void undo_freeze(void) {
     R0 = SELF->doing;
     if (R0 != FROZEN) return;
-    port_call(0x0048CF40u);
-    if (LEAVE) return;
-    port_call(0x0040CD20u);
+    own_colours();
+    splinters_fly();
     if (LEAVE) return;
     play_from_list(SOUNDS_2, R0 = 59);
 }
@@ -418,8 +414,7 @@ PORT(00486430) {
         shivers(0x00486430u);
         return;
     }
-    port_call(0x0048CF40u);
-    if (LEAVE) return;
+    own_colours();
     if (R4 == 1) {
         script(0x004ECD20u);
         return;
@@ -456,8 +451,9 @@ static void freezes(void) {
     state_set(8);
     play_from_list(SOUNDS_2, R0 = 1);
     if (LEAVE) return;
-    port_call(0x0048CE50u);
-    R4 = LEAVE;
+    turns_to_ice();
+    if (LEAVE) return;
+    R4 = 0;
     he_in_air();
     if (FLAGS & CARRY) R4 = 1;
     R5 = 6;
@@ -472,7 +468,7 @@ PORT(00486260) {                                                   /* 151 */
 
 /* ---- he blocks ------------------------------------------------------------------------------------------------------------- */
 
-static void spark(void) {                     /* half way between the two */
+static void spark(void) {                          /* half way between the two */
     uint32_t r0 = R0, r1 = R1, r4 = R4, r5 = R5;
     direction_to_opponent();
     if (LEAVE) return;
@@ -485,8 +481,7 @@ static void spark(void) {                     /* half way between the two */
     AR0 = AR7 + 25;
     *EDIT(struct vector, AR0) = vector{F0, F2, F1};
     AR1 = REF(0x004ECE3Cu);
-    port_call(0x0040BA70u);
-    if (LEAVE) return;
+    ice_there();
     R0 = r0;
     R1 = r1;
     R4 = r4;
@@ -627,10 +622,8 @@ PORT(00487540) {                                                   /* 210 */
 /* ---- he staggers ---------------------------------------------------------------------------------------------------------- */
 
 PORT(00481350) {
-    port_call(0x00416CB0u);
-    if (LEAVE) return;
-    R0 = 181;
-    port_go_on(0x0049CC20u);
+    mask_on();
+    process_kill_own(R0 = 181);
 }
 static void hurt_by_sound(int list, uint32_t which) { play_from_list(list, R0 = which); }
 
@@ -1232,8 +1225,7 @@ PORT(00483ca0) {                                                   /* 173 */
     }
     forgets_all();
     if (LEAVE) return;
-    port_call(0x00416E20u);
-    if (LEAVE) return;
+    smoke_rises();
     he_in_air();
     R0 = 0;
     if (!(FLAGS & CARRY)) {
@@ -1296,7 +1288,7 @@ PORT(004840b0) {                                                   /* 108 */
     R0 = 3;
     play_voice();
     if (LEAVE) return;
-    port_call(0x004933C0u);
+    lose_weapon();
     if (LEAVE) return;
     AR4 = AR0;
     if (!AR0) {
@@ -1315,7 +1307,7 @@ PORT(00484150) {                             /* the weapon's process */
     AR1 = SELF->opponent_process;
     R0 = VIEW(struct process, AR1)->doing;
     if (R0 != 1025) {
-        port_go_on(0x004945E0u);
+        weapon_falls();
         return;
     }
     AR0 = AR1 == fighter_1_process ? fighter_1 : fighter_2;
@@ -1990,7 +1982,7 @@ PORT(004875c0) {
         process_sleep(1, 0x004875C0u, 3);
         return;
     default:
-        port_call(0x0048E810u);
+        opponent_safe();
         if (FLAGS & CARRY) {
             opponent_in_air();
             if (FLAGS & CARRY) {
@@ -2089,7 +2081,7 @@ PORT(00487a10) {                                                    /* 164 */
 
 /* Whirled round the other one, on a spiral outwards: F7 is the angle, F6 how far away. */
 #define WHIRLED 0x00487A60u
-static void on_spiral(void) {
+void on_spiral(void) {
     fixed angle = F2;
     F1 = cosine_of(F2);
     sine_of(F2);
@@ -2180,12 +2172,29 @@ PORT(00487a60) {                                                   /* 98 */
 /* ---- lifted -------------------------------------------------------------------------------------------------------------------------------- */
 
 #define HANGS 0x00488240u
+PORT(00488240) {
+    switch (step_now()) {
+    case 0: process_sleep(8, HANGS, 1); return;
+    case 1:
+        play_from_list(SOUNDS_2, R0 = 64);
+        if (LEAVE) return;
+        OBJECT(AR6)->fall = F0 = -0.002_f;
+        process_call(wait_until_rising, HANGS, 2);
+        return;
+    case 2: process_sleep(8, HANGS, 3); return;
+    default: process_return();
+    }
+}
 static void falls_slowly(void) {
     OBJECT(AR6)->fall = F0 = 0.002_f;
     stack_push(HANGS);
     wait_to_fall();
 }
 PORT(00488200) { falls_slowly(); }
+PORT(004881d0) {
+    show_last_picture(REF(0x004FE690u));
+    if (!LEAVE) do_script(0x004ECFC8u);
+}
 #define LIFTED 0x00487F20u
 PORT(00487f20) {                                                   /* 92 */
     uint32_t step = step_now();
@@ -2198,8 +2207,7 @@ PORT(00487f20) {                                                   /* 92 */
         play_voice();
         if (LEAVE) return;
         animation_runs(REF(0x004FDDCCu));
-        port_call(0x00414920u);
-        if (LEAVE) return;
+        whirled();
         OBJECT(AR6)->fall = F0 = -0.01_f;
         process_sleep(10, LIFTED, 1);
         return;
@@ -2551,7 +2559,7 @@ static void flies_off(void) {
 PORT(00481c60) { flies_off(); }
 PORT(00481af0) {
     R0 = R4;
-    port_call(0x00409420u);
+    part_to_object();
     if (LEAVE) return;
     if (FLAGS & ZERO) {
         process_end();
@@ -2571,7 +2579,7 @@ PORT(00481af0) {
 }
 PORT(00481bd0) {
     R0 = R4;
-    port_call(0x004096B0u);
+    part_to_model();
     if (LEAVE) return;
     if (FLAGS & ZERO) {
         process_end();

@@ -26,12 +26,12 @@ static void play_one(player *play, uint32_t routine) {
 }
 
 /* It does not go on by itself any more. */
-static void hold(void) { AR0 = AR6; object_stop(AR0); }
+void animation_hold(void) { AR0 = AR6; object_stop(AR0); }
 
 /* ---- to the end ------------------------------------------------------------------------------------------- */
 
 static void play_to_end(player *play, uint32_t routine) {
-    if (!step_now()) hold();
+    if (!step_now()) animation_hold();
     play_one(play, routine);
 }
 static void to_end(void) { play_to_end(frame_play, 0x00429520u); }
@@ -47,7 +47,9 @@ void play_from_here(void) { frame_noted(); to_end(); }
 void play_from_here_fast(void) { frame_noted(); to_end_fast(); }
 void play_back_from_here(void) { frame_noted(); to_begin(); }
 void play_from_first(void) { from_first(); to_end(); }
+void play_fast(void) { R0 = 0; to_end_fast(); }
 PORT(00428d10) { play_from_here(); }
+PORT(00429220) { play_fast(); }
 PORT(00429200) { play_from_here_fast(); }
 PORT(00428d50) { play_from_first(); }
 
@@ -64,7 +66,7 @@ PORT(00429460) { play_back(); }
 
 void play_frames(void) {
     if (!step_now()) {
-        hold();
+        animation_hold();
     } else if (--R5) {
     } else {
         process_return();
@@ -143,7 +145,7 @@ PORT(00429230) { play_until_fast(); }
 
 void play_back_until(void) {
     if (!step_now()) {
-        hold();
+        animation_hold();
     } else {
         R1 = (uint32_t)OBJECT(AR6)->frame;
         if ((int32_t)R1 <= (int32_t)R5) {
@@ -187,13 +189,39 @@ static void one_and_a_half(void) {
     }
 }
 PORT(00429120) { one_and_a_half(); }
+void play_faster_until(void) {                /* that way until picture R5 */
+    if (step_now()) {
+        if (FLAGS & CARRY) {
+            back_with_end();
+            return;
+        }
+        frame_next();
+        R1 = (uint32_t)OBJECT(AR6)->frame;
+        if ((int32_t)R1 >= (int32_t)R5) {
+            frame_show();
+            if (!LEAVE) process_return();
+            return;
+        }
+    }
+    process_call(one_and_a_half, 0x00428F60u, 1);
+}
+PORT(00428f60) { play_faster_until(); }
 
-static void show_last(void) {
+void show_last(void) {
     AR0 = OBJECT(AR6)->animation;
     R0 = *VIEW(uint32_t, AR0 + 1) - 1;
     frame_go(R0);
 }
 PORT(004298d0) { show_last(); }
+
+/* The next picture. The last one stays. */
+void frame_go_on(void) {
+    AR0 = OBJECT(AR6)->animation;
+    R0 = (uint32_t)OBJECT(AR6)->frame + 1;
+    if ((int32_t)R0 >= VIEW(struct animation, AR0)->count) show_last();
+    else frame_go(R0);
+}
+PORT(004297f0) { frame_go_on(); }
 
 void play_slowly_on(void) {
     if (step_now()) {
@@ -233,7 +261,7 @@ PORT(00429040) { play_slowly_frames(); }
 /* From how he stands into picture R5 of AR4, R6 of the way more in each frame, beginning at R7. AR5 is a routine to call
  * every frame, or 0. */
 static void blend_begin(void) {
-    hold();
+    animation_hold();
     AR0 = OBJECT(AR6)->animation;
     int32_t count = *VIEW(int32_t, AR0 + 1);
     R0 = (uint32_t)OBJECT(AR6)->frame;
@@ -270,7 +298,7 @@ void play_new_fast(void) {
         return;
     }
     if (!step) {
-        hold();
+        animation_hold();
         R0 = 0;
         OBJECT(AR6)->frame = 0;
     }
@@ -314,9 +342,9 @@ PORT(00428720) {
     AR3 = REF(c->argument[0]);
     show_last_of(*VIEW(ref, AR3++));
 }
-static void show_first(void) { R0 = 0; frame_go(0); }
+void show_first(void) { R0 = 0; frame_go(0); }
 PORT(00429940) { show_first(); }
-static void changes_to_ar1(void) { OBJECT(AR6)->animation = AR1; }
+void changes_to_ar1(void) { OBJECT(AR6)->animation = AR1; }
 void show_last_picture(ref animation) { AR1 = animation; changes_to_ar1(); show_last(); }
 void show_first_picture(ref animation) { AR1 = animation; changes_to_ar1(); show_first(); }
 PORT(004298b0) { changes_to_ar1(); show_last(); }
@@ -442,15 +470,14 @@ static void glow_until(int higher, uint32_t routine) {
     }
     process_sleep(1, routine, 1);
 }
-PORT(0048f5c0) { glow_until(1, 0x0048F5C0u); }
+void glow_until_lower(void) { glow_until(1, 0x0048F5C0u); }
+PORT(0048f5c0) { glow_until_lower(); }
 void glow_while_above(void) { glow_until(0, 0x0048F640u); }
 PORT(0048f640) { glow_while_above(); }
 
-/* Takes R6 off the number at AR5 in every frame, until it is not above R7. */
-
 /* The new animation AR5, for R5 pictures or to its end. */
 static void new_picture(void) { stack_push(0x004284B0u); show_one_new(); }
-void play_new_frames(void) { hold(); new_picture(); }
+void play_new_frames(void) { animation_hold(); new_picture(); }
 PORT(00428490) { new_picture(); }
 PORT(00428470) { play_new_frames(); }
 PORT(004284b0) {
@@ -462,14 +489,12 @@ PORT(004284b0) {
 static void new_to_end(void) { stack_push(0x00428380u); show_one_new(); }
 PORT(00428360) { new_to_end(); }
 PORT(00428380) { if (FLAGS & ZERO) process_return(); else new_to_end(); }
-static void hold_and_new(void) { hold(); new_to_end(); }
+static void hold_and_new(void) { animation_hold(); new_to_end(); }
 PORT(00428340) { hold_and_new(); }
 static void new_from(uint32_t frame) { OBJECT(AR6)->frame = (int32_t)(R0 = frame); hold_and_new(); }
 PORT(00428320) { new_from(R0); }
 void play_new_from_first(void) { OBJECT(AR6)->animation = AR5; new_from(0); }
 PORT(004282f0) { play_new_from_first(); }
-
-/* To the end, whose last R1 pictures run over into the first of it: for one that goes round. */
 
 /* Picture R1 and on, while the computer may already begin something else. */
 #define PLAYS_ON 0x00428940u
@@ -494,7 +519,7 @@ static void one_or_thinks(void) {
     else goes_on();
 }
 PORT(00428840) { one_or_thinks(); }
-void play_or_think(void) { hold(); OBJECT(AR6)->frame = (int32_t)R1; one_or_thinks(); }
+void play_or_think(void) { animation_hold(); OBJECT(AR6)->frame = (int32_t)R1; one_or_thinks(); }
 PORT(00428810) { play_or_think(); }
 
 /* The same, and the stick may too. */
@@ -511,5 +536,5 @@ static void one_unless_moved(void) {
     if (!LEAVE) goes_on();
 }
 PORT(004288d0) { one_unless_moved(); }
-void play_unless_moved(void) { hold(); OBJECT(AR6)->frame = (int32_t)R1; one_unless_moved(); }
+void play_unless_moved(void) { animation_hold(); OBJECT(AR6)->frame = (int32_t)R1; one_unless_moved(); }
 PORT(004288a0) { play_unless_moved(); }

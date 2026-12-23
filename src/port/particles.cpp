@@ -108,7 +108,7 @@ void particle_throw(ref particle, ref velocity) {
 static fixed somewhere(fixed limit) { return F0 = limit == 0.0_f ? limit : random_around(limit); }
 
 /* Puts each particle from AR0 on somewhere in a box around the middle of the part. */
-static void particles_scatter(ref box) {
+void particles_scatter(ref box) {
     const struct vector *limit = VIEW(struct vector, box);
     R0 = AR0;
     while (AR0) {
@@ -118,6 +118,63 @@ static void particles_scatter(ref box) {
         p->position.z = somewhere(limit->z);
         AR0 = R0 = p->next;
     }
+}
+
+/* What else is done to those from AR0 on: they are moved by the vector AR1, or put at the height 0. */
+void particles_carry(void) {
+    R1 = AR0;
+    while (AR0) {
+        struct particle *p = PARTICLE(AR0);
+        const struct vector *by = VIEW(struct vector, AR1);
+        p->position.x = by->x + p->position.x;
+        p->position.y = by->y + p->position.y;
+        p->position.z = F0 = by->z + p->position.z;
+        AR0 = R1 = p->next;
+    }
+}
+void particles_lie_down(void) {
+    R0 = AR0;                                      /* on the PC it is only the first */
+    if (AR0) PARTICLE(AR0)->position.y = 0.0_f;
+    AR0 = 0;
+}
+void particles_slow(void) {
+    R1 = AR0;
+    while (AR0) {
+        struct particle *p = PARTICLE(AR0);
+        const struct vector *times = VIEW(struct vector, AR1);
+        p->velocity.x = p->velocity.x * times->x;
+        p->velocity.y = p->velocity.y * times->y;
+        p->velocity.z = F0 = p->velocity.z * times->z;
+        AR0 = p->next;
+    }
+}
+/* The particle AR1 goes from the part AR0. If that has none, the original forgets what it has on the stack. */
+void part_drop_particle(void) {
+    stack_push(AR2);
+    R0 = PART(AR0)->particles;
+    if (!R0) return;
+    if (AR1 == R0) {
+        PART(AR0)->particles = R0 = PARTICLE(AR1)->next;
+    } else {
+        for (;;) {
+            AR2 = R0;
+            R0 = PARTICLE(AR2)->next;
+            if (!R0 || AR1 == R0) break;
+        }
+        if (!R0) {
+            AR2 = stack_pop();
+            return;
+        }
+        PARTICLE(AR2)->next = R0 = PARTICLE(AR1)->next;
+    }
+    PARTICLE(AR1)->next = R0 = spare_particles;
+    spare_particles = AR1;
+    AR2 = stack_pop();
+}
+/* In Gold and the arcade these are F1, F2 and F3, and that is where the callers have them. The PC takes F0 to F2. */
+void particle_at(void) {
+    PARTICLE(AR0)->position = vector{F0, F1, F2};
+    F0 = F2;
 }
 
 /* ---- bursts ------------------------------------------------------------------------------------------- */
@@ -132,7 +189,7 @@ struct burst {                                     /* how a bunch of particles f
 };
 
 /* Gives each particle from AR0 on a direction and a speed. */
-static void particles_burst(ref first, ref burst) {
+void particles_burst(ref first, ref burst) {
     const struct burst *b = VIEW(struct burst, burst);
     ref speed = scratch_a, angles = scratch_b, facing = scratch_rotation;
     R0 = first;
@@ -153,7 +210,7 @@ static void particles_burst(ref first, ref burst) {
 }
 
 /* Where the process AR0 is to set off its bursts: at object AR4, or at the place AR4 points at. */
-static void process_place(ref process, ref place) {
+void process_place(ref process, ref place) {
     EDIT(struct process, process)->place = *VIEW(struct vector, place);
     R0 = VIEW(uint32_t, place)[2];
 }
@@ -173,7 +230,7 @@ static void object_place_by_process(ref object) {
 }
 
 /* An object full of particles, placed by the running process, and a process with the id in R4 that looks after it. */
-static void burst_begin(ref burst) {
+static void burst_of(ref burst, uint32_t count) {
     struct pointers kept = POINTERS;
     const struct burst *b = VIEW(struct burst, burst);
     AR3 = burst;
@@ -192,7 +249,7 @@ static void burst_begin(ref burst) {
             if (LEAVE) return;
             ref part = AR0 = OBJECT(object)->parts;
             PART(part)->flags |= 0x4000;
-            R1 = b->count;
+            R1 = count;
             if ((int32_t)R1 > 2) R1 = (uint32_t)((int32_t)R1 / 3);      /* a third, and of that a half */
             never_busy();
             R0 = R1;
@@ -219,16 +276,22 @@ PORT(0049d070) { part_add_half(AR0, R0); }
 PORT(0049d090) { part_free_particles(AR0); }
 PORT(0049d1f0) { part_step_particles(AR0); }
 PORT(0049d2c0) { particle_place(AR0, AR1); }
+PORT(0049d300) { particle_at(); }
+PORT(0049d330) { particle_throw(AR0, AR1); }
+PORT(0049d420) { particles_lie_down(); }
+PORT(0049d140) { part_drop_particle(); }
 PORT(0049d370) { particles_scatter(AR1); }
 PORT(0049d670) { particles_burst(AR0, AR1); }
 PORT(0049d8d0) { object_place_by_process(AR6); }
 PORT(0040a7e0) { process_place_at(AR0, AR4); }
 PORT(0040a870) { process_place(AR0, AR4); }
 PORT(0040a8b0) { process_place_still(AR0); }
+void burst_begin(ref burst) { burst_of(burst, VIEW(struct burst, burst)->count); }
 PORT(0049d930) { burst_begin(AR1); }
+PORT(0049dbe0) { burst_of(AR1, R5); }              /* the running process says how many */
 
 /* A process that sets off bursts by the script in AR5. Each word has the burst and how many frames to wait after it. */
-PORT(0049db30) {
+static void script_of_bursts(uint32_t routine, int own_count) {
     step_now();
     for (;;) {
         uint32_t word = R0 = *VIEW(uint32_t, AR5++);
@@ -238,9 +301,11 @@ PORT(0049db30) {
         }
         AR2 = R1 = (uint32_t)((int32_t)word >> 24);
         AR1 = R0 = word & 0xFFFFFF;
-        if (AR1) burst_begin(AR1);
+        if (AR1) burst_of(AR1, own_count ? R5 : VIEW(struct burst, AR1)->count);
         if (LEAVE) return;
         if (AR2) break;
     }
-    process_sleep(AR2, 0x0049DB30u, 1);
+    process_sleep(AR2, routine, 1);
 }
+PORT(0049db30) { script_of_bursts(0x0049DB30u, 0); }
+PORT(0049dde0) { script_of_bursts(0x0049DDE0u, 1); }

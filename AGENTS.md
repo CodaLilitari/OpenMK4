@@ -6,7 +6,9 @@ Where the work stands and what to pick up next: [docs/handoff.md](docs/handoff.m
 
 ## Direction: OpenJKDF2-style
 
-Andrei set this on 16 December 2026: our own reimplementation, in the style of OpenJKDF2 and OpenOutwars, learning from the existing MK4 decompilation rather than forking it. Keep the original game running while its code is replaced piece by piece in C, check each piece against the original, then leave the original executable behind for a 64-bit engine with its own data structures. Byte-matching the 1998 compiler is not a goal.
+Andrei set this on 16 December 2026: our own reimplementation, in the style of OpenJKDF2 and OpenOutwars, learning from the existing MK4 decompilation rather than forking it. Keep the original game running while its code is replaced piece by piece, check each piece against the original, then leave the original executable behind for a 64-bit engine with its own data structures. Byte-matching the 1998 compiler is not a goal.
+
+The language is ours to choose (Andrei, 23 December 2026). The game's own fight in `src/port/` is C++20 ([why](docs/port.md#how-a-replacement-fits-in)), everything else is C11.
 
 ## Never commit game files
 

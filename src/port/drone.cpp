@@ -5,7 +5,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
-#include "game.h"
+#include "drone.h"
 
 /* ---- what he remembers: a set for each side ----------------------------------------------------------------- */
 
@@ -22,7 +22,7 @@ static void plan_keep(void) {
     *EDIT(struct plan, for_side(PLAN_1, PLAN_2)) = plan{{R4, R5, R6, R7}, AR4, AR5,
                                                                  VIEW(struct plan, AR0)->unused};
 }
-static void plan_take_up(void) {
+void plan_take_up(void) {
     const struct plan *plan = VIEW(struct plan, for_side(PLAN_1, PLAN_2));
     R4 = plan->r[0];
     R5 = plan->r[1];
@@ -35,7 +35,7 @@ static void plan_take_up(void) {
 }
 
 /* What he saw the opponent do. */
-static void note(uint32_t doing) {
+void note(uint32_t doing) {
     *EDIT(uint32_t, for_side(SEEN_1, SEEN_2)) = doing;
 }
 PORT(00433d20) { note(R0); }
@@ -45,7 +45,7 @@ PORT(00433c50) { plan_take_up(); }
 
 /* ---- what to do ------------------------------------------------------------------------------------------------ */
 
-static void go_on(void) {
+void go_on(void) {
     AR0 = SELF->otherwise;
     port_go_on(AR0);
 }
@@ -54,7 +54,7 @@ static void note_and_go_on(void) {
     note(R0);
     go_on();
 }
-static void take_up_and_go_on(void) {
+void take_up_and_go_on(void) {
     plan_take_up();
     note_and_go_on();
 }
@@ -94,7 +94,7 @@ PORT(004339b0) { look_and_go_on(); }
 /* ---- how good he is ---------------------------------------------------------------------------------------------- */
 
 /* Does he answer? Carry says so. The odds grow with each fight a player has won, and with the difficulty set. */
-static void drone_answers(void) {
+void drone_answers(void) {
     int32_t step = GLOBAL(int32_t, 0x004F1818u);
     int32_t odds = GLOBAL(int32_t, 0x00538340u) * GLOBAL(int32_t, 0x004F181Cu) + GLOBAL(int32_t, 0x004F1814u);
     if (GLOBAL(uint32_t, 0x005414DCu))
@@ -123,16 +123,15 @@ PORT(0042c3d0) { drone_sees_through(); }
 
 /* Until he is nearer than R6, or R5 frames are over. R4 counts the frames until his next step sounds. All the while he
  * may see something to answer; otherwise he goes on in the routine that is on top of the arcade's stack. */
-enum { RUNNING = REF(0x004FEBD0u), STARTS_TO_RUN = REF(0x004FEC48u) };              /* the animations */
 #define START    0x00438770u
 #define START_ON 0x004387D0u
 #define RUN      0x004388E0u
 #define RUN_ON   0x00438980u
 
-static void run_over(void) { fighter_stop(AR6); process_return(); }
+void run_over(void) { fighter_stop(AR6); process_return(); }
 PORT(00438620) { run_over(); }
 
-static int run_too_long(void) {
+int run_too_long(void) {
     int so = (int32_t)R5 < 0 || (int32_t)R5 > 240;
     R5 = so ? 0 : R5 - 1;
     set_flag(ZERO, so);
@@ -216,7 +215,7 @@ PORT(004387d0) {
     run();
 }
 
-static void run_at_opponent(void) {
+void run_at_opponent(void) {
     F0 = apart;
     if (F6 > F0) {
         process_return();
@@ -247,7 +246,7 @@ int one_of_these(uint32_t doing) {
     return so;
 }
 PORT(0048e7c0) { one_of_these(R0); }
-static int opponent_does_one(void) {
+int opponent_does_one(void) {
     AR0 = SELF->opponent_process;
     R0 = VIEW(struct process, AR0)->doing;
     return one_of_these(R0);
@@ -255,13 +254,13 @@ static int opponent_does_one(void) {
 PORT(0048e770) { opponent_does_one(); }
 
 /* Near enough, he does something: which depends on the opponent. */
-static void in_the_air(void) { go_into(5); }
-static void then_12(void) {
+void in_the_air(void) { go_into(5); }
+void then_12(void) {
     opponent_in_air();
     if (FLAGS & CARRY) in_the_air();
     else go_into(12);
 }
-static void near_enough(void) {
+void near_enough(void) {
     opponent_in_air();
     if (FLAGS & CARRY) in_the_air();
     else if (opponent_does_one()) then_12();
@@ -272,7 +271,7 @@ PORT(00438c90) { then_12(); }
 PORT(00438c40) { near_enough(); }
 
 #define CLOSE_IN 0x00437EF0u
-static void close_in(void) {
+void close_in(void) {
     if (step_now()) {
         near_enough();
         return;
@@ -287,7 +286,7 @@ static void close_in_instead(void) { close_in(); }
 PORT(0043a530) { close_in_instead(); }
 
 /* A move for each character, if the list has one for him. */
-static void move_from_list(uint32_t list) {
+void move_from_list(uint32_t list) {
     AR0 = REF(list);
     R0 = moves_like(SELF->character);
     if (R0 < 16) {
@@ -302,7 +301,7 @@ static void move_from_list(uint32_t list) {
 }
 PORT(004399b0) { move_from_list(c->argument[0]); }
 static void move_a(void) { move_from_list(0x004E2850u); }
-static void move_b(void) { move_from_list(0x004E2990u); }
+void move_b(void) { move_from_list(0x004E2990u); }
 static void move_a_or_b(void) {
     R0 = moves_like(SELF->character);
     if (R0 == 5 || R0 == 6) move_a();

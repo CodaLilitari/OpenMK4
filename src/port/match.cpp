@@ -83,8 +83,63 @@ PORT(004227a0) {
 
 /* ---- between rounds and matches --------------------------------------------------------------------------------- */
 
-static void nothing_shown(void) { R0 = GLOBAL(uint32_t, 0x0053FD68u) = GLOBAL(uint32_t, 0x0053FD6Cu) = 0; }
-PORT(00421c10) { nothing_shown(); }
+#define MEAT 0x0053FD68u                            /* for each player: he has the body of Meat (OpenMKGold's docs/meat.md) */
+static void nobody_is_meat(void) { R0 = GLOBAL(uint32_t, MEAT) = GLOBAL(uint32_t, MEAT + 4u) = 0; }
+PORT(00421c10) { nobody_is_meat(); }
+/* The words about how the character R0 looks, eight for each. One who has none looks like the next, the last like the first. */
+static void looks_of(void) {
+    AR0 = REF(0x004EE2D0u);
+    int32_t at = 8 * (int32_t)R0;
+    for (;;) {
+        int32_t first = *VIEW(int32_t, AR0 + (ref)at);
+        if (first > 0) break;
+        at = first ? 0 : at + 8;                   /* below zero is behind the last */
+    }
+    AR0 += (ref)at;
+}
+PORT(0048bc30) { looks_of(); }
+static void change_look(uint32_t first, uint32_t second, int may_be_meat) {
+    ref ar0 = AR0, ar1 = AR1;
+    R0 = AR6 == fighter_1 ? character_1 : character_2;
+    looks_of();
+    AR1 = VIEW(ref, AR0)[first];
+    own_costume();
+    if (!(FLAGS & ZERO)) AR1 = VIEW(ref, AR0)[second];
+    if (may_be_meat) {
+        is_meat();
+        if (!(FLAGS & ZERO)) AR1 = REF(0x0050F434u);
+    }
+    object_change_meshes();
+    AR1 = ar1;
+    AR0 = ar0;
+}
+void turns_to_ice(void) {
+    OBJECT(AR6)->flags |= HELD;
+    change_look(5, 6, 0);
+}
+PORT(0048ce50) { turns_to_ice(); }
+void own_colours(void) {
+    OBJECT(AR6)->flags &= ~(uint32_t)HELD;
+    change_look(3, 4, 1);
+}
+PORT(0048cf40) { own_colours(); }
+static void which_player(void) { R0 = (OBJECT(AR6)->state & 0x3000) >> 12; }
+PORT(0048bb30) { which_player(); }
+void is_meat(void) {
+    ref ar0 = AR0;
+    which_player();
+    R0 = *VIEW(uint32_t, R0 + REF(MEAT));
+    set_flag(ZERO, !R0);
+    AR0 = ar0;
+}
+PORT(0048bb50) { is_meat(); }
+void is_fighter(void) { set_flag(ZERO, fighter_1 == R0 || fighter_2 == R0); }
+PORT(004ac130) { is_fighter(); }
+void until_he_fights(void) {
+    if (AR6 == fighter_1 || AR6 == fighter_2) process_return();
+    else process_sleep(10, 0x0048D060u, 1);
+}
+PORT(0048d060) { until_he_fights(); }
 
 static void callbacks_reset(void) { R0 = GLOBAL(uint32_t, 0x00533D2Cu) = GLOBAL(uint32_t, 0x00536014u) = 0; }
 PORT(00420090) { callbacks_reset(); }
@@ -130,7 +185,7 @@ static void change_places(void) {
     the_looks = chosen_looks;
 }
 
-static int plays_in_pairs(void) {
+int plays_in_pairs(void) {
     R0 = game_phase;
     if (game_phase != 2) R0 = in_pairs;
     int pairs = game_phase != 2 && in_pairs;
@@ -196,3 +251,10 @@ PORT(004223d0) {
     refill_both();
     R0 = GLOBAL(uint32_t, 0x00536058u) = frames_passed;
 }
+
+/* Which costume the fighter AR6 has on: R0, and zero is set for the first. */
+void own_costume(void) {
+    R0 = AR6 == fighter_1 ? GLOBAL(uint32_t, 0x00538490u) : GLOBAL(uint32_t, 0x00528A7Cu);
+    set_flag(ZERO, !R0);
+}
+PORT(004ac0e0) { own_costume(); }

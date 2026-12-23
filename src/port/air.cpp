@@ -49,11 +49,11 @@ static void try_from_air(void) {
     process_sleep(1, TRYING, 1);
 }
 PORT(00470520) { try_from_air(); }
-static void tries_from(uint32_t list) { AR4 = REF(list); try_from_air(); }
-PORT(0046c840) { tries_from(0x004E9240u); }
-PORT(0046dfe0) { tries_from(0x004E9420u); }
-PORT(0046e0c0) { tries_from(0x004E9458u); }
-PORT(0046e1a0) { tries_from(0x004E9490u); }
+void tries_from_air(uint32_t list) { AR4 = REF(list); try_from_air(); }
+PORT(0046c840) { tries_from_air(0x004E9240u); }
+PORT(0046dfe0) { tries_from_air(0x004E9420u); }
+PORT(0046e0c0) { tries_from_air(0x004E9458u); }
+PORT(0046e1a0) { tries_from_air(0x004E9490u); }
 
 /* He comes down: in a flight like this the hooks do the rest. */
 #define LANDS 0x0046E290u
@@ -165,7 +165,7 @@ static void falls_with(uint32_t list) { AR4 = REF(list); while_falling(); }
 
 static void lands_or_tries(uint32_t list) {
     if (FLAGS & CARRY) comes_down();
-    else tries_from(list);
+    else tries_from_air(list);
 }
 PORT(0046e420) { falls_with(0x004E9540u); }
 PORT(0046e440) {
@@ -174,7 +174,7 @@ PORT(0046e440) {
         return;
     }
     state_clear(1);
-    tries_from(0x004E9550u);
+    tries_from_air(0x004E9550u);
 }
 PORT(0046e520) { falls_with(0x004E9588u); }
 PORT(0046e540) { lands_or_tries(0x004E9598u); }
@@ -188,7 +188,7 @@ PORT(0046e7a0) {
     }
     R0 = 9;
     frame_go(9);
-    if (!LEAVE) tries_from(0x004E9668u);
+    if (!LEAVE) tries_from_air(0x004E9668u);
 }
 PORT(0046eef0) { falls_with(0x004E9710u); }
 PORT(0046ef10) { lands_or_tries(0x004E9720u); }
@@ -519,7 +519,7 @@ PORT(00470380) { note_target(); }
 PORT(0046fe40) {
     note_target();
     R0 = SELF->spare[3] = 1;
-    set_hook(0x00470740u);
+    set_hook_at(0x004E98F8u /* 00470740 */);
     doing(0x2009);
     state_clear(1);
     leap(0.055_f, -0.19_f, 0.009_f);
@@ -528,7 +528,7 @@ PORT(0046fe40) {
 }
 PORT(0046fed0) {
     R0 = SELF->spare[3] = 1;
-    set_hook(0x004706A0u);
+    set_hook_at(0x004E990Cu /* 004706A0 */);
     doing(0x200A);
     state_clear(1);
     leap(-0.055_f, -0.18_f, 0.009_f);
@@ -545,7 +545,7 @@ static void jump_becomes(fixed speed) {
     R0 = SELF->doing = 0.0_f > speed ? 0x200A : 0x2009;
     F0 = OBJECT(AR6)->fall = down;
     state_clear(1);
-    set_hook(0x00470830u);
+    set_hook_at(0x004E98F0u /* 00470830 */);
     F7 = 0.3_f;
     leaps();
 }
@@ -618,7 +618,7 @@ static void whoosh_now_and_then(void) {
     if (!left) whoosh();
 }
 PORT(00470830) { whoosh_now_and_then(); }
-static void own_process(void) {
+void own_process(void) {
     int first = AR6 == fighter_1;
     AR0 = first ? fighter_1 : fighter_2;
     AR1 = first ? fighter_1_process : fighter_2_process;

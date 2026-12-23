@@ -27,6 +27,8 @@ static inline fixed operator*(fixed a, fixed b) { return {(int32_t)(((int64_t)a.
 /* Where a factor is known, the 1998 compiler sometimes made shifts and sums of the product, and those have only 32 bits:
  * from a certain size on the result is wrong, and has to be. The factor is times 65,536. */
 static inline fixed times_constant(fixed a, int32_t factor) { return {(int32_t)((uint32_t)a.bits * (uint32_t)factor) >> 16}; }
+/* Divided by 2, and that goes towards 0. */
+static inline fixed halved(fixed a) { return {a.bits / 2}; }
 static inline fixed operator+(fixed a, fixed b) { return {(int32_t)((uint32_t)a.bits + (uint32_t)b.bits)}; }
 static inline fixed operator-(fixed a, fixed b) { return {(int32_t)((uint32_t)a.bits - (uint32_t)b.bits)}; }
 constexpr fixed operator-(fixed a) { return {(int32_t)(0u - (uint32_t)a.bits)}; }
@@ -82,6 +84,7 @@ typedef uint32_t ref;                              /* a pointer the arcade way: 
 #define SP  REGISTER(0x004D37ACu)                  /* top of the software stack, which grows upwards */
 #define FLAGS REGISTER(0x0054000Cu)                /* of the last comparison or result */
 #define TESTED REGISTER(0x00540014u)               /* what the last test of a bit gave */
+#define MATCHES REGISTER(0x00540018u)              /* the last two were the same */
 enum { CARRY = 1, ZERO = 4 };
 static inline void set_flag(uint32_t flag, int on) { FLAGS = on ? FLAGS | flag : FLAGS & ~flag; }
 

@@ -6,15 +6,14 @@
  */
 #include "game.h"
 
-enum { BLOOD = 194, FLASH = 114 };                 /* kinds of objects */
-#define blood_is_on GLOBAL(int8_t, 0x004F160Cu)    /* a player can turn it off */
+enum { FLASH = 114 };                              /* a kind of object */
 #define GRAVITY     0.0035000001080334187_f
 
 /* ---- drops ---------------------------------------------------------------------------------------------- */
 
 /* About the length of (x, y). Such a sum takes the longer side times 0.96 and the shorter times 0.4, but the original
  * never looks which one is longer. */
-static fixed about_length(fixed x, fixed y) {
+fixed about_length(fixed x, fixed y) {
     if (0.0_f > x) x = -x;
     if (0.0_f > y) y = -y;
     return times_constant(y, 62940) + times_constant(x, 26070);
@@ -66,7 +65,7 @@ PORT(00411280) {
 }
 
 /* A drop that moves as it is drawn: AR0 is its part and AR1 the motion. It goes when it gets too near to the camera. */
-static void drop_draw(void) {
+void drop_draw(void) {
     if (paused_by) return;
     uint32_t ar6 = AR6, r3 = R3;
     AR6 = part_object(AR0);
@@ -174,7 +173,7 @@ static void splash_begin(void) {
 }
 PORT(004108a0) { splash_begin(); }
 
-static void splash_with(uint32_t numbers) {
+void splash_with(uint32_t numbers) {
     R0 = REF(numbers);
     splash_begin();
 }
@@ -240,7 +239,7 @@ PORT(004109b0) {
 
 /* A flash on the fighter AR4, two pictures of it upside down to each other. It goes off away from the other fighter.
  * Zero is set if there was no room. */
-static void flash_begin(void) {
+void flash_begin(void) {
     if (!object_from_script(REF(0x004D39E8u))) return;
     AR6 = AR0;
     AR1 = REF(0x005104B8u);
@@ -306,6 +305,12 @@ static void bursts_from_object(void) {
 }
 PORT(00411210) { bursts_from_object(); }
 PORT(004111f0) { AR5 = REF(0x004D3C20u); bursts_from_object(); }
+void bursts_of_blood(void) {
+    if (!blood_is_on) return;
+    AR5 = REF(0x004D3C38u);
+    bursts_from_object();
+}
+PORT(004111d0) { bursts_of_blood(); }
 
 /* One of the ways to bleed, by number: a list of routines, which get the fighter in AR4. */
 void bleed(void) {
