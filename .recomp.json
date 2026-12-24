@@ -1,0 +1,18 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Mortal Kombat 4",
+  "wikidata": "Q925269",
+  "system": "PC (Windows)",
+  "type": "port",
+  "original": [
+    { "region": "USA", "revision": "1998 CD" },
+    { "revision": "GOG" }
+  ],
+  "project": "OpenMK4",
+  "status": "released",
+  "targets": ["Windows", "Linux", "macOS"],
+  "toolchain": "SDL3",
+  "approach": "Clean-room reimplementation, checked against the 1998 original",
+  "maintainers": [{ "name": "Andrei Kiralv", "link": "https://github.com/CodaLilitari" }],
+  "notes": "Plays from your own CD or GOG copy, with rollback online play, widescreen and HD texture packs. The fights are still our own approximation. A port of the original's own fight code is in progress."
+}
