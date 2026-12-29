@@ -5,15 +5,13 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
-#include "game.h"
+#include "memory.h"
 
 #define ANIMATION(r) VIEW(struct animation, r)
 
 /* Where a frame lies. Some animations are packed: their frames are unpacked into one of twelve places, which goes by
  * the object it is for, AR6, and `only_pose` may spare some of the work. */
-static ref frame_shown(ref animation, int32_t frame, int only_pose) {
-    return ((ref (*)(ref, int32_t, int32_t))0x00401000)(animation, frame, only_pose);
-}
+static ref frame_shown(ref animation, int32_t frame, int only_pose) { return animation_frame(animation, frame, only_pose); }
 enum { OTHER_FRAME = -1, OWN_FRAME = -2, POSE_ONLY = -3 };     /* these stand for AR6 when a frame is not for showing */
 static ref frame_at(ref animation, int32_t frame, int32_t what) {
     uint32_t ar6 = AR6;

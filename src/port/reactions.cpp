@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "outside.h"
 
 /* ---- what most of them begin with ------------------------------------------------------------------------------------ */
 
@@ -2515,7 +2516,7 @@ PORT(00481810) {
         process_sleep(60, 0x00481810u, 1);
         return;
     }
-    ((void (*)(uint32_t))0x004BD8C0)(5010);        /* that sound stops */
+    outside_sound_ends(5010);
     AR0 = the_camera;
     OBJECT(AR0)->velocity.y = F0 = -0.01_f;
     wait_forever();

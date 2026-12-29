@@ -17,7 +17,7 @@ static void to_the_ladder(void) {
         if (active_player == 1) character_2 = 0;
         else character_1 = 0;
     }
-    process_call((void (*)(void))(uintptr_t)LADDER, SELECTION, 4);
+    process_call(LADDER, SELECTION, 4);
 }
 static void board_opens(void) {
     goro_is_taken = 0;

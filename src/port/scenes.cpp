@@ -256,7 +256,7 @@ void scene_sound(void) {
     }
     int32_t at = (int32_t)(2 * R0);
     if ((int32_t)R0 < 0) return;
-    int32_t number = *(const int16_t *)(uintptr_t)(0x004EA7A0u + (uint32_t)at);
+    int32_t number = GLOBAL(int16_t, 0x004EA7A0u + (uint32_t)at);
     play_sound(number);
 }
 PORT(00489f80) { scene_sound(); }

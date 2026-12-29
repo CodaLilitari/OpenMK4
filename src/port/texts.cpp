@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "outside.h"
 
 struct letter { ref next; fixed x, y; ref mesh; uint32_t unused[3]; };
 static_assert(sizeof(struct letter) == sizeof(struct particle), "a letter is a particle");
@@ -40,7 +41,7 @@ static uint32_t length_of(const uint8_t *text) {
     while (text[n]) n++;
     return n;
 }
-PORT(004578d0) { c->result = length_of((const uint8_t *)(uintptr_t)c->argument[0]); }
+PORT(004578d0) { c->result = length_of(&GLOBAL(uint8_t, c->argument[0])); }
 
 /* The text AR1 as an object of the kind R0, in the font R1 and with its left end at F3 and F4: AR0, or zero is set. F1 is how
  * long it has become. */
@@ -114,7 +115,7 @@ PORT(00457ac0) { text_make_centred(); }
 #define NUMBER_TEXT 0x00538140u
 static void number_as_text(void) {
     AR0 = REF(NUMBER_TEXT);
-    ((int (*)(uint32_t, uint32_t, ...))0x004C4210)(NUMBER_TEXT, R6 == 2 ? 0x004D36C8u : 0x004D36D0u, R0);       /* sprintf, %02d or %d */
+    outside_words(&GLOBAL(char, NUMBER_TEXT), R6 == 2 ? 0x004D36C8u : 0x004D36D0u, R0, 0);          /* %02d or %d */
 }
 PORT(00426540) { number_as_text(); }
 

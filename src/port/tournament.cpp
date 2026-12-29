@@ -518,7 +518,7 @@ static void players_asked(void) {
     models_go(8);
     models_go(6);
     models_go(5);
-    if (has_versus == 1) process_call((void (*)(void))(uintptr_t)VERSUS, BOARD, 6);
+    if (has_versus == 1) process_call(VERSUS, BOARD, 6);
     else match_or_result();
 }
 PORT(004a6260) {

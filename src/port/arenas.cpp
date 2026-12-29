@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
+#include "extras.h"
 #include "game.h"
 
 enum {                                             /* processes */
@@ -75,6 +76,7 @@ static void arena_begins(void) {
     }
     AR0 = AR6;
     list_prepend(drawn_fe08, AR0);
+    skull_floor();
     R0 = arena->begins;
     if (R0) {
         port_call(R0);

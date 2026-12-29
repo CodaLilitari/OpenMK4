@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
+#include "extras.h"
 #include "game.h"
 
 #define CONTROLLER_REMOVED 0x004A42B0u             /* a process that looks whether both still have one */
@@ -1056,6 +1057,7 @@ void characters_chosen(void);
 /* For each arena 16 words: the models it is made of are the first two. */
 #define ARENAS 0x004E0948u
 void arena_words(void) {                           /* those of arena R0; behind the last one is a -1, and then it is the first */
+    skull_models(R0);
     int32_t at = (int32_t)(R0 << 4);
     AR5 = REF(ARENAS);
     for (;;) {
@@ -1090,11 +1092,11 @@ void arena_loads(void) {
     arena_words();
     AR2 = REF(0x00533CE4u);
     AR0 = VIEW(uint32_t, AR5)[0];
-    port_call(0x004BC710u);
+    port_call(0x004BC6F0u);
     if (LEAVE) return;
     AR2 = REF(0x00535E60u);
     AR0 = VIEW(uint32_t, AR5)[1];
-    port_call(0x004BC710u);
+    port_call(0x004BC6F0u);
     if (LEAVE) return;
     R0 = r0;
     POINTERS = kept;

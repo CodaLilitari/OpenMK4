@@ -515,7 +515,6 @@ PORT(00418c40) {
         }
         if (!step) {
             notes_height = 0;
-            port_call(0x004B8290u);
             port_call_with(0x004BC9C0u, 7);        /* models 7 and 8 are no longer needed (guess) */
             port_call_with(0x004BC9C0u, 8);
             process_sleep(1, 0x00418C40u, 1);

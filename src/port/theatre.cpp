@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "outside.h"
 
 enum { THEATRE = 0x004AA980u, MAIN_MENU = 0x004A2A50u };
 enum { COLUMNS = 5, LAST_ROW = 3, NONE = -1 };
@@ -17,7 +18,7 @@ enum { COLUMNS = 5, LAST_ROW = 3, NONE = -1 };
 #define exit_dark    SELF->local[1]
 #define exit_lit     SELF->local[2]
 
-int film_plays(uint32_t film, uint32_t may_end) { return ((int (*)(uint32_t, uint32_t))0x004BD380)(film, may_end); }
+int film_plays(uint32_t film, uint32_t may_end) { return outside_film(film, may_end); }
 
 /* The film of a character's end can be seen from now on. */
 PORT(004ab200) {

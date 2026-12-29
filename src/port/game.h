@@ -95,14 +95,22 @@ static inline void process_sleep(uint32_t frames, uint32_t routine, uint32_t ste
 
 /* Calls a routine that runs over several frames. When it returns, the process goes on in this one at a step. */
 void process_return(void);
-static inline void process_call(void (*routine)(void), uint32_t back, uint32_t step) {
+static inline void process_comes_back(uint32_t back, uint32_t step) {
     struct process *self = SELF;
     self->routine = back;
     AR0 = self->stack;
     *EDIT(uint32_t, AR0) = step << 24 | (back & 0xFFFFFF);
     self->stack = ++AR0;
     self->step = 0;
+}
+static inline void process_call(void (*routine)(void), uint32_t back, uint32_t step) {
+    process_comes_back(back, step);
     routine();
+    LEAVE = 1;
+}
+static inline void process_call(uint32_t routine, uint32_t back, uint32_t step) {
+    process_comes_back(back, step);
+    port_call(routine);
     LEAVE = 1;
 }
 void process_forget_callers(void);

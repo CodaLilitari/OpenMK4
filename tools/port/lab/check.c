@@ -206,10 +206,11 @@ static int forgotten(uint32_t a) {
 /* The list of what is to be drawn has 28 bytes for each piece, copied from the PC's stack. Four of them, two halves of
  * the last two words, are often left as they were there. Of a sound, two bytes are. */
 static uint32_t meant(uint32_t a) {
-    enum { DRAWN = 0xF6F1E0, DRAWN_END = DRAWN + 28 * 3000, SOUNDS = 0xF8D9A0, SOUNDS_END = SOUNDS + 28 * 2200 };
+    enum { UPRIGHT = 0x20, DRAWN = 0xF6F1E0, DRAWN_END = DRAWN + 28 * 3000, SOUNDS = 0xF8D9A0, SOUNDS_END = SOUNDS + 28 * 2200 };
     if (a >= SOUNDS && a < SOUNDS_END) return (a - SOUNDS) % 28 ? 0xFFFFFFFFu : 0xFFFF0000u;
     if (a < DRAWN || a >= DRAWN_END) return 0xFFFFFFFFu;
     uint32_t in = (a - DRAWN) % 28;
+    if ((in == 4 || in == 12) && WORD(a - in + 24) >> 16 & UPRIGHT) return in == 4 ? 0 : 0x0000FFFFu;           /* it has two corners */
     return in == 20 ? 0x0000FFFFu : in == 24 ? 0xFFFF0000u : 0xFFFFFFFFu;
 }
 
@@ -224,7 +225,8 @@ uint64_t world_changes(FILE *list) {
             uint32_t a = page + 4 * w;
             if (now[w] == was[w] || a == STACK_POINTER || (a >= STACK_START && a < STACK_END)) continue;
             if (is_private(a) || register_number(a) >= 0 || above_a_stack(a, sp)) continue;
-            uint32_t value = now[w] & meant(a);
+            uint32_t matters = meant(a), value = now[w] & matters;
+            if (value == (was[w] & matters)) continue;
             sum += (uint64_t)(a ^ 0x9E3779B9u) * 0x100000001B3ull ^ (uint64_t)value * 0xC2B2AE3D27D4EB4Full;
             if (list) fprintf(list, "%06x\t%x\n", a, value);
         }
@@ -272,7 +274,7 @@ static void write_note(const char *format, ...) {
 /* A few routines leave the address of a variable on the PC's stack in a register. It means nothing once they are back. */
 static int on_pc_stack(uint32_t ref) {
     uint32_t a = ref << 2;
-    return a < apart_top + 1024 && a >= apart_top - (1 << 19);
+    return (a < apart_top + 1024 && a >= apart_top - (1 << 19)) || (a >= PC_STACK && a < PC_STACK + PC_STACK_SIZE);
 }
 
 /* Has ours left the same behind? A private word it may have left alone. */

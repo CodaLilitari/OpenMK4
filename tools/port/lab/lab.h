@@ -26,6 +26,8 @@ extern "C" {
 #define MIRROR     0x10000000u                     /* the program's code once more, this far on, without our jumps */
 #define HEAP_START 0x20000000u
 #define HEAP_END   0x24000000u
+#define PC_STACK   0x50000000u                     /* of the lab, and so of the game */
+#define PC_STACK_SIZE (8u << 20)
 #define WORD(address) (*(volatile uint32_t *)(uintptr_t)(address))
 
 void fail(const char *format, ...) __attribute__((noreturn, format(printf, 1, 2)));

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "outside.h"
 
 enum { PAUSE = 0x004A42B0u, MOVE_LIST = 0x004A38A0u, TITLE = 0x004200B0u, BEGIN_MATCH = 0x004202C0u, GAME = 0x1000 };
 #define is_paused   GLOBAL(uint32_t, 0x00AB2214u)      /* by the window */
@@ -150,7 +151,7 @@ PORT(004a4230) { match_ends(); }
 #define was_paused GLOBAL(uint32_t, 0x005417A0u)
 static void sounds_stop(void) {
     was_paused = 1;
-    port_call(0x004BD740u);
+    outside_sounds_end();
 }
 static void sounds_go_on(void) {
     if (was_paused) {
@@ -199,7 +200,7 @@ PORT(004a42b0) {
     if (step < 2) {
         if (somebody_pauses()) {
             pause_wanted = 0;
-            ((void (*)(uint32_t))0x004B5740)(3);       /* the window's menu for it opens */
+            outside_menu(PAUSED);
         }
         if (is_paused) {
             sounds_stop();

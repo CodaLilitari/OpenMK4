@@ -37,6 +37,8 @@ class PortSources(unittest.TestCase):
 
     def test_nothing_from_the_game_is_in_the_sources(self):
         for path in [*check.PORT.iterdir(), *check.LAB.iterdir()]:
+            if path.name == "CMakeLists.txt":
+                continue
             self.assertIn(path.suffix, (".cpp", ".c", ".h"), path.name)
             self.assertLess(max(map(len, path.read_text(encoding="utf-8").splitlines())), 260, path.name)
 

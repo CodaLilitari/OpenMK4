@@ -21,7 +21,7 @@ static void gets_dark(uint32_t speed, uint32_t back, uint32_t step) {
 /* ---- the tour ------------------------------------------------------------------------------------------------------------ */
 
 static void at(uint32_t routine, uint32_t step) {
-    process_call((void (*)(void))(uintptr_t)routine, TOUR, step);
+    process_call(routine, TOUR, step);
 }
 PORT(00401b70) {
     enum { GAMES = 0x0053FD68u };
@@ -276,7 +276,7 @@ PORT(00402540) {
         if (!LEAVE) process_sleep(1, TITLE, 5);
         return;
     case 5:
-        process_call((void (*)(void))(uintptr_t)TITLE_RISES, TITLE, 6);
+        process_call(TITLE_RISES, TITLE, 6);
         return;
     case 6:
         process_sleep(90, TITLE, 7);
@@ -392,7 +392,7 @@ PORT(00402de0) {                                   /* who it will be */
     they_are_read();
     if (LEAVE) return;
     models_go(8);
-    process_call((void (*)(void))0x00491980, WHO_FIGHTS, 1);
+    process_call(0x00491980u, WHO_FIGHTS, 1);
 }
 static void demo_begins(void) {                    /* for process_call */
     switch (step_now()) {
@@ -407,7 +407,7 @@ static void demo_begins(void) {                    /* for process_call */
         if (LEAVE) return;
         process_start(DEMO_WORDS, 0);
         process_start(WATCH_START, 0);
-        process_call((void (*)(void))0x004228A0, DEMO_BEGINS, 2);
+        process_call(0x004228A0u, DEMO_BEGINS, 2);
         return;
     case 2:
         fights_go_on = R0 = 0;
@@ -639,7 +639,7 @@ PORT(004048b0) {                                   /* and the process keeps its 
 }
 static void waits(uint32_t frames, uint32_t step) {
     this_long = frames;
-    process_call((void (*)(void))(uintptr_t)A_WHILE, THE_BEST_ONE, step);
+    process_call(A_WHILE, THE_BEST_ONE, step);
 }
 PORT(00404620) {                                   /* somebody says the letter AR6 */
     if (!step_now()) {

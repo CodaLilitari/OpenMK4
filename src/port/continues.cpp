@@ -490,7 +490,7 @@ static void next_one(void) {
     if (!(FLAGS & CARRY)) {
         R0 = (uint32_t)rung;
         if (!rung) {
-            process_call((void (*)(void))(uintptr_t)LADDER, AFTER_MATCH, 14);
+            process_call(LADDER, AFTER_MATCH, 14);
             return;
         }
     }

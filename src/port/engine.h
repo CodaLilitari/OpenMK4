@@ -1,0 +1,110 @@
+/* The port as a part of OpenMK4's engine: Mortal Kombat 4 itself, in a block of memory of its own. Nothing of the player's MK4.EXE
+ * runs. Only its data are read: tables, scripts and texts.
+ *
+ * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
+ */
+#ifndef OMK4_PORT_ENGINE_H
+#define OMK4_PORT_ENGINE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* What the game asks for while a frame is made. `user` comes along each time. */
+typedef struct Omk4PortHost {
+    void *user;
+    /* All of a file, by the full name it has in FILESYS.DAT. From malloc, or NULL if there is none. */
+    uint8_t *(*file)(void *user, const char *name, size_t *bytes);
+    /* `sound` is the number in the name of its file, pcmkNNNN.esf, and `loud` is up to 1. Each that begins has a voice of its own. */
+    void (*sound)(void *user, uint32_t sound, float loud, uint32_t voice);
+    void (*sound_ends)(void *user, uint32_t sound);            /* all that play it */
+    void (*voice_ends)(void *user, uint32_t voice);
+    void (*sounds_end)(void *user);
+    void (*music)(void *user, uint32_t track, uint32_t seconds);                          /* of the CD, and after so many over again. 0 is silence */
+    /* `name` is that of the film's file, from the first picture to the last. Comes back when it is over. true: somebody has ended it. */
+    bool (*film)(void *user, const char *name, uint32_t first, uint32_t last, bool may_end);
+    void (*pause)(void *user);                                 /* somebody has paused: until omk4_port_go_on() the fight stands still */
+    void (*leave)(void *user);                                 /* somebody has chosen EXIT GAME */
+    void (*fails)(void *user, const char *why);                /* must not come back */
+} Omk4PortHost;
+
+/* Reads the data of an MK4.EXE. False, and a reason, if it is not the one from the 1998 CD. */
+bool omk4_port_load(const uint8_t *exe, size_t bytes, const char **why);
+void omk4_port_start(const Omk4PortHost *host);
+
+/* What the player sets. The game takes it over whenever the main menu comes. */
+typedef struct Omk4PortSettings {
+    uint8_t level;                                 /* how hard: 0 to 5 */
+    uint8_t rounds;                                /* somebody has to win so many */
+    uint8_t continues;
+    bool versus_screen;                            /* before each match */
+    bool blood;
+    bool lamps;                                    /* "light sourcing": fighters and weapons are lit from where the light is */
+    bool easy_fatalities;                          /* "keyboard friendly" */
+} Omk4PortSettings;
+#define OMK4_PORT_SETTINGS_1998 {2, 2, 3, true, true, true, false}
+void omk4_port_set(const Omk4PortSettings *settings);
+
+/* The best players and what has been unlocked, to be kept until the next time. */
+enum { OMK4_PORT_KEPT_BYTES = 0x151 };
+void omk4_port_keep(uint8_t kept[OMK4_PORT_KEPT_BYTES]);
+void omk4_port_recall(const uint8_t kept[OMK4_PORT_KEPT_BYTES]);                      /* before the first frame */
+
+enum {                                             /* what a player can hold */
+    OMK4_PORT_UP = 1, OMK4_PORT_DOWN = 2, OMK4_PORT_LEFT = 4, OMK4_PORT_RIGHT = 8, OMK4_PORT_HIGH_PUNCH = 0x10, OMK4_PORT_BLOCK = 0x20,
+    OMK4_PORT_HIGH_KICK = 0x40, OMK4_PORT_LOW_PUNCH = 0x100, OMK4_PORT_LOW_KICK = 0x200, OMK4_PORT_RUN = 0x400, OMK4_PORT_START = 0x1000,
+    OMK4_PORT_KEY_9 = 0x2000, OMK4_PORT_KEY_10 = 0x4000
+};
+/* One 60th of a second. `enter` is the Enter key, which chooses in menus. What is not drawn costs less. */
+void omk4_port_frame(const uint16_t held[2], bool enter, bool drawn);
+/* A film or something else had the buttons. The game gets them when all have been let go. */
+void omk4_port_wait_for_release(void);
+
+/* Pauses the fight in the next frame, if there is one, as the start button does. While it stands still the game has to have its
+ * frames all the same. The 1998 version can begin the match again, but its menu does not offer it. */
+void omk4_port_wants_pause(void);
+bool omk4_port_is_paused(void);
+typedef enum Omk4PortGoOn { OMK4_PORT_CONTINUE, OMK4_PORT_MOVES_LIST, OMK4_PORT_MATCH_AGAIN, OMK4_PORT_QUIT_MATCH } Omk4PortGoOn;
+void omk4_port_go_on(Omk4PortGoOn with);
+
+/* What is to be seen: triangles, which are drawn one over the other in this order. */
+typedef struct Omk4PortTriangle {
+    int16_t place[3][2];                           /* on a screen of 640 by 480 */
+    uint8_t texture[3][2];                         /* on its page */
+    uint16_t depth;
+    uint16_t colour[3];                            /* 5 bits each for red, green and blue. Without OMK4_PORT_SHADED the first counts for all */
+    uint16_t how;
+} Omk4PortTriangle;
+enum {
+    OMK4_PORT_PAGE = 15, OMK4_PORT_MORE_PAGE = 0x800,                             /* 16 farther on */
+    OMK4_PORT_SHADED = 0x10, OMK4_PORT_UPRIGHT = 0x20,                            /* UPRIGHT: a rectangle from the first corner to the last */
+    OMK4_PORT_MIXING = 0x180, OMK4_PORT_ADDED = 0x80, OMK4_PORT_CHECKED = 0x100, OMK4_PORT_HALF = 0x180
+};
+enum { OMK4_PORT_PAGES = 32, OMK4_PORT_OWN_PAGE = 15 };                                /* OWN: the program's letters and the dragon for its menus */
+typedef struct Omk4PortCorner {                    /* the same, but not rounded */
+    float x, y;
+    float away;                                    /* how far. The textures of a triangle whose corners differ are in perspective */
+    float u, v;                                    /* in the middle of a texel is so many and a half */
+} Omk4PortCorner;
+typedef struct Omk4PortPicture {
+    int32_t count;
+    const Omk4PortTriangle *triangle;
+    const Omk4PortCorner (*corner)[3];
+    const uint16_t *order;                         /* the farthest comes first */
+    const uint16_t *page[OMK4_PORT_PAGES];         /* 256 by 256, 5 bits for each colour. 0 is nothing at all */
+    uint32_t changed;                              /* a bit for each page that has got something else since the last call */
+} Omk4PortPicture;
+Omk4PortPicture omk4_port_picture(void);
+
+/* A word of the game's memory, for traces and tests. */
+uint32_t omk4_port_word(uint32_t address);
+void omk4_port_set_word(uint32_t address, uint32_t value);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
+#include "extras.h"
 #include "game.h"
 
 /* What was chosen for the match, so that a round can begin with it again. */
@@ -11,10 +12,9 @@ struct looks { uint32_t of[2]; };
 
 /* ---- the arena --------------------------------------------------------------------------------------------- */
 
-enum { ARENAS = 10 };
 void arena_next(void) {
     int32_t next = the_arena + 1;
-    the_arena = next >= ARENAS ? 0 : next;
+    the_arena = next >= arenas_open() ? 0 : next;
     R0 = (uint32_t)the_arena;
 }
 PORT(00422070) { arena_next(); }

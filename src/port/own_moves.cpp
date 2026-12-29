@@ -378,7 +378,7 @@ void shows_patience(void) {
         return;
     }
     patience_over();
-    ((void (*)(uint32_t, uint32_t))0x004A1F70)(0x004D0250u, 100 << 16);
+    menu_centre(0x004D0250u, 100.0_f);
     be_patient = AR0;
     all_light = 256;
     paused_by = SHOWS_PATIENCE;

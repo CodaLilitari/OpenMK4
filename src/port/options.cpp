@@ -2,7 +2,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
+#include "extras.h"
 #include "game.h"
+#include "outside.h"
 
 /* ---- settings that end somewhere ------------------------------------------------------------------------------------------- */
 
@@ -82,7 +84,7 @@ PORT(004a7e20) {
 #define practice_level GLOBAL(uint32_t, 0x0054177Cu)
 #define opponent_does  GLOBAL(uint32_t, 0x004F1234u)   /* nothing, what a drone does, or what another player wants */
 #define shows_buttons  GLOBAL(int8_t, 0x004F1238u)
-enum { PRACTISE = 15, LEVELS = 5, OPPONENTS = 3, ARENAS = 10 };
+enum { PRACTISE = 15, LEVELS = 5, OPPONENTS = 3 };
 static void one_back(uint32_t &value, uint32_t count) { if (--value == 0xFFFFFFFFu) value = count - 1; }
 static void one_on(uint32_t &value, uint32_t count) { if (++value == count) value = 0; }
 PORT(004a2f70) { one_back(practice_1, PRACTISE); }
@@ -94,8 +96,8 @@ PORT(004a3010) { one_on(practice_level, LEVELS); }
 PORT(004a3030) { one_on(opponent_does, OPPONENTS); }
 PORT(004a3050) { one_back(opponent_does, OPPONENTS); }
 PORT(004a3070) { shows_buttons ^= 1; }
-PORT(004a3080) { one_back(practice_arena, ARENAS); }
-PORT(004a30a0) { one_on(practice_arena, ARENAS); }
+PORT(004a3080) { one_back(practice_arena, (uint32_t)arenas_open()); }
+PORT(004a30a0) { one_on(practice_arena, (uint32_t)arenas_open()); }
 
 /* ---- the lines of such a menu ------------------------------------------------------------------------------------------------------ */
 
@@ -146,9 +148,7 @@ void settings_change(uint32_t menu) {
 PORT(004a3290) { settings_change(c->argument[0]); }
 
 /* The texts are made anew in every frame, because what they say may have changed. */
-void words_from(uint32_t format, uint32_t a, uint32_t b) {
-    ((int (*)(uint32_t, uint32_t, ...))0x004C4210)(MENU_WORDS, format, a, b);                /* the C library's sprintf */
-}
+void words_from(uint32_t format, uint32_t a, uint32_t b) { outside_words(&GLOBAL(char, MENU_WORDS), format, a, b); }
 void words_add(uint32_t text) {
     char *end = &GLOBAL(char, MENU_WORDS);
     while (*end) end++;

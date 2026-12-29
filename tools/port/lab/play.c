@@ -5,6 +5,7 @@
  */
 #define _GNU_SOURCE
 #include "check.h"
+#include "../../../src/port/extras.h"
 
 #include <setjmp.h>
 #include <signal.h>
@@ -37,7 +38,10 @@ static void usage(void) {
         "lab --game FOLDER ...      runs the MK4.EXE in it, the 1998 CD build's\n"
         "  --keys SCRIPT            FIRST-LAST:KEY ...: frames, and a virtual key code in hexadecimal\n"
         "  --stop FRAME             (1200)\n"
+        "  --extra NAME             turns one of OpenMK4's options on: skull (only with --port)\n"
         "  --trace FILE             both fighters, frame by frame\n"
+        "  --poke FRAME:ADDRESS=N   writes a word at the end of that frame (address and word in hexadecimal)\n"
+        "  --picture FRAME FILE     what is on the screen then, as a PPM file\n"
         "with the port (these also need --facts FOLDER, the one analyse.py has written into):\n"
         "  --port                   our routines run in the place of the original's\n"
         "  --check REPORT           both run at every call, and what they did is compared; the game goes on from the original's\n"
@@ -77,10 +81,54 @@ static int scripted(int key) {
     return 0;
 }
 
+/* Words to be written, and pictures to be kept. */
+static struct { uint32_t frame, address, value; } pokes[64];
+static struct { uint32_t frame; const char *path; } pictures[256];
+static int poke_count, picture_count;
+static void read_poke(const char *s) {
+    if (poke_count == 64 || sscanf(s, "%u:%x=%x", &pokes[poke_count].frame, &pokes[poke_count].address, &pokes[poke_count].value) != 3) usage();
+    poke_count++;
+}
+static uint32_t dump_frame;
+static const char *dump_path;
+static void dump_now(void) {                       /* the game's variables, and then its heap */
+    if (!dump_path || FRAME != dump_frame) return;
+    FILE *f = fopen(dump_path, "wb");
+    size_t bytes;
+    const uint32_t *windows = windows_state(&bytes);
+    fwrite((void *)DATA_START, 1, DATA_END - DATA_START, f);
+    fwrite((void *)HEAP_START, 1, windows[0] - HEAP_START, f);
+    fclose(f);
+}
+static void poke_now(void) {
+    for (int i = 0; i < poke_count; i++) if (pokes[i].frame == FRAME) WORD(pokes[i].address) = pokes[i].value;
+}
+
 static FILE *open_file(const char *path, const char *how) {
     FILE *f = fopen(path, how);
     if (!f) fail("cannot %s %s", *how == 'r' ? "read" : "write", path);
     return f;
+}
+static void keep_picture(int width, int height, int bits, const void *pixels, const void *header) {
+    for (int i = 0; i < picture_count; i++) {
+        if (pictures[i].frame != FRAME || !pictures[i].path) continue;
+        int lines = abs(height), row = (width * bits + 31) / 32 * 4;
+        FILE *f = open_file(pictures[i].path, "wb");
+        fprintf(f, "P6\n%d %d\n255\n", width, lines);
+        for (int y = 0; y < lines; y++) {
+            const uint8_t *from = (const uint8_t *)pixels + row * (height > 0 ? lines - 1 - y : y);
+            for (int x = 0; x < width; x++) {
+                const uint8_t *p = from + x * bits / 8;
+                uint32_t v = bits == 16 ? (uint32_t)p[0] | (uint32_t)p[1] << 8 : 0;
+                if (bits == 8) p = (const uint8_t *)header + 40 + 4 * *p;
+                uint8_t rgb[3] = {p[2], p[1], p[0]};
+                if (bits == 16) rgb[0] = (uint8_t)((v >> 10 & 31) * 255 / 31), rgb[1] = (uint8_t)((v >> 5 & 31) * 255 / 31), rgb[2] = (uint8_t)((v & 31) * 255 / 31);
+                fwrite(rgb, 1, 3, f);
+            }
+        }
+        fclose(f);
+        pictures[i].path = NULL;
+    }
 }
 static const char *facts_folder;
 static FILE *open_facts(const char *name) {
@@ -152,11 +200,19 @@ static void step(void) {                           /* in the place of GAME_STEP 
     check_new_frame();
     ((void (*)(void))(uintptr_t)(GAME_STEP + MIRROR))();
     if (trace) write_frame();
+    poke_now();
+    dump_now();
     if (FRAME % 50 == 0 && (WORD(FIGHTER_1) || someone_chooses())) {
         if (trial_rounds) trials_now(trial_rounds);
         if (move_frames) moves_now(move_rounds, move_frames);
     }
     if (FRAME >= stop_frame) finish();
+}
+
+/* Floating-point numbers have 53 bits there. */
+static void numbers_as_on_windows(void) {
+    static const uint16_t control = 0x27F;
+    __asm__ volatile("fninit\n fldcw %0" : : "m"(control));
 }
 
 /* The game's logic goes on for some frames without sound or picture, with random buttons. */
@@ -177,6 +233,7 @@ void run_frames(int frames) {
             ((void (*)(int))(uintptr_t)LOGIC)(0);
         }
     }
+    numbers_as_on_windows();                       /* a signal has changed that */
     running_on = 0;
 }
 
@@ -280,12 +337,11 @@ __attribute__((used, noreturn)) static void on_another_stack(void) {
     run_exe();
 }
 static void leave_the_stack(void) {
-    enum { ROOM = 8 << 20 };
     static char *no_environment[] = {NULL};        /* that is up there too */
     environ = no_environment;
-    uint8_t *room = mmap((void *)0x50000000, ROOM, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-    if (room != (uint8_t *)0x50000000) fail("no room for a stack");
-    __asm__ volatile("mov %0, %%esp\n xor %%ebp, %%ebp\n call on_another_stack" : : "r"(room + ROOM - 64));
+    uint8_t *room = mmap((void *)PC_STACK, PC_STACK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (room != (uint8_t *)PC_STACK) fail("no room for a stack");
+    __asm__ volatile("mov %0, %%esp\n xor %%ebp, %%ebp\n call on_another_stack" : : "r"(room + PC_STACK_SIZE - 64));
     __builtin_unreachable();
 }
 
@@ -294,6 +350,7 @@ int main(int argc, char **argv) {
         personality(personality(0xFFFFFFFF) | ADDR_NO_RANDOMIZE);
         execv("/proc/self/exe", argv);
     }
+    numbers_as_on_windows();
     enum mode mode = ORIGINAL;
     const char *only = NULL, *trace_path = NULL, *sums_path = NULL, *log_path = NULL;
     for (int i = 1; i < argc; i++) {
@@ -304,6 +361,14 @@ int main(int argc, char **argv) {
         else if (!strcmp(option, "--keys")) read_keys(VALUE);
         else if (!strcmp(option, "--stop")) stop_frame = NUMBER(10);
         else if (!strcmp(option, "--trace")) trace_path = VALUE;
+        else if (!strcmp(option, "--poke")) read_poke(VALUE);
+        else if (!strcmp(option, "--extra")) {
+            const char *name = VALUE;
+            if (!strcmp(name, "skull")) extras.skull = 1;
+            else usage();
+        }
+        else if (!strcmp(option, "--dump")) dump_frame = NUMBER(10), dump_path = VALUE;
+        else if (!strcmp(option, "--picture") && picture_count < 256) pictures[picture_count].frame = NUMBER(10), pictures[picture_count++].path = VALUE;
         else if (!strcmp(option, "--facts")) facts_folder = VALUE;
         else if (!strcmp(option, "--port")) mode = PORT;
         else if (!strcmp(option, "--original")) mode = ORIGINAL_SEEN;
@@ -337,6 +402,7 @@ int main(int argc, char **argv) {
     }
     other_move = one_move != 0;
     key_is_down = scripted;
+    if (picture_count) picture_shown = keep_picture;
     catch_signals();
     char path[1024];
     snprintf(path, sizeof path, "%s/MK4.EXE", data_folder);

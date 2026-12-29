@@ -1296,8 +1296,10 @@ PORT(0047cf80) {
         return;
     case 1:
         AR0 = SELF->opponent;
-        F0 = SELF->number[TARGET_X] = OBJECT(AR0)->position.x;
-        F1 = SELF->number[TARGET_Z] = OBJECT(AR0)->position.z;
+        F0 = OBJECT(AR0)->position.x;
+        F1 = OBJECT(AR0)->position.z;
+        SELF->number[TARGET_X] = F0;
+        SELF->number[TARGET_Z] = F1;
         process_sleep(1, STAMPS, 2);
         return;
     case 2:

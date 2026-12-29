@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "outside.h"
 
 /* ---- the buttons --------------------------------------------------------------------------------------------- */
 
@@ -40,7 +41,7 @@ PORT(004a1b40) { c->result = (uint32_t)player_2_chooses(); }
 int menu_choose(void) {
     enum { ENTER = 13 };
     #define enter_was_down GLOBAL(uint32_t, 0x004F0FC8u)
-    if (((uint32_t (*)(uint32_t))0x004B4870)(ENTER)) {
+    if (outside_key(ENTER)) {
         int was_down = GLOBAL(uint32_t, 0x00AB2214u) || enter_was_down;
         if (!was_down) active_player = 1;
         enter_was_down = 1;

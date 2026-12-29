@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "outside.h"
 
 enum { PLACES = 4, PLACE_KEPT = REF(0x0053FCF0u) };  /* a word for each: what is in it stays */
 
@@ -48,7 +49,7 @@ void models_read_now(void) { port_call(0x004BC980u); }
 
 /* The sound banks for a scene (guess): numbers of up to four, or -1. */
 void banks_read(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
-    ((void (*)(uint32_t, uint32_t, uint32_t, uint32_t))0x004BD920)(a, b, c, d);
+    outside_banks(a, b, c, d);
 }
 /* What belongs to two characters, and to the arena. */
 void characters_read(uint32_t first, uint32_t second) { banks_read(first, second, (uint32_t)the_arena + 18, 29); }

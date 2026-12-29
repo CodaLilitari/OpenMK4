@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "outside.h"
+#include "settings.h"
 
 enum { OPENING = 0x004A4890u, MAIN_MENU = 0x004A2A50u, PRACTICE = 0x004A26F0u };
 #define selected     SELF->local[0]
@@ -189,7 +191,7 @@ PORT(004a2a50) {
     #define chosen_action GLOBAL(uint32_t, 0x005414F4u)
     #define opening_is_due GLOBAL(uint32_t, 0x004F1198u)
     #define practises_again GLOBAL(uint32_t, 0x00541698u)
-    port_call(0x004ACA80u);                        /* what the player has set in Windows' menus */
+    settings_take();
     uint32_t step = step_now();
     switch (step) {
     case 0:
@@ -265,4 +267,4 @@ PORT(004a2a50) {
     random_word();
     process_sleep(1, MAIN_MENU, 4);
 }
-PORT(004a2780) { port_go_on(0x004C35C0u); }        /* EXIT GAME */
+PORT(004a2780) { outside_ends(); }                 /* EXIT GAME */

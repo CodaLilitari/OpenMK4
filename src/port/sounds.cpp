@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "outside.h"
 
-void play_sound(int32_t number) { ((void (*)(int32_t))0x004BD7C0)(number); }
+void play_sound(int32_t number) { outside_sound(number); }
 
 /* The lists have a sound in each half-word; 0 is none. */
 static int32_t sound_at(uint32_t address) { return GLOBAL(const uint16_t, address); }
@@ -113,7 +114,7 @@ void motor_on(void) {
 }
 PORT(0048a1a0) { first_voice = 0; }
 static void stop(uint32_t *voice) {
-    if (*voice) ((void (*)(int32_t, uint32_t))0x004C27E0)(-1, *voice);
+    if (*voice) outside_voice_ends(*voice);
     *voice = 0;
 }
 static void second_off(void) { R1 = wanted &= ~2u; stop(&second_voice); }

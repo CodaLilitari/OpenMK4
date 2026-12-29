@@ -48,9 +48,23 @@ static inline bool operator!=(fixed a, fixed b) { return a.bits != b.bits; }
 typedef uint32_t ref;                              /* a pointer the arcade way: address / 4 */
 #define REF(address) ((ref)((int32_t)(address) >> 2))
 #define ADDRESS(r)   ((r) << 2)
-#define VIEW(type, r) ((const type *)(uintptr_t)ADDRESS(r))
-#define EDIT(type, r) ((type *)(uintptr_t)ADDRESS(r))
-#define GLOBAL(type, address) (*(type *)(uintptr_t)(address))
+#ifdef OMK4_APART
+/* In OpenMK4's engine nothing of MK4.EXE runs. The game's memory is a block, which begins with what the player's own MK4.EXE has
+ * in its data, and an address is how far into the block something is. */
+enum : uint32_t { MEMORY_BYTES = 0x01400000 };
+extern uint8_t the_memory[MEMORY_BYTES];
+#define PLACE(address) (the_memory + (uint32_t)(address))
+static inline uint32_t address_of(const void *place) {             /* 0 for something of our own */
+    size_t at = (size_t)((const uint8_t *)place - the_memory);
+    return at < MEMORY_BYTES ? (uint32_t)at : 0;
+}
+#else
+#define PLACE(address) ((uint8_t *)(uintptr_t)(uint32_t)(address))
+static inline uint32_t address_of(const void *place) { return (uint32_t)(uintptr_t)place; }
+#endif
+#define VIEW(type, r) ((const type *)(const void *)PLACE(ADDRESS(r)))
+#define EDIT(type, r) ((type *)(void *)PLACE(ADDRESS(r)))
+#define GLOBAL(type, address) (*(type *)(void *)PLACE(address))
 
 /* ---- the arcade CPU's registers ---------------------------------------------------------------- */
 
@@ -113,8 +127,13 @@ typedef struct { uint32_t result, argument[8]; } call;
 static inline fixed number_in(uint32_t bits) { return {(int32_t)bits}; }
 
 /* Calls one of the game's routines, wherever it lives by now. */
+#ifdef OMK4_APART
+void port_call(uint32_t routine);
+void port_call_with(uint32_t routine, uint32_t argument);
+#else
 static inline void port_call(uint32_t routine) { ((void (*)(void))(uintptr_t)routine)(); }
 static inline void port_call_with(uint32_t routine, uint32_t argument) { ((void (*)(uint32_t))(uintptr_t)routine)(argument); }
+#endif
 /* The last thing a routine does: the original jumps there. */
 static inline void port_go_on(uint32_t routine) { port_call(routine); }
 

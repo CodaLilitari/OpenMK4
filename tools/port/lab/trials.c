@@ -437,6 +437,7 @@ static void in_a_menu(void) {
     poke(0x541770, some_object());                 /* the cursor */
 }
 enum { WITH_ENTRANTS = 0x4A50B0 };                 /* from here on */
+enum { DRAWING_FROM = 0x4B2000, DRAWING_TO = 0x4C20C0, PROJECTS_ONE = 0x4B2230 };
 static int is_of_a_menu(uint32_t routine) { return routine >= 0x4A2790 && routine < 0x4AA000; }
 
 /* What some can't do without. On top of what is in use, those that build something would only make nonsense. */
@@ -469,6 +470,8 @@ static void what_it_needs(uint32_t routine) {
         poke(R(0), dice() % 20u);                  /* a face */
     } else if (routine >= 0x469A50 && routine <= 0x469B30) {
         poke(0x540A34, dice() % 18u);              /* a character */
+    } else if (routine >= DRAWING_FROM && routine < DRAWING_TO) {
+        poke(0xF83A08, dice() % 3001u);            /* so many triangles are on the list */
     } else if (routine == 0x425DA0) {
         poke(AR(0), word(WORD(FIGHTERS + (dice() & 4u)) + 7));                             /* a block of the heap to give back */
     } else if (routine == 0x45C6B0) {              /* the buttons held in the last two frames and now, and what they start */
@@ -514,6 +517,7 @@ static void one_trial(struct fact *x) {
     what_it_needs(x->routine->address);
     for (int i = 0; i < 8; i++) arguments[i] = dice() % 3u ? (dice() & 1u ? some_pointer() : 0x4E9000u + (dice() % 0x4000u & ~3u)) : a_number();
     if (x->routine->address == 0x4A3230 || x->routine->address == 0x4A3290) arguments[0] = menus[dice() % (sizeof menus / sizeof *menus)];
+    if (x->routine->address == PROJECTS_ONE) arguments[0] = dice() % 3u;                    /* of three corners */
     if (check_one_with(x->routine, arguments) >= 0 && last_fresh && x->starts < 64) {
         x->start = realloc(x->start, sizeof *x->start * (size_t)(x->starts + 1));
         x->start[x->starts++] = now;

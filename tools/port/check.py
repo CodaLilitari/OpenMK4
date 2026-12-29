@@ -2,8 +2,9 @@
 
 Builds the lab, which runs the 1998 game inside a 32-bit Linux process, and then
 
-  1. plays the two fights of docs/traces.md, with the original's code and with the port in its place. Every frame has to
-     be as it was recorded on Windows;
+  1. plays the two fights of docs/traces.md, with the original's code, with the port in its place, and with the port as the
+     engine has it: alone, in 64 bits, with nothing of MK4.EXE but its data. Every frame has to be as it was recorded on
+     Windows;
   2. plays them again with both versions of every routine, and compares what each call did. On the way it makes trial calls
      of routines that a fight seldom needs;
   3. lets the fighters begin each of their moves, some with a weapon, and play on for a second with random buttons, once with
@@ -39,9 +40,16 @@ RECORDED = {"arcade": "bf5ff83130e25c4909c8269de9b807b82769d0fc3eb84d453254c9f50
 # 32 bits, because the game's pointers are addresses. No optimisation that would make a crash hard to read.
 FLAGS = ["-m32", "-fno-pie", "-O1", "-g", "-Wall", "-Wextra", "-Wshadow"]
 C_FLAGS = [*FLAGS, "-std=gnu11", "-Wstrict-prototypes", "-Wmissing-prototypes", "-Wno-pointer-to-int-cast"]
-CXX_FLAGS = [*FLAGS, "-std=c++20", "-Wpedantic", "-Wno-missing-braces", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
+# The port's floating-point numbers have 53 bits, as the original's have on Windows (the lab sees to it that it gets them). The
+# original calls it with a stack that is only aligned to four bytes.
+CXX_FLAGS = [*FLAGS, "-msse2", "-mfpmath=sse", "-mstackrealign", "-std=c++20", "-Wpedantic", "-Wno-missing-braces", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
 # MK4.EXE wants the addresses from 0x400000 on, where Linux would put the lab itself.
 LINK_FLAGS = ["-m32", "-no-pie", "-Wl,-Ttext-segment=0x60000000", "-Wl,-z,noexecstack"]
+# The same port for the engine (src/port/CMakeLists.txt), with a small program that only plays what it is told.
+APART_FLAGS = ["-O2", "-g", "-Wall", "-Wextra", "-Wshadow", f"-I{ROOT / 'src'}"]
+APART_C_FLAGS = [*APART_FLAGS, "-std=c11", f"-I{ROOT / 'src' / 'core'}"]
+APART_CXX_FLAGS = [*APART_FLAGS, "-DOMK4_APART", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off", "-std=c++20", "-Wno-missing-braces",
+                   "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
 
 
 def ported():
@@ -64,7 +72,7 @@ def careful(compiler):
     return ["-fno-dse"] if known else []
 
 
-def build(sources, program, folder):
+def build(sources, program, folder, c_flags=C_FLAGS, cxx_flags=CXX_FLAGS, link_flags=LINK_FLAGS):
     """Compiles what has changed, and links it."""
     folder.mkdir(parents=True, exist_ok=True)
     headers = max(p.stat().st_mtime for p in [*PORT.glob("*.h"), *LAB.glob("*.h"), Path(__file__)])
@@ -74,18 +82,23 @@ def build(sources, program, folder):
     def compile_one(source):
         o = folder / f"{source.parent.name}-{source.stem}.o"
         if not o.exists() or o.stat().st_mtime < max(source.stat().st_mtime, headers):
-            compiler = [*c, *C_FLAGS] if source.suffix == ".c" else [*cxx, *CXX_FLAGS]
+            compiler = [*c, *c_flags] if source.suffix == ".c" else [*cxx, *cxx_flags]
             subprocess.run([*compiler, *more, "-c", str(source), "-o", str(o)], check=True)
         return str(o)
 
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         objects = list(pool.map(compile_one, sources))
-    subprocess.run([*cxx, *LINK_FLAGS, "-o", str(program), *objects, "-lm"], check=True)
+    subprocess.run([*cxx, *link_flags, "-o", str(program), *objects, "-lm"], check=True)
     return program
 
 
 def build_lab(program, folder):
     return build([*sorted(LAB.glob("*.c")), LAB / "port.cpp", *sorted(PORT.glob("*.cpp"))], program, folder)
+
+
+def build_alone(program, folder):
+    sources = [ROOT / "tools" / "port" / "alone" / "alone.c", ROOT / "src" / "core" / "omk4_fsys.c", *sorted(PORT.glob("*.cpp"))]
+    return build(sources, program, folder, APART_C_FLAGS, APART_CXX_FLAGS, [])
 
 
 class Lab:
@@ -120,12 +133,21 @@ class Lab:
             return list(pool.map(lambda run: self.play(*run), runs))
 
 
+def play_alone(program, lab, fight, trace):
+    keys = SCENARIOS[fight]
+    subprocess.run([str(program), "--game", str(lab.game), "--keys", str(keys["script"]), "--stop", str(keys["stop_frame"]), "--trace", str(trace)], check=True)
+
+
 def check_fights(lab):
     ok = True
-    for name, option in ("the original", []), ("the port", ["--port"]):
+    alone = build_alone(lab.work / "alone", lab.work / "build-alone")
+    for name, option in ("the original", []), ("the port", ["--port"]), ("the port alone, in 64 bits", None):
         for fight, recorded in RECORDED.items():
             trace = lab.work / f"{fight}.tsv"
-            lab.play(fight, *option, "--trace", trace)
+            if option is None:
+                play_alone(alone, lab, fight, trace)
+            else:
+                lab.play(fight, *option, "--trace", trace)
             same = hashlib.sha256(trace.read_bytes().replace(b"\n", b"\r\n")).hexdigest() == recorded
             print(f"{fight} fight with {name}: {'as recorded on Windows' if same else 'NOT as recorded, see ' + str(trace)}", flush=True)
             ok &= same
