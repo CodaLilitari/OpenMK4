@@ -18,8 +18,9 @@ struct triangle {
 };
 static_assert(sizeof(struct triangle) == 28);
 /* PAGE: which of sixteen pages of textures, and with MORE_PAGE the one that is sixteen farther on (the original has none).
- * UPRIGHT: a rectangle, from its first corner to its last. */
-enum { PAGE = 15, SHADED = 0x10, UPRIGHT = 0x20, MIXING = 0x180, WINDING = 0x400, MORE_PAGE = 0x800 };
+ * UPRIGHT: a rectangle, from its first corner to its last. FLASHED: how many flashes of the whole picture fall on it (nor has the
+ * original these). */
+enum { PAGE = 15, SHADED = 0x10, UPRIGHT = 0x20, MIXING = 0x180, WINDING = 0x400, MORE_PAGE = 0x800, FLASHED = 0x3000, FLASHED_ONCE = 0x1000 };
 
 #define the_triangles  (&GLOBAL(struct triangle, 0x00F6F1E0u))
 #define triangle_count GLOBAL(int32_t, 0x00F83A08u)

@@ -90,11 +90,11 @@ Set on 16 December 2026. Some arrive in Phase 3 inside the hooked game; all of t
 Added on 28 December 2026. Each gets a switch of its own, and Classic stays as it was in 1998:
 
 - **The Skull**, an arena that is in the game's files but can't be chosen. Only its floor is missing.
-- **Arcade effects**: the seven that [OpenMKGold has brought back](https://github.com/CodaLilitari/OpenMKGold/blob/main/docs/arcade-effects.md), as far as the PC version has lost them too.
+- **Arcade effects**: the seven that [OpenMKGold has brought back](https://github.com/CodaLilitari/OpenMKGold/blob/main/docs/arcade-effects.md), and [three more](arcade-effects.md) that Gold has and the PC version has lost.
 - **The better graphics of the Dreamcast game**, read from the player's own disc of *Mortal Kombat Gold* at run time. Nothing from the disc comes into the repository.
 - **Gold's characters and OpenMKGold's bonus roster** (Smoke and Cyber Sub-Zero), with their models and voices from the same disc.
 
-They belong to the real game and not to the approximation. The Skull is there (29 December). The arcade effects are next, then the graphics, and the roster last.
+They belong to the real game and not to the approximation. The Skull and the arcade effects are there (29 December). The graphics are next, and the roster last.
 
 ## Status summary (16 December 2026)
 

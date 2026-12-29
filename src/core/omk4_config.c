@@ -155,6 +155,7 @@ void omk4_config_set_defaults(Omk4Config *cfg)
     cfg->play.easy_fatalities = false;
     cfg->play.light_sourcing = true;
     cfg->play.wide_screen = true;
+    cfg->play.arcade_effects = false;
     cfg->play.skull = false;
 }
 
@@ -249,6 +250,8 @@ Omk4Result omk4_config_load(Omk4Config *cfg, const char *path)
                 play->light_sourcing = parse_bool(val);
             } else if (strcmp(key, "wide_screen") == 0) {
                 play->wide_screen = parse_bool(val);
+            } else if (strcmp(key, "arcade_effects") == 0) {
+                play->arcade_effects = parse_bool(val);
             } else if (strcmp(key, "skull") == 0) {
                 play->skull = parse_bool(val);
             }
@@ -391,6 +394,7 @@ Omk4Result omk4_config_save(const Omk4Config *cfg, const char *path)
     fprintf(fp, "easy_fatalities = %d\n", cfg->play.easy_fatalities ? 1 : 0);
     fprintf(fp, "light_sourcing = %d\n", cfg->play.light_sourcing ? 1 : 0);
     fprintf(fp, "wide_screen = %d\n", cfg->play.wide_screen ? 1 : 0);
+    fprintf(fp, "arcade_effects = %d\n", cfg->play.arcade_effects ? 1 : 0);
     fprintf(fp, "skull = %d\n\n", cfg->play.skull ? 1 : 0);
 
     fprintf(fp, "[video]\n");

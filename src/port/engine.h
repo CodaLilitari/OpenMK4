@@ -82,7 +82,8 @@ typedef struct Omk4PortTriangle {
 enum {
     OMK4_PORT_PAGE = 15, OMK4_PORT_MORE_PAGE = 0x800,                             /* 16 farther on */
     OMK4_PORT_SHADED = 0x10, OMK4_PORT_UPRIGHT = 0x20,                            /* UPRIGHT: a rectangle from the first corner to the last */
-    OMK4_PORT_MIXING = 0x180, OMK4_PORT_ADDED = 0x80, OMK4_PORT_CHECKED = 0x100, OMK4_PORT_HALF = 0x180
+    OMK4_PORT_MIXING = 0x180, OMK4_PORT_ADDED = 0x80, OMK4_PORT_CHECKED = 0x100, OMK4_PORT_HALF = 0x180,
+    OMK4_PORT_FLASHED = 0x3000                     /* so many times it gets the flash's colour (below): 0, or 0x1000 for once */
 };
 enum { OMK4_PORT_PAGES = 32, OMK4_PORT_OWN_PAGE = 15 };                                /* OWN: the program's letters and the dragon for its menus */
 typedef struct Omk4PortCorner {                    /* the same, but not rounded */
@@ -97,6 +98,8 @@ typedef struct Omk4PortPicture {
     const uint16_t *order;                         /* the farthest comes first */
     const uint16_t *page[OMK4_PORT_PAGES];         /* 256 by 256, 5 bits for each colour. 0 is nothing at all */
     uint32_t changed;                              /* a bit for each page that has got something else since the last call */
+    uint16_t flash;                                /* a colour. What it falls on is multiplied by it, */
+    uint8_t flash_light;                           /* and is as bright as before if this is 128, or twice as bright */
 } Omk4PortPicture;
 Omk4PortPicture omk4_port_picture(void);
 /* How many of these 640 points a wider screen has room for on each side. Only from the next frame on is something there. */

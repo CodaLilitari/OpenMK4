@@ -52,8 +52,12 @@ APART_CXX_FLAGS = [*APART_FLAGS, "-DOMK4_APART", "-fwrapv", "-fno-strict-aliasin
                    "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
 
 
+# Behind the original's code there is room for a few routines that it never had (src/port/extras.cpp).
+ADDED = range(0x4CFEB4, 0x4D0000)
+
+
 def ported():
-    """The addresses of the port's routines: {address: file:line}."""
+    """The addresses of the port's routines that the original has as well: {address: file:line}."""
     found = {}
     for path in sorted(PORT.glob("*.cpp")):
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -62,7 +66,7 @@ def ported():
                 if address in found:
                     raise SystemExit(f"{path.name}:{n}: 0x{address:08X} is already in {found[address]}")
                 found[address] = f"{path.name}:{n}"
-    return found
+    return {address: where for address, where in found.items() if address not in ADDED}
 
 
 def careful(compiler):

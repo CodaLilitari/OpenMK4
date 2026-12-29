@@ -721,30 +721,34 @@ PORT(00461c90) {
 
 /* ---- something follows a fighter ------------------------------------------------------------------------------------------------------- */
 
-/* Every second frame the object that AR5 points at goes after the fighter AR4 points at, or rather after a place beside him,
- * which the process has. */
+/* An object goes after somebody, or rather after a place beside him: the first three numbers of the process say where that is, as the
+ * camera sees it. */
+void goes_after(ref object, ref who, fixed pull, fixed most) {
+    AR1 = GLOBAL(ref, 0x0053FF0Cu);
+    AR2 = AR7 + offsetof(struct process, number) / 4;
+    AR3 = who + offsetof(struct object, position) / 4;
+    AR0 = scratch_a;
+    rotate_and_add(EDIT(struct vector, AR0), VIEW(struct rotation, AR1), VIEW(struct vector, AR2), VIEW(struct vector, AR3));
+    ref velocity = object + offsetof(struct object, velocity) / 4;
+    AR1 = AR0;
+    AR2 = object + offsetof(struct object, position) / 4;
+    vector_subtract(EDIT(struct vector, AR0), VIEW(struct vector, AR1), VIEW(struct vector, AR2));
+    F0 = pull;
+    vector_scale();
+    AR2 = velocity;
+    vector_subtract(EDIT(struct vector, AR0), VIEW(struct vector, AR1), VIEW(struct vector, AR2));
+    F0 = most;
+    vector_limit(EDIT(struct vector, AR0), VIEW(struct vector, AR1), F0);
+    AR0 = velocity;
+    vector_add(EDIT(struct vector, AR0), VIEW(struct vector, AR1), VIEW(struct vector, AR2));
+}
+/* Every second frame the object that AR5 points at goes after the fighter AR4 points at. */
 static void follows(void) {
     step_now();
     AR1 = GLOBAL(ref, 0x0053FF0Cu);
     AR2 = AR7 + offsetof(struct process, number) / 4;
     AR3 = *VIEW(ref, AR4);
-    if (AR3) {
-        AR3 += offsetof(struct object, position) / 4;
-        AR0 = scratch_a;
-        rotate_and_add(EDIT(struct vector, AR0), VIEW(struct rotation, AR1), VIEW(struct vector, AR2), VIEW(struct vector, AR3));
-        ref velocity = *VIEW(ref, AR5) + offsetof(struct object, velocity) / 4;
-        AR1 = AR0;
-        AR2 = *VIEW(ref, AR5) + offsetof(struct object, position) / 4;
-        vector_subtract(EDIT(struct vector, AR0), VIEW(struct vector, AR1), VIEW(struct vector, AR2));
-        F0 = 0.8_f;
-        vector_scale();
-        AR2 = velocity;
-        vector_subtract(EDIT(struct vector, AR0), VIEW(struct vector, AR1), VIEW(struct vector, AR2));
-        F0 = 0.3_f;
-        vector_limit(EDIT(struct vector, AR0), VIEW(struct vector, AR1), F0);
-        AR0 = velocity;
-        vector_add(EDIT(struct vector, AR0), VIEW(struct vector, AR1), VIEW(struct vector, AR2));
-    }
+    if (AR3) goes_after(*VIEW(ref, AR5), AR3, 0.8_f, 0.3_f);
     process_sleep(2, FOLLOWS, 1);
 }
 PORT(00464650) { follows(); }

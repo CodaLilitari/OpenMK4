@@ -4,27 +4,29 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
+#include "extras.h"
 #include "game.h"
+#include "memory.h"
 
-enum { PARTICLES = 400, PARTICLE_WORDS = sizeof(struct particle) / 4 };
+enum { PARTICLES = 400, IN_GOLD = 800, PARTICLE_WORDS = sizeof(struct particle) / 4 };
 #define PARTICLE(r)      EDIT(struct particle, r)
 #define spare_particles  GLOBAL(ref, 0x00535EA4u)
 
 /* ---- the chain of spare ones ------------------------------------------------------------------------ */
 
-#define FIRST_PARTICLE REF(0x00528AD8u)
 void particles_init(void) {
+    const ref first = extras.arcade ? REF(MORE_PARTICLES) : REF(0x00528AD8u);
     *EDIT(int32_t, scratch_a) = -PARTICLE_WORDS;
     ref after = 0;
-    for (int i = PARTICLES - 1; i >= 0; i--) {
-        ref particle = FIRST_PARTICLE + (ref)i * PARTICLE_WORDS;
+    for (int i = (extras.arcade ? IN_GOLD : PARTICLES) - 1; i >= 0; i--) {
+        ref particle = first + (ref)i * PARTICLE_WORDS;
         PARTICLE(particle)->next = after;
         after = particle;
     }
-    AR0 = FIRST_PARTICLE;
+    AR0 = first;
     AR1 = scratch_a;
     IR0 = (uint32_t)-PARTICLE_WORDS;
-    spare_particles = R0 = FIRST_PARTICLE;
+    spare_particles = R0 = first;
 }
 
 /* Takes that many, or as many as there are: from AR0 to AR1, and R0 says how many. */
@@ -58,10 +60,10 @@ void part_add_particles(ref part, uint32_t wanted) {
     set_flag(ZERO, !AR0);
 }
 
-/* The PC version takes half as many, if it is more than two. */
+/* The PC version takes half as many, if it is more than two. The arcade took them all. */
 void part_add_half(ref part, uint32_t wanted) {
     R0 = wanted;
-    if ((int32_t)R0 > 2) R0 = (uint32_t)((int32_t)R0 / 2);
+    if ((int32_t)R0 > 2 && !extras.arcade) R0 = (uint32_t)((int32_t)R0 / 2);
     part_add_particles(part, R0);
 }
 
@@ -250,7 +252,7 @@ static void burst_of(ref burst, uint32_t count) {
             ref part = AR0 = OBJECT(object)->parts;
             PART(part)->flags |= 0x4000;
             R1 = count;
-            if ((int32_t)R1 > 2) R1 = (uint32_t)((int32_t)R1 / 3);      /* a third, and of that a half */
+            if ((int32_t)R1 > 2 && !extras.arcade) R1 = (uint32_t)((int32_t)R1 / 3);         /* a third, and of that a half */
             never_busy();
             R0 = R1;
             if (R1) {

@@ -10,6 +10,7 @@
 
 #include "../../../src/core/omk4_fsys.h"
 #include "../../../src/port/engine.h"
+#include "../../../src/port/extras.h"
 
 static void fail(const char *format, ...) {
     va_list args;
@@ -43,6 +44,16 @@ static const struct { uint16_t button; uint8_t key[2]; } keys[] = {
 static int is_down(uint32_t key, uint32_t frame) {
     for (int i = 0; i < press_count; i++) if (presses[i].key == key && frame >= presses[i].from && frame <= presses[i].to) return 1;
     return 0;
+}
+
+/* Words of the game's memory that are kept as they should be: 200-350:53849C=9, as the engine's --port-pokes. */
+static void poke(const char *script, uint32_t frame) {
+    unsigned from, to, address, value;
+    int read = 0;
+    for (; script && *script; script += read, script += *script == ',') {
+        if (sscanf(script, "%u-%u:%x=%x%n", &from, &to, &address, &value, &read) != 4) fail("what is %s?", script);
+        if (frame >= from && frame <= to) omk4_port_set_word(address, value);
+    }
 }
 
 /* Somebody who presses whatever he likes, for hours: does the game ever ask for something that is not there? */
@@ -160,7 +171,7 @@ static uint8_t *whole(const char *path, size_t *bytes) {
 }
 
 int main(int argc, char **argv) {
-    const char *game = NULL, *trace_path = NULL, *dump_path = NULL;
+    const char *game = NULL, *trace_path = NULL, *dump_path = NULL, *pokes = NULL;
     uint32_t stop = 1200, dump_frame = 0, watched = 0, was = 0;
     for (int i = 1; i < argc; i++) {
         const char *value = i + 1 < argc ? argv[i + 1] : NULL;
@@ -172,12 +183,16 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--heard")) heard = fopen(value, "w");
         else if (!strcmp(argv[i], "--dump-frame")) dump_frame = (uint32_t)strtoul(value, NULL, 10);
         else if (!strcmp(argv[i], "--dump")) dump_path = value;
+        else if (!strcmp(argv[i], "--poke")) pokes = value;
+        else if (!strcmp(argv[i], "--with") && !strcmp(value, "arcade")) extras.arcade = 1;
+        else if (!strcmp(argv[i], "--with") && !strcmp(value, "skull")) extras.skull = 1;
         else if (!strcmp(argv[i], "--watch")) watched = (uint32_t)strtoul(value, NULL, 16);
         else if (!strcmp(argv[i], "--random")) plays_at_random = true, dice_state = (uint32_t)strtoul(value, NULL, 10) * 2654435761u | 1;
         else fail("what is %s?", argv[i]);
         i++;
     }
-    if (!game) fail("--game FOLDER [--keys SCRIPT] [--stop FRAME] [--trace FILE] [--heard FILE] [--dump-frame N --dump FILE] [--random SEED]");
+    if (!game) fail("--game FOLDER [--keys SCRIPT] [--stop FRAME] [--trace FILE] [--heard FILE] [--dump-frame N --dump FILE] [--poke SCRIPT]"
+                    " [--random SEED] [--with arcade] [--with skull]");
     char path[1024];
     snprintf(path, sizeof path, "%s/MK4.EXE", game);
     size_t bytes;
@@ -199,6 +214,7 @@ int main(int argc, char **argv) {
             for (int player = 0; player < 2; player++) if (is_down(keys[k].key[player], frame)) held[player] |= keys[k].button;
         bool enter = is_down(0x0D, frame);
         if (plays_at_random) press_anything(held, &enter);
+        poke(pokes, frame);
         omk4_port_frame(held, enter, true);
         if (trace) write_frame();
         if (watched && omk4_port_word(watched) != was) printf("%u: %x\n", frame, was = omk4_port_word(watched));

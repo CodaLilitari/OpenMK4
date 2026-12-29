@@ -5,8 +5,10 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
+#include "../../src/port/extras.h"
 #include "../../src/port/game.h"
 #include "../../src/port/install.h"
+#include "../../src/port/memory.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -196,9 +198,68 @@ static void test_installing(void) {
     CHECK(AR0 == made && FLAGS & CARRY);
 }
 
+/* What the arcade had and the PC version leaves out, with the switch off and on. After the routines have been installed. */
+static void test_arcade(void) {
+    const ref part = REF(FREE), spare_ones = REF(0x00535EA4u), he = REF(FREE + 0x1000);
+    auto chain = [](ref first) {
+        int n = 0;
+        for (; first; first = VIEW(struct particle, first)->next) n++;
+        return n;
+    };
+    auto running = [](uint32_t id) {
+        int n = 0;
+        for (uint32_t p = GLOBAL(uint32_t, 0x00528ABCu); p; p = GLOBAL(struct process, p).next) n += GLOBAL(struct process, p).id == id;
+        return n;
+    };
+    for (uint32_t on = 0; on < 2; on++) {
+        empty();
+        extras.arcade = on;
+        scratch_a = REF(FREE + 0x2000);
+        particles_init();
+        CHECK(chain(*VIEW(ref, spare_ones)) == (on ? 800 : 400));
+        part_add_half(part, 7);
+        CHECK(chain(PART(part)->particles) == (on ? 7 : 3) && chain(*VIEW(ref, spare_ones)) == (on ? 793 : 397));
+        part_free_particles(part);
+        CHECK(chain(*VIEW(ref, spare_ones)) == (on ? 800 : 400));
+
+        R4 = 5;
+        arcade_prison();                                           /* steam, and a lantern for each of the two */
+        CHECK(running(128) == (on ? 1 : 0) && running(131) == (on ? 2 : 0) && R4 == 5);
+        blood_is_on = 1;
+        AR6 = he;                                                  /* he bursts */
+        arcade_organs();
+        CHECK(running(192) == (on ? 2 : 0));
+        blood_is_on = 0;
+        arcade_organs();
+        CHECK(running(192) == (on ? 2 : 0));
+
+        GLOBAL(uint32_t, 0x005414D0u) = 200;                       /* all_light: how bright a part is drawn */
+        GLOBAL(uint32_t, 0x00AB2D2Cu) = 256;
+        MOTION(he)->shade = 64;
+        part_shade(he);
+        CHECK(GLOBAL(uint32_t, 0x00AB2D20u) == (on ? 64u : 200u));
+    }
+
+    process_kill_all_of(131);                                      /* four seconds, twenty puffs, and an end */
+    process_kill_all_of(192);
+    AR7 = REF(GLOBAL(uint32_t, 0x00528ABCu));
+    LEAVE = 0;
+    port_call(SELF->routine);
+    CHECK(LEAVE && AR2 == 240 && SELF->step == 1);
+    LEAVE = 0;
+    port_call(SELF->routine);
+    CHECK(LEAVE && AR2 == 15 && AR4 == 20);
+    LEAVE = 0;
+    round_winner = 1;
+    port_call(SELF->routine);
+    CHECK(SELF->running == -1);
+    extras.arcade = 0;
+}
+
 int main(void) {
     map(CODE, CODE_END);
     map(DATA, DATA_END);
+    map(0x00FA0000u, 0x00FA7000u);                                 /* where the engine has some more particles */
     test_numbers();
     test_lists();
     test_heap();
@@ -206,6 +267,7 @@ int main(void) {
     test_chance();
     test_vectors();
     test_installing();
+    test_arcade();
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

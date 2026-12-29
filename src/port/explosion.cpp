@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "effects.h"
+#include "extras.h"
 
 struct flight {                                    /* how a part of him flies off */
     struct vector direction;                       /* as he stands, a tenth of it a frame */
@@ -341,6 +342,7 @@ PORT(0041a370) {
         large_flash();
         if (LEAVE) return;
         bursts_of_blood();
+        arcade_organs();
         break;
     case 1: process_start(HEAD_COMES, 135); break;
     case 2: hands_fly(); break;

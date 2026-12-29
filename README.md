@@ -18,6 +18,12 @@ The ported game in the engine, and the pause menu made again with the original's
 | --- | --- |
 | ![The Skull, the arena that 1998 left out, with a floor](docs/screenshots/port-the-skull.png) | ![The pause menu over a fight, 320 by 240](docs/screenshots/port-pause-software.png) |
 
+The Prison with the [arcade effects](docs/arcade-effects.md) on, and as the PC version of 1998 has it:
+
+| On | Off |
+| --- | --- |
+| ![The Prison with a lantern over each fighter and steam from the floor](docs/screenshots/arcade-prison-on.png) | ![The Prison of the PC version](docs/screenshots/arcade-prison-off.png) |
+
 The engine's own fight, rendered from the 1998 CD's `FILESYS.DAT` (zero hardcoded placeholder art):
 
 | Title & Main Menu | Character Select (15+3 Fighters) |
@@ -61,7 +67,7 @@ No game assets are bundled with OpenMK4. On first launch — or anytime by press
 With the 1998 CD's `MK4.EXE` beside `FILESYS.DAT` (a disc image is enough, see above) you play Mortal Kombat 4's own rules, not an imitation:
 - **`Esc` or Start** pauses a fight: continue, moves list, options, quit, and restarting the match, which the 1998 version can do but doesn't offer. Outside of a fight `Esc` opens the options: controls for both players, graphics, sound, and the original's game-play settings.
 - **`F2`** changes the look: *Software* (320×240, as the original without a 3D card), *3dfx card* (640×480, smoothed) and *Enhanced* (as many pixels as your window has, corners that don't jitter, textures in perspective, and more of the arena on a wide screen, up to 21:9).
-- **New in OpenMK4**, in the options, all of it off until you turn it on: **The Skull**, an arena that is in the 1998 game's files but can't be reached.
+- **New in OpenMK4**, in the options, all of it off until you turn it on: the [**arcade effects**](docs/arcade-effects.md) that the PC version lost, such as the flash of an explosion, organs, and lanterns and steam in the Prison (some of it flashes brightly), and **The Skull**, an arena that is in the 1998 game's files but can't be reached.
 - `--no-port` brings the engine's own fight back. Online play needs that for now.
 
 ### Modern GPU & NVIDIA RTX Enhancements (`F7`)

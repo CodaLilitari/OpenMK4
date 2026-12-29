@@ -3454,7 +3454,7 @@ static const char *k_vs_screen =
     "flat out vec2 vKind;\n"
     "void main() {\n"
     "    vTexel = aTexel;\n"
-    "    vColor = aColor.rgb;\n"
+    "    vColor = aColor.rgb * (aColor.a * 255.0 / 128.0);\n"
     "    vKind = aKind.xy;\n"
     "    vec2 at = vec2(aPlace.x - 320.0, 240.0 - aPlace.y) * uScale;\n"
     "    gl_Position = vec4(at * aPlace.z, 0.0, aPlace.z);\n"

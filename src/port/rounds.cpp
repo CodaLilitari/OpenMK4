@@ -278,8 +278,10 @@ static void partner_of_loser(void) {
 PORT(00421c90) { partner_of_loser(); }
 
 /* A round with the kode for explosions is over, or one of a pair is beaten: he, or both, burst to pieces.
- * R4 and R5 are sticky: they say who has exploded already. */
+ * R4 and R5 are sticky: they say who has exploded already. The arcade's were 0 by then, and the winner was blown off his feet. Here there
+ * is something else in them, which reads as if both had exploded, and he stands still. */
 static void last_blow_near(void) {
+    if (extras.arcade) R4 = R5 = 0;
     R0 = rounds_1;
     if (R0 == rounds_to_win) return;
     R0 = rounds_2;

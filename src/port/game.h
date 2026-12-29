@@ -852,8 +852,9 @@ void bursts_on_him(void);                          /* on his opponent */
 void part_to_object(void);                    /* part number R0 of AR6 comes off: AR0, or zero is set */
 void part_to_model(void);
 
-void screen_set(uint32_t brightness);
+void screen_set(uint32_t colour);
 void screen_flashes(void);                         /* effects_moves.cpp */
+void goes_after(ref object, ref who, fixed pull, fixed most);      /* ladder.cpp */
 void reptile_hurt(void);
 void into_the_camera(void);
 void light_gathers(void);                          /* in his hand */

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "drawing.h"
+#include "extras.h"
 #include "memory.h"
 #include "turns.h"
 #include <math.h>
@@ -174,6 +175,8 @@ struct fine fine_corners[MOST_TRIANGLES][3];
 #define depth_order(depth) GLOBAL(uint16_t, DEPTH_ORDER + 2 * (uint32_t)(depth))
 
 int32_t screen_wider;
+static bool past_the_lens;                         /* what is added now is too near to be seen */
+static uint32_t flashes;                           /* so many fall on what is added now */
 static bool outside(int32_t a, int32_t b, int32_t d, bool upright, int32_t size, int32_t more) {
     least = most = a;
     if (!upright) {
@@ -186,13 +189,14 @@ static bool outside(int32_t a, int32_t b, int32_t d, bool upright, int32_t size,
 }
 /* A strip names the texel that is in its corner, `into` the middle of it. A picture reaches from the first one's edge to the last one's. */
 static void triangle_add(const struct triangle *t, const struct fine *exact, float into = 0) {
-    if (triangle_count >= MOST_TRIANGLES) return;
+    if (triangle_count >= MOST_TRIANGLES || past_the_lens) return;
     const struct point *p = t->corner;
     bool upright = t->how & UPRIGHT;
     if (outside(p[0].y, p[1].y, p[2].y, upright, SCREEN_HEIGHT, 0) || outside(p[0].x, p[1].x, p[2].x, upright, SCREEN_WIDTH, screen_wider)) return;
     struct triangle *mine = the_triangles + triangle_count;
     memcpy(mine, t, sizeof *mine);
     mine->depth = depth_order(mine->depth);
+    if (flashes) mine->how = (uint16_t)((mine->how & ~FLASHED) | (flashes < 3 ? flashes : 3) * FLASHED_ONCE);
     if (triangle_count >= 0) {
         struct fine *f = fine_corners[triangle_count];
         memcpy(f, exact, sizeof *fine_corners);
@@ -332,6 +336,15 @@ static void cut_at_floor(struct triangle *t, struct fine *exact) {
     }
 }
 
+/* The life bars are 1 away from the camera, and the arcade let blood come nearer: then it is on the lens, in front of them. The PC version
+ * draws them over everything, and gives all the drops of a burst the depth of its middle. */
+static uint16_t lens_depth(uint16_t depth, int32_t per_unit) {
+    enum { LETTERS = 64, BLOODY = 0xC0 };          /* nothing else is as near as the letters; three kinds of objects are blood */
+    bool on_the_lens = extras.arcade && R6 & 0x80 && OBJECT(drawn_object)->kind - BLOODY < 3 && P.at.z < per_unit;
+    past_the_lens = on_the_lens && (P.at.z < per_unit * 3 / 10 || nearest() < per_unit / 6);
+    return on_the_lens ? (uint16_t)(P.at.z * LETTERS / per_unit) : depth;
+}
+
 /* A mesh's triangles come in strips: each has a corner of its own and two from the one before it. */
 enum shading { EVEN, IN_FRONT_OF_NOTHING, BY_LAMPS, BY_DEPTH };
 static void strips_add(uint32_t mesh, bool mirrored, bool by_farthest, enum shading shading) {
@@ -348,7 +361,7 @@ static void strips_add(uint32_t mesh, bool mirrored, bool by_farthest, enum shad
         int32_t count = *strip++;
         bool this_way = head & 1;                  /* the first one's corners go round this way, the next one's the other */
         if (mirrored) this_way = !this_way;
-        if (count < 0) return;
+        if (count < 0) break;
         corner_set(0, 0, 0, 0);
         for (int i = 1; i < 3; i++) corner_set(i, corner[i - 1].x, corner[i - 1].y, corner[i - 1].z);
         if (shading == BY_LAMPS) {
@@ -368,7 +381,7 @@ static void strips_add(uint32_t mesh, bool mirrored, bool by_farthest, enum shad
             t->how = (uint16_t)((t->how & ~(MIXING | SHADED)) | (head >> 8 & 1) << 7 | (shading >= BY_LAMPS ? SHADED : 0));
             int32_t depth = by_farthest ? farthest() : nearest();
             if (shading != BY_DEPTH) depth += pushed_back * 32;
-            t->depth = (uint16_t)depth;
+            t->depth = lens_depth((uint16_t)depth, 256);
             struct fine exact[3];
             memcpy(exact, fine_shown, sizeof exact);
             switch (shading) {
@@ -395,6 +408,7 @@ static void strips_add(uint32_t mesh, bool mirrored, bool by_farthest, enum shad
             triangle_add(t, exact, 0.5f);
         }
     }
+    past_the_lens = false;
 }
 static void mesh_even(uint32_t mesh, bool mirrored, bool by_farthest) { strips_add(mesh, mirrored, by_farthest, EVEN); }
 static void mesh_lit(uint32_t mesh, bool mirrored, bool by_farthest) { strips_add(mesh, mirrored, by_farthest, light_sourcing ? BY_LAMPS : EVEN); }
@@ -426,6 +440,29 @@ static void last_corner(int32_t x, int32_t y, const struct picture *m) {        
     project(2);
 }
 
+/* What is drawn next is where a particle of the part is, so many bits of whose place are given up. */
+struct origin { struct whole at; decltype(fine_at) fine; };
+static struct origin origin_now(void) { return {P.at, fine_at}; }
+static void origin_moves(const struct origin *from, ref particle, ref above, int bits) {
+    const struct vector *at = &VIEW(struct particle, particle)->position;
+    const float whole = ldexpf(1, bits);
+    int32_t by[3] = {at->x.bits >> bits, at->y.bits >> bits, at->z.bits >> bits};
+    float fine_by[3] = {(float)at->x.bits / whole, (float)at->y.bits / whole, (float)at->z.bits / whole};
+    if (!(R6 & 0x4000)) {
+        const int16_t *t = VIEW(struct turn, above)->m;
+        int32_t turned[3];
+        float fine_turned[3];
+        for (int row = 0; row < 3; row++, t += 3) {
+            turned[row] = (int32_t)((uint32_t)times(t[0], by[0]) + (uint32_t)times(t[1], by[1]) + (uint32_t)times(t[2], by[2])) >> 12;
+            fine_turned[row] = (t[0] * fine_by[0] + t[1] * fine_by[1] + t[2] * fine_by[2]) / 4096;
+        }
+        memcpy(by, turned, sizeof by);
+        memcpy(fine_by, fine_turned, sizeof fine_by);
+    }
+    P.at = {from->at.x + by[0], from->at.y + by[1], from->at.z + by[2]};
+    fine_at = {from->fine.x + fine_by[0], from->fine.y + fine_by[1], from->fine.z + fine_by[2]};
+}
+
 /* The part's picture, and then once more for each of its particles. */
 static void picture_add(uint32_t picture, ref above) {
     if (nothing_drawn) return;
@@ -441,7 +478,8 @@ static void picture_add(uint32_t picture, ref above) {
     struct fine exact[3];
 
     corners_of(m->x, m->y, m);
-    a.depth = b.depth = list_depth ? list_depth : (uint16_t)((int16_t)farthest() / 2 + pushed_back * 32);
+    const uint16_t depth = list_depth ? list_depth : (uint16_t)((int16_t)farthest() / 2 + pushed_back * 32);
+    a.depth = b.depth = lens_depth(depth, 512);
     if (!(R6 & 0x40)) {
         corners_take(&a);
         memcpy(exact, fine_shown, sizeof exact);
@@ -462,32 +500,18 @@ static void picture_add(uint32_t picture, ref above) {
     }
 
     AR0 = PART(AR0)->particles;
-    const struct whole base = P.at;
-    const auto fine_base = fine_at;
+    const struct origin origin = origin_now();
     for (; AR0; AR0 = VIEW(struct particle, AR0)->next) {
-        const struct vector *at = &VIEW(struct particle, AR0)->position;
-        int32_t by[3] = {at->x.bits >> 7, at->y.bits >> 7, at->z.bits >> 7};
-        float fine_by[3] = {(float)at->x.bits / 128, (float)at->y.bits / 128, (float)at->z.bits / 128};
-        if (!(R6 & 0x4000)) {
-            const int16_t *t = VIEW(struct turn, above)->m;
-            int32_t turned[3];
-            float fine_turned[3];
-            for (int row = 0; row < 3; row++, t += 3) {
-                turned[row] = (int32_t)((uint32_t)times(t[0], by[0]) + (uint32_t)times(t[1], by[1]) + (uint32_t)times(t[2], by[2])) >> 12;
-                fine_turned[row] = (t[0] * fine_by[0] + t[1] * fine_by[1] + t[2] * fine_by[2]) / 4096;
-            }
-            memcpy(by, turned, sizeof by);
-            memcpy(fine_by, fine_turned, sizeof fine_by);
-        }
-        P.at = {base.x + by[0], base.y + by[1], base.z + by[2]};
-        fine_at = {fine_base.x + fine_by[0], fine_base.y + fine_by[1], fine_base.z + fine_by[2]};
+        origin_moves(&origin, AR0, above, 7);
         corners_of(m->x, m->y, m);
+        a.depth = b.depth = lens_depth(depth, 512);
         corners_take(&a);
         if (in_front()) triangle_add(&a, fine_shown);
         last_corner(m->x, m->y, m);
         corners_take(&b);
         if (in_front()) triangle_add(&b, fine_shown);
     }
+    past_the_lens = false;
 }
 PORT(004bb180) { picture_add(c->argument[0], c->argument[1]); }
 
@@ -817,6 +841,7 @@ static void children_draw(const struct part *p, ref turn, const struct vector *p
     AR0 = child;
     set_flag(ZERO, !child);
 }
+static bool own_light;                             /* the arcade: a light goes round it that is nobody else's. An ice clone has one */
 static void part_mesh_draw(ref part, ref above) {
     const struct part *p = PART(part);
     AR0 = part;
@@ -844,7 +869,9 @@ static void part_mesh_draw(ref part, ref above) {
         picture_add(at, above);
         return;
     }
-    if (R6 & PLAIN_ONLY) return;
+    const bool lit = AR6 & LIT && (mesh_kind & HAS_TWO || own_light);
+    ref each = extras.arcade && !lit && !(mesh_kind & (FARTHER | LIKE_DEPTH)) ? p->particles : 0;    /* the arcade drew a solid piece once for each */
+    if (R6 & PLAIN_ONLY && !each) return;
     R0 = 0;
     AR2 = (uint32_t)p->unknown48.bits;
     if (!AR2 || READY(AR2).key != key_of(at)) {
@@ -857,16 +884,22 @@ static void part_mesh_draw(ref part, ref above) {
     AR1 = 0x00AB2C5Cu;
     bool mirrored = AR6 & MIRRORED, by_farthest = GLOBAL(struct file_entry, GLOBAL(struct model_record, mesh->model).files).far & 0xFFFF;
     if (mesh_kind & FARTHER) strips_add(at, mirrored, true, IN_FRONT_OF_NOTHING);
-    else if (AR6 & LIT && mesh_kind & HAS_TWO) {
+    else if (lit) {
         stops_at_floor = AR6 & 0x1000;
         mesh_lit(at, mirrored, by_farthest);
         stops_at_floor = 0;
-        if (AR6 & HAS_SHADOW) {
+        if (AR6 & HAS_SHADOW && !own_light) {
             AR1 = part;
             shadow_note(part);
         }
     } else if (mesh_kind & LIKE_DEPTH) strips_add(at, mirrored, by_farthest, BY_DEPTH);
-    else mesh_even(at, mirrored, by_farthest);
+    else {
+        if (!(R6 & PLAIN_ONLY)) mesh_even(at, mirrored, by_farthest);
+        for (const struct origin origin = origin_now(); each; each = VIEW(struct particle, each)->next) {
+            origin_moves(&origin, each, above, 8);
+            mesh_even(at, mirrored, by_farthest);
+        }
+    }
 }
 
 /* A part, and what hangs on it. `from` is where the one above it is, and `stack` the last turn that is in use. False if it is
@@ -1120,8 +1153,10 @@ static void object_draw(ref object) {
     AR0 = REF(0x00AB2C80u);
     o->depth = object_seen.z;
     R0 = (uint32_t)o->depth.bits;
-    ref light = AR1 = o->light;
-    if (AR6 & LIT && (light == light_1 || light == light_2 || light == effect_light)) {
+    bool lantern = extras.arcade && (object == light_1 || object == light_2);
+    ref light = AR1 = lantern ? 0 : o->light;      /* that word says how bright a lantern is, and nobody lights one */
+    own_light = extras.arcade && light && light != light_1 && light != light_2 && light != effect_light && light != the_camera;
+    if (AR6 & LIT && (light == light_1 || light == light_2 || light == effect_light || own_light)) {
         AR6 |= R0 = OBJECT(light)->flags & 8;
         lamps_set(object, light);
     } else {
@@ -1167,15 +1202,27 @@ static void camera_look(void) {
 }
 PORT(004b8b50) { camera_look(); }
 
+/* The arcade drew the oldest first, and a flash fell on what was there already: the arena and whoever is older. New ones come first on a
+ * list. */
+static bool is_flash(ref object) { return OBJECT(object)->model == REF(0x004D37F8u); }
+static uint32_t flashes_on(uint32_t list) {
+    const struct list *l = &GLOBAL(struct list, list);
+    uint32_t count = 0;
+    for (ref object = l->first; object; object = VIEW(struct link, object + l->link)->next) count += is_flash(object);
+    return count;
+}
 static bool shows_on(uint32_t list, bool from_last) {
     const struct list *l = &GLOBAL(struct list, list);
     ref object = from_last ? l->last : l->first;
     AR0 = REF(list);
     while (object) {
         ref link = object + l->link, after = VIEW(struct link, link)->next;
-        object_draw(object);
-        if (LEAVE) return false;
-        if (FLAGS & CARRY) break;
+        if (extras.arcade && is_flash(object)) flashes += from_last ? (uint32_t)-1 : 1;
+        else {
+            object_draw(object);
+            if (LEAVE) return false;
+            if (FLAGS & CARRY) break;
+        }
         object = from_last ? VIEW(struct link, link)->previous : after;
     }
     AR0 = R0 = object;
@@ -1183,12 +1230,15 @@ static bool shows_on(uint32_t list, bool from_last) {
     return true;
 }
 static void scene_draw(void) {
+    enum { WORLD = 0x00533D70 };
     camera_look();
     push_world = 0;
     push_back(0);
     big_heads = GLOBAL(uint8_t, 0x005416A0u) != 0;
     shadow_points = 0;
     light_at_most = all_light > 256 ? 256 : all_light;
+    const uint32_t all_flashes = extras.arcade && !only_front ? flashes_on(WORLD) : 0;
+    flashes = all_flashes;
     if (!only_front) {
         if (GLOBAL(ref, 0x005386B8u)) {
             list_depth = 0xFFC0;
@@ -1197,10 +1247,13 @@ static void scene_draw(void) {
         list_depth = 0;
         if (!shows_on(0x00538160u, false)) return;
         list_depth = WAY.behind ? 0x100 : 0x60;
+        flashes = 0;
         if (!shows_on(0x0053FDD0u, GLOBAL(uint32_t, 0x0053FE40u))) return;
         list_depth = game_phase == 7 ? 0xF800 : 0;
         push_world = WAY.push;
-        if (!shows_on(0x00533D70u, WAY.from_last)) return;
+        if (WAY.from_last) flashes = all_flashes;
+        if (!shows_on(WORLD, WAY.from_last)) return;
+        flashes = 0;
         if (!shows_on(0x00538240u, false)) return;
     }
     list_depth = 64;

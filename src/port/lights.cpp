@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
+#include "extras.h"
 #include "game.h"
 
 static constexpr uint32_t NEUTRAL = 0x8000, BRIGHTEST = 0xFE00;      /* 256 to a step of an ordinary 8-bit colour */
@@ -89,11 +90,12 @@ PORT(00429ee0) { lamp_on(); }
 
 /* ---- shades -------------------------------------------------------------------------------------------- */
 
-/* The part drawn next is as bright as its motion says: 256 is all of the light there is. */
+/* The part drawn next is as bright as its motion says: 256 is all of the light there is. The PC version works that out and then draws by
+ * the other number, so nothing ever fades in it: no smoke, no fire and no beam of light. */
 void part_shade(ref motion) {
     int32_t shade = (int32_t)(GLOBAL(uint32_t, 0x00AB2D2Cu) * MOTION(motion)->shade) >> 8;
     shade = shade < 0 ? 0 : shade > 256 ? 256 : shade;
     GLOBAL(int32_t, 0x00AB2D1Cu) = shade;
-    GLOBAL(uint32_t, 0x00AB2D20u) = all_light;
+    GLOBAL(uint32_t, 0x00AB2D20u) = extras.arcade ? (uint32_t)shade : all_light;
 }
 PORT(004b94c0) { part_shade(AR1); }

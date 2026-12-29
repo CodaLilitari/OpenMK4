@@ -91,7 +91,10 @@ PORT(00429b60) { arena_begins(); }
 /* What two arenas begin with. */
 PORT(0042acc0) { process_start(SWARMS_COME, 35); }
 PORT(00429f10) { }
-PORT(0042acd0) { process_start(TURNS_FASTER, 129); }        /* a fan */
+PORT(0042acd0) {                              /* the Prison has a fan */
+    process_start(TURNS_FASTER, 129);
+    arcade_prison();
+}
 /* Rain, or leaves in the wind, and the sky turns. */
 PORT(00429f20) {
     R0 = 1;

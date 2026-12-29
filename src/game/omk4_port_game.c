@@ -174,7 +174,7 @@ static void on_pause(void *user) { menu_opens(user, MENU_PAUSED); }
 enum { /* items */
     TEXT, GO_ON, MOVES, AGAIN, QUIT, OPTIONS, CONTROLS_1, CONTROLS_2, GRAPHICS, SOUND, PLAY, ADDED, FILES, LEAVE, BACK,
     LOOK, LIGHTING, WIDE_SCREEN, FULL_SCREEN, MORE_GRAPHICS, SOUND_VOLUME, MUSIC_VOLUME, SOUND_ON, CONTINUES, DIFFICULTY, ROUNDS, VERSUS, BLOOD, FATALITIES,
-    SKULL, DEFAULT_KEYS, FIRST_KEY
+    ARCADE, SKULL, DEFAULT_KEYS, FIRST_KEY
 };
 static const char *on_off(bool on) { return on ? "ON" : "OFF"; }
 
@@ -311,9 +311,14 @@ static void menu_lines(Omk4PortGame *g)
     case MENU_ADDED:
         add(g, TEXT, "NEW IN OPENMK4");
         add(g, TEXT, "%s", "");
-        add(g, SKULL, "THE SKULL : %-3s", on_off(cfg->play.skull));
+        add(g, ARCADE, "ARCADE EFFECTS : %-3s", on_off(cfg->play.arcade_effects));
+        add(g, SKULL, "THE SKULL      : %-3s", on_off(cfg->play.skull));
         add(g, TEXT, "%s", "");
-        add(g, TEXT, "AN ARENA THAT WAS LEFT OUT");
+        add(g, TEXT, "THE ARCADE MACHINE SHOWED MORE.");
+        add(g, TEXT, "SOME OF IT FLASHES BRIGHTLY.");
+        add(g, TEXT, "%s", "");
+        add(g, TEXT, "THE SKULL IS AN ARENA THAT");
+        add(g, TEXT, "WAS LEFT OUT IN 1998.");
         add(g, TEXT, "%s", "");
         add(g, BACK, "GO BACK");
         break;
@@ -351,6 +356,7 @@ static void item_does(Omk4PortGame *g, int item, int by)
     case FATALITIES: cfg->play.easy_fatalities = !cfg->play.easy_fatalities; break;
     case LIGHTING: cfg->play.light_sourcing = !cfg->play.light_sourcing; break;
     case WIDE_SCREEN: cfg->play.wide_screen = !cfg->play.wide_screen; break;
+    case ARCADE: cfg->play.arcade_effects = !cfg->play.arcade_effects; break;
     case SKULL: cfg->play.skull = !cfg->play.skull; break;
     case SOUND_ON: cfg->audio.muted = !cfg->audio.muted; break;
     case SOUND_VOLUME: cfg->audio.sfx_volume = volume(cfg->audio.sfx_volume, by); break;
@@ -430,7 +436,7 @@ static void menu_step(Omk4PortGame *g)
 
 /* ---- the picture ---------------------------------------------------------------------------------------------------------------- */
 
-static void corner_add(Omk4PortGame *g, float x, float y, float away, float u, float v, const uint8_t color[3], int page, int mixing)
+static void corner_add(Omk4PortGame *g, float x, float y, float away, float u, float v, const uint8_t color[4], int page, int mixing)
 {
     if (g->corners >= MOST_CORNERS + MENU_CORNERS) return;
     Omk4ScreenVertex *c = &g->corner[g->corners++];
@@ -439,12 +445,11 @@ static void corner_add(Omk4PortGame *g, float x, float y, float away, float u, f
     c->away = away;
     c->u = u;
     c->v = v;
-    memcpy(c->color, color, 3);
-    c->color[3] = 255;
+    memcpy(c->color, color, 4);
     c->page = (uint8_t)page;
     c->mixing = (uint8_t)mixing;
 }
-static void rectangle_add(Omk4PortGame *g, const float from[4], const float to[4], const uint8_t color[3], int page, int mixing) /* x, y, u, v */
+static void rectangle_add(Omk4PortGame *g, const float from[4], const float to[4], const uint8_t color[4], int page, int mixing) /* x, y, u, v */
 {
     static const uint8_t which[6][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
     const float *at[2] = {from, to};
@@ -452,11 +457,25 @@ static void rectangle_add(Omk4PortGame *g, const float from[4], const float to[4
 }
 
 /* A colour has 5 bits for each part. The 3dfx version makes these brightnesses of them. */
-static void color_of(uint32_t five, uint8_t color[3])
+enum { ITS_OWN_LIGHT = 128 };
+static void color_of(uint32_t five, uint8_t color[4])
 {
     for (int i = 0; i < 3; i++) {
         uint32_t part = five >> (10 - 5 * i) & 31u;
         color[i] = (uint8_t)(part * 8u + (part & 1u ? 7u : 0u));
+    }
+    color[3] = ITS_OWN_LIGHT;
+}
+/* And then the flashes of the whole picture that fall on it. */
+static void color_at(const Omk4PortPicture *p, uint32_t how, uint32_t five, uint8_t color[4])
+{
+    color_of(five, color);
+    for (uint32_t times = (how & OMK4_PORT_FLASHED) / 0x1000u; times; times--) {
+        uint8_t flash[4];
+        color_of(p->flash, flash);
+        for (int i = 0; i < 3; i++) color[i] = (uint8_t)(color[i] * flash[i] / 255);
+        uint32_t light = (uint32_t)color[3] * p->flash_light / ITS_OWN_LIGHT;
+        color[3] = (uint8_t)(light < 255 ? light : 255);
     }
 }
 
@@ -482,8 +501,8 @@ static void scene_add(Omk4PortGame *g)
         const Omk4PortTriangle *t = &p.triangle[p.order[n]];
         const Omk4PortCorner *c = p.corner[p.order[n]];
         int page = (t->how & OMK4_PORT_PAGE) + (t->how & OMK4_PORT_MORE_PAGE ? 16 : 0), mixing = (t->how & OMK4_PORT_MIXING) >> 7;
-        uint8_t color[3];
-        color_of(t->colour[0], color);
+        uint8_t color[4];
+        color_at(&p, t->how, t->colour[0], color);
         if (t->how & OMK4_PORT_UPRIGHT) {
             float at[2][4];
             for (int i = 0; i < 2; i++) {
@@ -496,7 +515,7 @@ static void scene_add(Omk4PortGame *g)
             continue;
         }
         for (int i = 0; i < 3; i++) {
-            if (t->how & OMK4_PORT_SHADED) color_of(t->colour[i], color);
+            if (t->how & OMK4_PORT_SHADED) color_at(&p, t->how, t->colour[i], color);
             if (exact) corner_add(g, c[i].x, c[i].y, c[i].away, c[i].u, c[i].v, color, page, mixing);
             else corner_add(g, (float)(t->place[i][0] & off), (float)(t->place[i][1] & off), 1.0f, (float)t->texture[i][0], (float)t->texture[i][1], color,
                             page, mixing);
@@ -509,7 +528,7 @@ static void scene_add(Omk4PortGame *g)
 static void menu_add(Omk4PortGame *g)
 {
     enum { PAGE = OMK4_PORT_OWN_PAGE, LETTER_W = 9, LETTER_H = 10, IN_A_ROW = 28, SCALE = 2 };
-    static const uint8_t plain[3] = {255, 255, 255};
+    static const uint8_t plain[4] = {255, 255, 255, ITS_OWN_LIGHT};
     size_t longest = 0;
     if (!g->menu || !g->lines) return;
     for (int i = 0; i < g->lines; i++) if (strlen(g->line[i].words) > longest) longest = strlen(g->line[i].words);
@@ -621,6 +640,7 @@ void omk4_port_game_settings(Omk4PortGame *g)
     Omk4PortSettings s = {(uint8_t)cfg->difficulty, (uint8_t)cfg->rounds_to_win, (uint8_t)cfg->play.continues, cfg->play.versus_screen,
                           cfg->play.blood, cfg->play.light_sourcing, cfg->play.easy_fatalities};
     omk4_port_set(&s);
+    extras.arcade = cfg->play.arcade_effects;
     extras.skull = cfg->play.skull;
 }
 

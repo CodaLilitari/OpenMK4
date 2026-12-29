@@ -5,6 +5,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
+#include "extras.h"
 #include "game.h"
 
 /* ---- what several of them do --------------------------------------------------------------------------------------- */
@@ -419,7 +420,8 @@ static void clone_waits(void) {
     else clone_goes_on(AR0);
 }
 PORT(0047fc20) { clone_waits(); }
-/* A light goes round far away, and gets weaker. */
+/* A light goes round far away, and gets weaker. On the arcade it began at 36, which is as bright at that distance as 1 is here, and lost no
+ * more every time: it was there for as long as the clone. */
 static void clone_goes_on(uint32_t left) {
     SELF->local[TIME_LEFT] = left;
     ref light = AR4;
@@ -431,7 +433,7 @@ static void clone_goes_on(uint32_t left) {
         F1 = fixed{F1.bits * 25};
         OBJECT(light)->position.x = F0;
         OBJECT(light)->position.z = F1;
-        OBJECT(light)->brightness = F0 = OBJECT(light)->brightness - 0.05_f;
+        OBJECT(light)->brightness = F0 = OBJECT(light)->brightness - (extras.arcade ? fixed{(0.05_f).bits / 36} : 0.05_f);
     }
     clone_waits();
 }

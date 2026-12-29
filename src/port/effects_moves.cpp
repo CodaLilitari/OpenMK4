@@ -279,18 +279,19 @@ PORT(0040fde0) {
 
 /* ---- the whole picture flashes --------------------------------------------------------------------------------- */
 
-/* Something as large as the screen is drawn over everything. */
-#define screen_colour     GLOBAL(uint32_t, 0x004D37C8u)
-#define screen_brightness GLOBAL(uint32_t, 0x004D3814u)
+/* A square as large as the screen is drawn over all that is older. The arcade's board gave what was there its colour, and made it as
+ * bright as it says: 0x808080 leaves it as it is. The PC version never draws it (drawing.cpp). */
+#define screen_brightness GLOBAL(uint32_t, 0x004D37C8u)
+#define screen_colour     GLOBAL(uint32_t, 0x004D3814u)
 static void screen_begins(void) {
     AR1 = REF(0x004D37F8u);
     object_from_mesh();
 }
-static void screen_shows(uint32_t colour) { AR0 = REF(0x004D37C8u); screen_colour = R0 = colour; }
-void screen_set(uint32_t brightness) {
+static void screen_shines(uint32_t brightness) { AR0 = REF(0x004D37C8u); screen_brightness = R0 = brightness; }
+void screen_set(uint32_t colour) {
     AR0 = REF(0x004D3814u);
-    R0 = brightness << 16;
-    R1 = screen_brightness = (screen_brightness & 0xFFFF) | R0;
+    R0 = colour << 16;
+    R1 = screen_colour = (screen_colour & 0xFFFF) | R0;
 }
 PORT(00410340) { screen_set(R0); }
 
@@ -309,7 +310,7 @@ PORT(00410210) {
         OBJECT(AR6)->position.z = F0 = 16.0_f;
         object_show_world(AR0);
         if (LEAVE) return;
-        screen_shows(0xFFFFFF);
+        screen_shines(0xFFFFFF);
         AR4 = 6;
         AR5 = REF(0x004D4E20u);
     } else {
@@ -372,7 +373,7 @@ PORT(00410390) {
         R4 = 3;
         goto dark;
     case 2:
-        screen_shows(0x707070);
+        screen_shines(0x707070);
         screen_set(*VIEW(uint32_t, AR5));
         OBJECT(AR4)->brightness = F0 = 1.0_f;
         process_sleep(2, 0x00410390u, 3);
@@ -401,7 +402,7 @@ PORT(00410390) {
     process_sleep(4, 0x00410390u, 1);
     return;
 dark:
-    screen_shows(0xFFFFFF);
+    screen_shines(0xFFFFFF);
     screen_set(0xFFFFFF);
     OBJECT(AR4)->brightness = F0 = 0.0_f;
     process_sleep(2, 0x00410390u, 2);

@@ -415,7 +415,7 @@ typedef struct Omk4ScreenVertex {
     float   x, y;     /* 0, 0 is the upper left corner */
     float   away;     /* how far away, for textures in perspective. The same for all three corners lays them flat */
     float   u, v;     /* texels on the page. The middle of the first one is at 0.5 */
-    uint8_t color[4]; /* red, green and blue; the last one is not used */
+    uint8_t color[4]; /* red, green and blue, and the light on them: 128 leaves them as they are, 255 is almost twice as bright */
     uint8_t page, mixing, unused[2];
 } Omk4ScreenVertex;
 void omk4_renderer_screen_page(Omk4Renderer *renderer, int page, const uint16_t *texels);
