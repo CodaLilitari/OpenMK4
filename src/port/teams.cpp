@@ -30,7 +30,8 @@ static ref in_sight(uint32_t side) {               /* the word with the face tha
     return AR7 + (R0 = (uint32_t)member(side) + WORDS_OF + (side ? FACES_2 : FACES));
 }
 static void says_name(int32_t face) {
-    R2 = GLOBAL(uint32_t, 0x004F1AF8u + 4 * (uint32_t)face);
+    const uint32_t fighter = gold_at(face);
+    R2 = fighter ? golds_name(fighter) : GLOBAL(uint32_t, 0x004F1AF8u + 4 * (uint32_t)face);
     play_numbered();
 }
 PORT(004a75b0) { says_name((int32_t)c->argument[0]); }
@@ -267,14 +268,13 @@ PORT(004a8440) { frame_of_line(); }
 
 /* Entrant R1 gets another face with these two keys. */
 static void face_changes(uint32_t back, uint32_t on) {
-    enum { ALL_FACES = 15 };
     if (menu_keys & back) {
         menu_sound_chosen();
-        if (--entrants[R1].face < 0) entrants[R1].face = ALL_FACES - 1;
+        if (!face_turns(entrants[R1].face, -1) && --entrants[R1].face < 0) entrants[R1].face = ALL_FACES - 1;
     }
     if (menu_keys & on) {
         menu_sound_chosen();
-        if (++entrants[R1].face == ALL_FACES) entrants[R1].face = 0;
+        if (!face_turns(entrants[R1].face, 1) && ++entrants[R1].face == ALL_FACES) entrants[R1].face = 0;
     }
 }
 static void one_picks_face(void) {                 /* for process_call */

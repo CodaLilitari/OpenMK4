@@ -338,6 +338,12 @@ PORT(0041a370) {
     uint32_t step = step_now();
     switch (step) {
     case 0:
+#ifdef OMK4_APART
+        if (!part_with(AR6, 2)) {                  /* without a head: he has burst before, and MK4.EXE stops */
+            process_end();
+            return;
+        }
+#endif
         stiffens();
         large_flash();
         if (LEAVE) return;

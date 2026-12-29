@@ -58,8 +58,8 @@ APART_CXX_FLAGS = [*APART_FLAGS, "-DOMK4_APART", "-fwrapv", "-fno-strict-aliasin
 ADDED = range(0x4CFEB4, 0x4D0000)
 
 
-def ported():
-    """The addresses of the port's routines that the original has as well: {address: file:line}."""
+def routines():
+    """All of the port's routines: {address: file:line}."""
     found = {}
     for path in sorted(PORT.glob("*.cpp")):
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -68,7 +68,12 @@ def ported():
                 if address in found:
                     raise SystemExit(f"{path.name}:{n}: 0x{address:08X} is already in {found[address]}")
                 found[address] = f"{path.name}:{n}"
-    return {address: where for address, where in found.items() if address not in ADDED}
+    return found
+
+
+def ported():
+    """Those that the original has as well. Mortal Kombat Gold's have lower addresses than anything of MK4.EXE's (roster.h)."""
+    return {address: where for address, where in routines().items() if address >= 0x400000 and address not in ADDED}
 
 
 def careful(compiler):

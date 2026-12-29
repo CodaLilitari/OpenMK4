@@ -7,6 +7,7 @@
 #include "extras.h"
 #include "gold.h"
 #include "memory.h"
+#include "roster.h"
 #include "turns.h"
 #include <math.h>
 
@@ -380,6 +381,7 @@ static void gold_twins_add(void) {
         if (!p) return;
         for (int k = 0; k < 9; k++) p->turn[k] = (float)P.turn.m[k] / 16;
         memcpy(p->place, &fine_at, sizeof p->place);
+        p->place[2] -= gold_nearer(gold_now[i].file);
         p->depth = order_of(fine_at.z);
         p->how = times_flashed();
         p->light = light_now();
@@ -901,6 +903,42 @@ static void children_draw(const struct part *p, ref turn, const struct vector *p
     AR0 = child;
     set_flag(ZERO, !child);
 }
+#ifdef OMK4_APART
+/* A flat picture that only Gold has. It comes when the PC version's would (picture_add). Or it is a portrait in a menu, which is one of
+ * those for the ladder. There they are small, and beside their middle. Here one is as large as a tile of the choosing board, and on
+ * its front. */
+static void gold_picture_add(bool portrait) {
+    Omk4PortPiece *p = nothing_drawn ? nullptr : gold_piece(gold_now[0]);
+    if (!p) return;
+    for (int k = 0; k < 9; k++) p->turn[k] = (float)P.turn.m[k] / 16;
+    memcpy(p->place, &fine_at, sizeof p->place);
+    p->depth = list_depth ? depth_order(list_depth) : order_of(fine_at.z);
+    if (portrait) {
+        static constexpr float LARGER = 6.64f, MIDDLE[3] = {0.128f, -0.2175f, -0.301f}, FRONT = -0.047f;
+        for (int to = 0; to < 3; to++) {
+            float *row = &p->turn[3 * to];
+            p->place[to] += row[2] * FRONT;
+            if (to == 2) p->depth = order_of(p->place[to]);
+            for (int k = 0; k < 3; k++) p->place[to] -= (row[k] *= LARGER) * MIDDLE[k];
+        }
+    }
+    p->how = (uint16_t)(times_flashed() | OMK4_PORT_IN_ORDER);
+    p->light = light_now();
+}
+/* One that the PC version does not have (roster.h): the address of what stands for its head, or 0. */
+static uint32_t mesh_only_golds(uint32_t model, uint32_t number) {
+    enum { LIT_BY_LAMPS = 1, LIT_TOO = 2 };
+    const int kind = gold_only(model, number, gold_now);
+    if (kind < 0) return 0;
+    if (kind & FLAT || AR6 & FLAT_ONES) {
+        gold_picture_add(!(kind & FLAT));
+        return 0;
+    }
+    GLOBAL(struct mesh_head, GOLDS_MESH) = {(uint16_t)(kind == LIT_BY_LAMPS || kind == LIT_TOO), 1, 1, 0, 0};
+    gold_count = 1;
+    return GOLDS_MESH;
+}
+#endif
 static bool own_light;                             /* the arcade: a light goes round it that is nobody else's. An ice clone has one */
 static void part_mesh_draw(ref part, ref above) {
     const struct part *p = PART(part);
@@ -919,6 +957,13 @@ static void part_mesh_draw(ref part, ref above) {
     uint32_t data = model_data(mesh->model);
     if ((int32_t)data <= 0) return;
     uint32_t at = mesh_at(data, mesh->number);
+#ifdef OMK4_APART
+    struct gold_until_then { ~gold_until_then() { gold_count = 0; } } only_this;
+    const bool only_golds = is_golds(mesh->model);
+    if (only_golds && !(at = mesh_only_golds(mesh->model, mesh->number))) return;
+#else
+    const bool only_golds = false;
+#endif
     mesh_kind = GLOBAL(uint8_t, at);
     if (mesh_kind & FLAT) {
         if (mesh_kind & HAS_TWO) {
@@ -934,20 +979,19 @@ static void part_mesh_draw(ref part, ref above) {
     if (R6 & PLAIN_ONLY && !each) return;
     R0 = 0;
     AR2 = (uint32_t)p->unknown48.bits;
-    if (!AR2 || READY(AR2).key != key_of(at)) {
+    if (!only_golds && (!AR2 || READY(AR2).key != key_of(at))) {
         R0 = AR2 != 0;
         if (!faces_ready(part, mesh->model, mesh->number, R0)) return;
     }
 #ifdef OMK4_APART
-    gold_count = gold_twins(mesh->model, mesh->number, gold_now);
+    if (!only_golds) gold_count = gold_twins(mesh->model, mesh->number, gold_now);
     if (gold_count == GOLD_HIDES) return;
-    struct gold_until_then { ~gold_until_then() { gold_count = 0; } } only_this;
 #endif
     AR7 = 0x1FFF;
     AR2 += 4;
     R0 = AR6 & MIRRORED;
     AR1 = 0x00AB2C5Cu;
-    bool mirrored = AR6 & MIRRORED, by_farthest = GLOBAL(struct file_entry, GLOBAL(struct model_record, mesh->model).files).far & 0xFFFF;
+    bool mirrored = AR6 & MIRRORED, by_farthest = !only_golds && GLOBAL(struct file_entry, GLOBAL(struct model_record, mesh->model).files).far & 0xFFFF;
     if (mesh_kind & FARTHER) strips_add(at, mirrored, true, IN_FRONT_OF_NOTHING);
     else if (lit) {
         stops_at_floor = AR6 & 0x1000;
@@ -1251,7 +1295,11 @@ static void object_draw(ref object) {
     AR0 = REF(0x00AB2C80u);
     o->depth = object_seen.z;
     R0 = (uint32_t)o->depth.bits;
-    bool lantern = extras.arcade && (object == light_1 || object == light_2);
+#ifdef OMK4_APART
+    const bool lantern = object == light_1 || object == light_2;                         /* they stay if the effects are turned off in their arena */
+#else
+    const bool lantern = extras.arcade && (object == light_1 || object == light_2);
+#endif
     ref light = AR1 = lantern ? 0 : o->light;      /* that word says how bright a lantern is, and nobody lights one */
     own_light = extras.arcade && light && light != light_1 && light != light_2 && light != effect_light && light != the_camera;
     if (AR6 & LIT && (light == light_1 || light == light_2 || light == effect_light || own_light)) {

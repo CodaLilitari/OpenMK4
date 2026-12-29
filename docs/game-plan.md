@@ -94,7 +94,7 @@ Added on 28 December 2026. Each gets a switch of its own, and Classic stays as i
 - **The better graphics of the Dreamcast game**, read from the player's own disc of *Mortal Kombat Gold* at run time. Nothing from the disc comes into the repository.
 - **Gold's characters and OpenMKGold's bonus roster** (Smoke and Cyber Sub-Zero), with their models and voices from the same disc.
 
-They belong to the real game and not to the approximation. The Skull, the [arcade effects](arcade-effects.md) and the [graphics](dreamcast-graphics.md) are there (29 December). The roster comes last.
+They belong to the real game and not to the approximation. The Skull, the [arcade effects](arcade-effects.md), the [graphics](dreamcast-graphics.md) and [Gold's six characters](gold-fighters.md) are there (29 December). OpenMKGold's own additions are left.
 
 ## Status summary (16 December 2026)
 

@@ -354,6 +354,30 @@ uint8_t *omk4_gold_read(Omk4GoldDisc *d, const char *name, size_t *bytes)
     if (bytes && data) *bytes = size;
     return data;
 }
+bool omk4_gold_file_open(Omk4GoldDisc *d, const char *name, Omk4GoldFile *f)
+{
+    *f = (Omk4GoldFile){0, 0, NULL};
+    if (!d || !name) return false;
+    if (!d->folder[0]) return file_find(d, name, &f->lba, &f->bytes) && f->bytes;
+    char path[OMK4_MAX_PATH];
+    int64_t bytes;
+    if (omk4_fsys_find_file_ci(d->folder, name, path, sizeof path) != OMK4_OK || !(f->file = file_open(path))) return false;
+    if ((bytes = file_size(f->file)) > 0 && bytes < 0x10000000) f->bytes = (uint32_t)bytes;
+    if (!f->bytes) omk4_gold_file_close(f);
+    return f->bytes != 0;
+}
+bool omk4_gold_file_read(Omk4GoldDisc *d, const Omk4GoldFile *f, uint32_t sector, uint8_t to[OMK4_GOLD_SECTOR])
+{
+    if (!d || (uint64_t)sector * SECTOR >= f->bytes) return false;
+    if (!f->file) return sector_read(d, f->lba + sector, to);
+    memset(to, 0, SECTOR);
+    return file_seek(f->file, (int64_t)sector * SECTOR) && fread(to, 1, SECTOR, f->file) > 0;
+}
+void omk4_gold_file_close(Omk4GoldFile *f)
+{
+    if (f->file) fclose(f->file);
+    *f = (Omk4GoldFile){0, 0, NULL};
+}
 const uint8_t *omk4_gold_program(const Omk4GoldDisc *d, size_t *bytes)
 {
     if (bytes) *bytes = d ? d->program_bytes : 0;
@@ -424,6 +448,33 @@ static bool strip_at(const uint8_t *geo, size_t bytes, size_t at, uint32_t *corn
     *corners = omk4_read_u16_le(geo + at + 6);
     return (bytes - at - STRIP_HEAD) / CORNER_BYTES >= *corners;
 }
+/* A picture's head goes on differently: how wide and how high it is, and where its corner is, each in 16 bits and 512 to one of the game's
+ * units. Then comes how far from this word on its strip is, whose four corners only say where they are on the page: the left ones first, and
+ * of each two the lower one. */
+static bool picture_parse(const uint8_t *geo, size_t bytes, size_t head, Omk4GoldModel *m, Omk4GoldMesh *mesh)
+{
+    enum { ITS_STRIP = 12, UNIT = 512 };
+    size_t at = head + ITS_STRIP + omk4_read_u32_le(geo + head + ITS_STRIP);
+    uint32_t n;
+    if (!strip_at(geo, bytes, at, &n) || n != 4) return false;
+    if (!mesh) return true;
+    int16_t is[4]; /* wide, high, x and y */
+    for (size_t i = 0; i < 4; i++) is[i] = (int16_t)omk4_read_u16_le(geo + head + 4 + 2 * i);
+    static const uint8_t modes[] = {OMK4_GOLD_SOLID, OMK4_GOLD_CUT_OUT, OMK4_GOLD_ADDED, OMK4_GOLD_ADDED, OMK4_GOLD_DARKENS};
+    uint8_t mode = geo[at + 10];
+    m->run[m->runs++] = (Omk4GoldRun){m->indices, 6, geo[at] & 1, mode < sizeof modes ? modes[mode] : (uint8_t)OMK4_GOLD_SOLID};
+    mesh->runs = 1;
+    static const uint8_t two[6] = {0, 1, 2, 2, 1, 3};
+    for (size_t i = 0; i < 6; i++) m->index[m->indices++] = m->corners + two[i];
+    for (size_t c = 0; c < 4; c++) {
+        const uint8_t *from = geo + at + STRIP_HEAD + c * CORNER_BYTES;
+        Omk4GoldCorner *to = &m->corner[m->corners++];
+        *to = (Omk4GoldCorner){.normal = {0, 0, -1}, .u = real(from + 24), .v = real(from + 28)};
+        to->place[0] = (float)(is[2] + (c < 2 ? 0 : is[0])) / UNIT;
+        to->place[1] = (float)(is[3] + (c & 1 ? 0 : is[1])) / UNIT;
+    }
+    return true;
+}
 static bool meshes_parse(const uint8_t *geo, size_t bytes, Omk4GoldModel *m)
 {
     if (bytes < MODEL_HEAD || memcmp(geo, "0.1v", 4)) return false;
@@ -443,7 +494,13 @@ static bool meshes_parse(const uint8_t *geo, size_t bytes, Omk4GoldModel *m)
             uint32_t kind = geo[head], count = omk4_read_u16_le(geo + head + 2);
             Omk4GoldMesh *mesh = pass ? &m->mesh[i] : NULL;
             if (mesh) *mesh = (Omk4GoldMesh){(kind & FLAT) != 0, (uint8_t)kind, m->runs, 0};
-            if (kind & FLAT) continue;
+            if (kind & FLAT) {
+                if (!picture_parse(geo, bytes, head, mesh ? m : NULL, mesh)) return false;
+                strips++;
+                corners += 4;
+                triangles += 2;
+                continue;
+            }
             for (uint32_t s = 0; s < count; s++) {
                 uint32_t n;
                 if (!strip_at(geo, bytes, at, &n)) return false;
@@ -577,4 +634,67 @@ void omk4_gold_model_free(Omk4GoldModel *m)
     free(m->index);
     for (int i = 0; i < OMK4_GOLD_PAGES; i++) free(m->page[i].rgba);
     memset(m, 0, sizeof *m);
+}
+
+/* ---- sounds ------------------------------------------------------------------------------------------------------------------------ */
+
+/* The sound chip's ADPCM: 4 bits for each step, the lower ones first. Three say how large it is, from 1/8 to 15/8 of the step size, and the
+ * fourth is its sign. The larger it was, the larger the steps become. */
+static void sound_decode(const uint8_t *from, uint32_t count, int16_t *to)
+{
+    enum { SMALLEST = 127, LARGEST = 24576 };
+    static const int16_t grows[8] = {230, 230, 230, 230, 307, 409, 512, 614}; /* 256 is as large as before */
+    int32_t now = 0, size = SMALLEST;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t four = from[i / 2] >> (4 * (i & 1)) & 15u;
+        int32_t by = size * (int32_t)(1 + 2 * (four & 7u)) / 8;
+        if (by > INT16_MAX) by = INT16_MAX;
+        now += four & 8u ? -by : by;
+        now = now > INT16_MAX ? INT16_MAX : now < INT16_MIN ? INT16_MIN : now;
+        to[i] = (int16_t)now;
+        size = size * grows[four & 7u] / 256;
+        size = size > LARGEST ? LARGEST : size < SMALLEST ? SMALLEST : size;
+    }
+}
+/* A .KAT file: how many sounds there are, and 44 bytes for each: a 1, where it is, how many bytes it has, how many samples a second, a
+ * word, and a 4 for this kind of ADPCM. */
+bool omk4_gold_bank_parse(const uint8_t *kat, size_t bytes, const uint32_t *numbers, uint32_t count, Omk4GoldSound *give, void *user)
+{
+    enum { HEAD = 4, ENTRY = 44, ADPCM = 4, MOST_BYTES = 1 << 20 };
+    if (!kat || bytes < HEAD) return false;
+    uint32_t there = omk4_read_u32_le(kat);
+    if (there > (bytes - HEAD) / ENTRY) return false;
+    for (uint32_t i = 0; i < there && i < count; i++) {
+        const uint8_t *entry = kat + HEAD + (size_t)i * ENTRY;
+        uint32_t at = omk4_read_u32_le(entry + 4), length = omk4_read_u32_le(entry + 8), rate = omk4_read_u32_le(entry + 12);
+        if (omk4_read_u32_le(entry + 20) != ADPCM || rate < 4000 || rate > 48000 || !length || length > MOST_BYTES || at > bytes || bytes - at < length) return false;
+        Omk4PcmBuffer sound = {.samples = malloc(2 * sizeof(int16_t) * (size_t)length), .frame_count = 2 * length, .sample_rate = rate, .channels = 1, .orig_bits = 16};
+        if (!sound.samples) return false;
+        sound_decode(kat + at, sound.frame_count, sound.samples);
+        give(user, numbers[i], &sound);
+        free(sound.samples);
+    }
+    return true;
+}
+/* In the program there are two lists with an address for each bank. One goes to the name of its file, and the other to a pair of words for
+ * each of its sounds: five times its number, and how loud it is. A -1 ends them. */
+bool omk4_gold_bank_read(Omk4GoldDisc *d, uint32_t bank, Omk4GoldSound *give, void *user)
+{
+    enum { MOST_SOUNDS = 256, MOST_NAME = 16, STEP = 5 };
+    const uint32_t base = 0x8C010000u, sounds = 0x8C2EB964u, names = 0x8C2EB9C8u;
+    if (!d || !give || bank >= OMK4_GOLD_BANKS || d->program_bytes < names - base + 4 * OMK4_GOLD_BANKS) return false;
+    uint32_t list = omk4_read_u32_le(d->program + (sounds - base) + 4 * bank) - base, name = omk4_read_u32_le(d->program + (names - base) + 4 * bank) - base;
+    char file[MOST_NAME] = "";
+    for (uint32_t i = 0; i + 1 < MOST_NAME && name < d->program_bytes && (file[i] = (char)d->program[name]); i++, name++) {}
+    uint32_t number[MOST_SOUNDS], count = 0;
+    for (; count < MOST_SOUNDS && list <= d->program_bytes && d->program_bytes - list >= 8; list += 8, count++) {
+        uint32_t code = omk4_read_u32_le(d->program + list);
+        if (code == UINT32_MAX) break;
+        number[count] = code / STEP;
+    }
+    size_t bytes = 0;
+    uint8_t *kat = omk4_gold_read(d, file, &bytes);
+    bool good = omk4_gold_bank_parse(kat, bytes, number, count, give, user);
+    free(kat);
+    return good;
 }

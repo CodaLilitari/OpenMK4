@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "effects.h"
+#include "roster.h"
 #include "scenes.h"
 
 /* ---- how they begin -------------------------------------------------------------------------------------------------- */
@@ -67,6 +68,10 @@ static void scene(void) {
     R1 = character_1;
     R0 = fighter_1;
     if (AR5 != R0) R1 = character_2;
+#ifdef OMK4_APART
+    const bool sektors = R1 == SEKTOR;
+    if (from_gold(R1)) R1 = sektors ? SCORPION : TANYA;                                  /* Sektor and Kitana. The others have none like this */
+#endif
     if (R1 == NOOB_SAIBOT) R1 = REIKO;
     if (R1 > CAGE) R1 = CAGE;                      /* nobody behind him has one (Goro) */
     uint32_t who = R1;
@@ -89,6 +94,9 @@ static void scene(void) {
     R1 = who;
     AR0 = R1 + SCENES;
     AR0 = *VIEW(uint32_t, AR0);
+#ifdef OMK4_APART
+    if (sektors) AR0 = 0x000C2FA0;                 /* seconds2.cpp */
+#endif
     the_loser = round_winner == 1 ? fighter_2_process : fighter_1_process;
     port_go_on(AR0);
 }
@@ -121,6 +129,12 @@ PORT(00467d30) {                           /* the state it begins with */
     uint32_t step = step_now();
     if (!step) {
         fatality_counts();
+#ifdef OMK4_APART
+        if (from_gold(SELF->character) && SELF->character != KITANA && SELF->character != SEKTOR) {
+            finish_him_again();
+            return;
+        }
+#endif
         R0 = 172;
         opponent_reacts();
         if (LEAVE) return;
@@ -135,6 +149,9 @@ PORT(00467d30) {                           /* the state it begins with */
         object_stop(AR0 = AR6);
         SELF->character = moves_like(SELF->character);
         R0 = SELF->character + 1;
+#ifdef OMK4_APART
+        if (from_gold(SELF->character)) R0 += GOLDS_FINISH;
+#endif
     }
     scenes_get_ready();
     port_go_on(0x0043CC00u);

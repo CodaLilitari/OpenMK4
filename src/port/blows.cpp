@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 struct blow {
     fixed ahead, up, width, height;                /* the box, from where he stands */
@@ -75,7 +76,7 @@ void test_blow(void) {
         return;
     }
     uint32_t ar3 = AR3;
-    ref entry = R0 + AR0;
+    ref entry = in_table(ADDRESS(AR0), R0);
     AR2 = AR6;
     AR6 = SELF->opponent;
     motions_start_over();
@@ -150,9 +151,15 @@ void opponent_does(void) {
 }
 PORT(0048f8d0) { opponent_does(); }
 
-#define REACTIONS REF(0x004ED4D0u)                      /* a routine for each */
+/* A routine for each. */
+static ref reaction_numbered(uint32_t number) {
+#ifdef OMK4_APART
+    if (number >= REACTIONS_HERE) return golds_ref(GOLDS_REACTIONS) + reaction_in_gold(number);
+#endif
+    return REF(0x004ED4D0u) + number;
+}
 void opponent_begins(void) {
-    AR0 = R0 + REACTIONS;
+    AR0 = reaction_numbered(R0);
     AR1 = *VIEW(uint32_t, AR0);
     opponent_does();
 }
@@ -161,7 +168,7 @@ PORT(00480fa0) { opponent_begins(); }
 static void opponent_marked(void) { opponent_calls(0x004EB980u /* 00481060 */); }
 PORT(00481050) { opponent_marked(); }
 void opponent_reacts(void) {
-    AR0 = R0 + REACTIONS;
+    AR0 = reaction_numbered(R0);
     AR1 = *VIEW(uint32_t, AR0);
     opponent_does();
     if (!LEAVE) opponent_marked();

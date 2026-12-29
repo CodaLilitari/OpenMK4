@@ -4,6 +4,7 @@
  */
 #include "extras.h"
 #include "game.h"
+#include "roster.h"
 
 /* What was chosen for the match, so that a round can begin with it again. */
 struct looks { uint32_t of[2]; };
@@ -84,6 +85,12 @@ void nobody_is_meat(void) { R0 = GLOBAL(uint32_t, MEAT) = GLOBAL(uint32_t, MEAT 
 PORT(00421c10) { nobody_is_meat(); }
 /* The words about how the character R0 looks, eight for each. One who has none looks like the next, the last like the first. */
 void looks_of(void) {
+#ifdef OMK4_APART
+    if (from_gold(R0)) {
+        AR0 = golds_ref(GOLDS_LOOKS) + 8 * R0;
+        return;
+    }
+#endif
     AR0 = REF(0x004EE2D0u);
     int32_t at = 8 * (int32_t)R0;
     for (;;) {
@@ -255,6 +262,9 @@ PORT(004223d0) {
     for (unsigned i = 0; i < sizeof none / 4; i++) GLOBAL(uint32_t, none[i]) = 0;
     GLOBAL(uint8_t, 0x0054178Cu) = 0;
     memset(&GLOBAL(uint32_t, 0x0053FE68u), 0, 0xA0);      /* when things happened to each fighter last (frames_since) */
+#ifdef OMK4_APART
+    memset(&GLOBAL(uint32_t, GOLDS_TIMES), 0, 4 * 4);
+#endif
     refill_both();
     R0 = GLOBAL(uint32_t, 0x00536058u) = frames_passed;
 }
@@ -262,6 +272,9 @@ PORT(004223d0) {
 /* Which costume the fighter AR6 has on: R0, and zero is set for the first. */
 void own_costume(void) {
     R0 = AR6 == fighter_1 ? look_1 : look_2;
+#ifdef OMK4_APART
+    if (from_gold(AR6 == fighter_1 ? character_1 : character_2)) R0 = costume_now(AR6 != fighter_1);
+#endif
     set_flag(ZERO, !R0);
 }
 PORT(004ac0e0) { own_costume(); }

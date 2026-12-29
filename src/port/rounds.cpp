@@ -4,6 +4,7 @@
  */
 #include "extras.h"
 #include "game.h"
+#include "roster.h"
 
 #define CONTROLLER_REMOVED 0x004A42B0u             /* a process that looks whether both still have one */
 #define NEXT_OF_PAIR       0x004694B0u             /* his partner takes over (own_moves.cpp) */
@@ -492,6 +493,9 @@ static void waits_longer(void) {
         if (finishing_move) {
             R0 = (int32_t)finishing_move - 1 < 0 ? 0 : finishing_move - 1;
             AR0 = R0 + SCENE_FRAMES;
+#ifdef OMK4_APART
+            if (R0 >= GOLDS_FINISH) AR0 = R0 - GOLDS_FINISH + golds_ref(GOLDS_SCENE_FRAMES);
+#endif
             process_sleep(*VIEW(uint32_t, AR0), WAITS_LONGER, 1);
             return;
         }

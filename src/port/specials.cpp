@@ -7,6 +7,7 @@
  */
 #include "extras.h"
 #include "game.h"
+#include "roster.h"
 
 /* ---- what several of them do --------------------------------------------------------------------------------------- */
 
@@ -2551,3 +2552,862 @@ PORT(00480800) {
 PORT(0047d6c0) { do_script(0x004EB440u); }
 PORT(00484140) { do_script(0x004EC820u); }
 PORT(0047dc10) { OBJECT(AR6)->velocity.x = F0 = OBJECT(AR6)->velocity.x * 0.6_f; }
+
+#ifdef OMK4_APART
+/* ==== the six who are only in Gold (roster.h) ======================================================================== */
+
+/* ---- Kung Lao: through the ground (40022, from there 4002a), and a spin with his hat (40025) ------------------------------------------------------------------------------- */
+
+static void falls_and_over(void) { in_air_and_over(0x0011B3C0u); }
+PORT(0011b3c0) { falls_and_over(); }
+#define DIVES 0x0011B1A0u
+static void dives(void) {
+    switch (step_now()) {
+    case 0:
+        opponent_place();
+        F6 = F0;
+        F7 = F1;
+        animation_waits(JUMP);
+        R5 = 17;
+        frame_go(17);
+        if (LEAVE) return;
+        F4 = -4.0_f;
+        process_call(until_higher, DIVES, 1);
+        return;
+    case 1:
+        F0 = OBJECT(AR6)->position.y = 0.0_f;
+        F0 = F6;
+        F1 = F7;
+        appear_behind();
+        face_opponent();
+        break;
+    default:
+        F0 = OBJECT(AR6)->position.y;
+        F1 = OBJECT(AR6)->ground;
+        if (!(F0 > F1)) {
+            AR0 = golds_ref(0x8C32917C);
+            set_moves();
+            F0 = OBJECT(AR6)->fall = 0.02_f;
+            falls_and_over();
+            return;
+        }
+    }
+    process_sleep(1, DIVES, 2);
+}
+PORT(0011b1a0) { dives(); }
+static void dive_begins(void) {
+    sway();
+    show_first();
+    if (LEAVE) return;
+    doing(547);
+    R2 = 0x1DA1;
+    play_numbered();
+    OBJECT(AR6)->velocity.y = -0.2_f;
+}
+PORT(0011b460) { dive_begins(); if (!LEAVE) dives(); }
+PORT(0011b500) {
+    if (!step_now()) {
+        dive_begins();
+        if (LEAVE) return;
+        F4 = -4.0_f;
+        process_call(until_higher, 0x0011B500u, 1);
+        return;
+    }
+    F0 = OBJECT(AR6)->position.y = 0.0_f;
+    OBJECT(AR6)->velocity.y = -0.2_f;
+    dives();
+}
+
+/* What goes round him while he spins. */
+#define SPIN_CLOUD 0x0011B680u
+PORT(0011b680) {
+    if (!step_now()) {
+        AR1 = golds_ref(0x8C5709CC);
+        object_from_model();
+        if (LEAVE) return;
+        OBJECT(AR0)->position = OBJECT(AR6)->position;
+        AR1 = OBJECT(AR0)->parts;
+        PART(AR1)->number = 1;
+        R0 = PART(AR1)->flags |= 0x600;
+        object_show_world(AR0);
+        if (LEAVE) return;
+        AR4 = AR0;
+    } else {
+        AR0 = AR4;
+        F0 = OBJECT(AR6)->position.x;
+        F1 = OBJECT(AR6)->position.z;
+        OBJECT(AR0)->position.x = F0;
+        OBJECT(AR0)->position.z = F1;
+        R0 = VIEW(struct process, AR5)->doing;
+        if (R0 != 548) {
+            object_free(AR0);
+            process_end();
+            return;
+        }
+    }
+    process_sleep(1, SPIN_CLOUD, 1);
+}
+#define SPINS 0x0011B880u
+#define SPIN_HITS 0x0011BA60u
+PORT(0011b800) {
+    doing(548);
+    R2 = 0x1DA6;
+    play_numbered();
+    AR5 = AR7;
+    process_start(SPIN_CLOUD, 169);
+    do_script(golds(0x8C329194));
+}
+static void spin_blocked(void) {
+    if (step_now()) {
+        happens_now(8);
+        move_over();
+        return;
+    }
+    doing(0x1015);
+    R0 = 7;
+    opponent_reacts();
+    if (LEAVE) return;
+    state_set(8);
+    fighter_stop(AR6);
+    animation_runs(REF(0x004FDE08u));
+    process_sleep(60, 0x0011BC20u, 1);
+}
+PORT(0011bc20) { spin_blocked(); }
+static void spin_hits(void) {
+    switch (step_now()) {
+    case 0:
+        opponent_guards();
+        if (FLAGS & CARRY) {
+            spin_blocked();
+            return;
+        }
+        R0 = 5;
+        after_finish(0x004E19D8u /* 00431700 */);
+        R0 = 34;
+        opponent_reacts();
+        if (LEAVE) return;
+        play_from_list(SOUNDS_2, 62);
+        if (!LEAVE) process_sleep(2, SPIN_HITS, 1);
+        break;
+    case 1:
+        doing(0);
+        F0 = 0.12_f;
+        take_health();
+        if (LEAVE) return;
+        happens_now(8);
+        AR0 = SELF->opponent;
+        R0 = EDIT(struct process, AR0)->blows += 1;             /* the game means his process, but this is his object */
+        process_sleep(1, SPIN_HITS, 2);
+        break;
+    default:
+        move_over();
+    }
+}
+PORT(0011ba60) { spin_hits(); }
+static void spin_sound(void) {
+    R1 = SELF->spare[6] - 1;
+    if (!R1) R1 = 20;
+    SELF->spare[6] = R1;
+    if (R1 != 20) return;
+    R2 = 0x1DA6;
+    play_numbered();
+}
+PORT(0011bd40) { spin_sound(); }
+PORT(0011b880) {
+    switch (step_now()) {
+    case 0:
+        R0 = SELF->spare[6] = 40;
+        break;
+    case 1:
+        F0 = apart;
+        if (1.0_f > F0) {
+            spin_hits();
+            return;
+        }
+        spin_sound();
+        if (LEAVE) return;
+        speed_up(F0 = 0.6_f);
+        F7 = 1.0_f;
+        steered();
+        both_ports();
+        if (lets_go(2)) {                          /* either of two buttons keeps it going */
+        } else if (lets_go(4)) {
+        } else {
+            fighter_stop(AR6);
+            state_set(8);
+            process_sleep(12, SPINS, 2);
+            return;
+        }
+        break;
+    default:
+        happens_now(20);
+        move_over();
+        return;
+    }
+    process_sleep(1, SPINS, 1);
+}
+
+/* ---- Cyrax: he falls to pieces and is somewhere else (40023), and grips from above (4002b) ----------------------------------------------------------------------------------- */
+
+/* The pieces: a list of models, each with a process of its own. */
+enum { PIECES = golds(0x8C32946C) };
+static void piece_ahead(fixed speed) {
+    F0 = speed;
+    AR0 = VIEW(struct process, AR5)->toward_x;
+    F6 = *VIEW(fixed, AR0);
+    AR0 = VIEW(struct process, AR5)->toward_z;
+    F7 = *VIEW(fixed, AR0);
+    F6 = F6 * speed;
+    F7 = speed * F7;
+    OBJECT(AR6)->velocity.x = F6;
+    OBJECT(AR6)->velocity.z = F7;
+}
+PORT(0011c3a0) { piece_ahead(F0); }
+#define PIECE 0x0011C420u
+PORT(0011c420) {
+    if (!step_now()) {
+        R0 = R4;
+        part_to_model();
+        if (LEAVE) return;
+        if (!(FLAGS & ZERO)) {
+            AR6 = AR0;
+            piece_ahead(R5 & 1 ? -0.1_f : 0.1_f);
+            OBJECT(AR6)->velocity.y = (int32_t)R5 > 5 ? 0.1_f : -0.1_f;
+            process_sleep(45, PIECE, 1);
+            return;
+        }
+    } else {
+        object_free_quietly(AR6);
+    }
+    process_end();
+}
+static void to_pieces(void) {
+    F6 = OBJECT(AR6)->velocity.x;
+    F7 = OBJECT(AR6)->velocity.z;
+    R5 = 0;
+    for (uint32_t at = PIECES; GLOBAL(uint32_t, at) != 0xFFFFFFFFu; at += 4) {
+        R4 = GLOBAL(uint32_t, at);
+        R5++;
+        AR2 = PIECE;
+        R2 = 0;
+        AR5 = AR7;
+        process_create(AR2);
+    }
+}
+PORT(0011c580) { to_pieces(); }
+#define VANISHES 0x0011C660u
+PORT(0011c660) {
+    switch (step_now()) {
+    case 0:
+        animation_runs(golds_ref(0x8C558E34));
+        doing(546);
+        process_sleep(10, VANISHES, 1);
+        break;
+    case 1:
+        R2 = 0x1CC0;
+        play_numbered();
+        orange_flash();
+        if (LEAVE) return;
+        to_pieces();
+        R0 = OBJECT(AR6)->flags ^= HIDDEN;
+        process_sleep(20, VANISHES, 2);
+        break;
+    case 2:
+        fighter_stop(AR6);
+        opponent_place();
+        appear_behind();
+        face_opponent();
+        fighter_stand(AR6);
+        process_sleep(10, VANISHES, 3);
+        break;
+    case 3:
+        R2 = 0x1CC0;
+        play_numbered();
+        process_sleep(5, VANISHES, 4);
+        break;
+    default:
+        R0 = OBJECT(AR6)->flags &= ~(uint32_t)HIDDEN;
+        happens_now(4);
+        next_move();
+    }
+}
+
+PORT(0011d440) {
+    doing(552);
+    R2 = 0x1E0A;
+    play_numbered();
+    do_script(golds(0x8C3294D8));
+}
+static void drops_and_over(void) { in_air_and_over(0x0011D520u); }
+PORT(0011d520) { drops_and_over(); }
+PORT(0011d4a0) {
+    AR0 = golds_ref(0x8C3294F8);
+    set_moves();
+    F0 = OBJECT(AR6)->fall = 0.02_f;
+    drops_and_over();
+}
+PORT(0011d5c0) {
+    R0 = 14;
+    try_blow(BLOWS_4);
+    if (LEAVE) return;
+    if (!(FLAGS & CARRY)) {
+        drops_and_over();
+        return;
+    }
+    if (R7 == 1) {
+        bounce_off();
+        return;
+    }
+    face_opponent();
+    may_touch = R0 = 90;
+    R0 = 8;
+    opponent_suffers();
+    if (LEAVE) return;
+    take_hold();
+    if (LEAVE) return;
+    R2 = 0x1CE3;
+    play_numbered();
+    do_script(golds(0x8C329510));
+}
+PORT(0011d7e0) { both_fall(0.02_f); }
+PORT(0011d6c0) { set_hook(0x0011D7E0u); do_script(golds(0x8C329534)); }
+PORT(0011d700) {
+    clear_hook();
+    AR0 = SELF->opponent;
+    F0 = OBJECT(AR6)->fall = 0.02_f;
+    OBJECT(AR0)->fall = F0;
+    stack_push(0x0011D7A0u);
+    wait_to_land();
+}
+PORT(0011d7a0) { hurts_and_jumps_back(); }
+
+/* ---- Mileena: a roll (40024), and down from above on his other side (40026) ------------------------------------------------------------------------------------------------------ */
+
+static void bounce_off_flat(void) {
+    both_apart(0.5_f);
+    if (LEAVE) return;
+    leap(-0.0075_f, -0.075_f, 0.007_f);
+    falls(0x0047FFA0u);
+}
+#define MILEENA_ROLLS 0x0011CDC0u
+PORT(0011cdc0) {
+    uint32_t next = 2;
+    switch (step_now()) {
+    case 0:
+        happens_now(21);
+        doing(544);
+        R2 = 0x1E0F;
+        play_numbered();
+        animation_waits(SOMERSAULT);
+        process_call(play_fast, MILEENA_ROLLS, 1);
+        return;
+    case 1:
+        F0 = OBJECT(AR6)->position.y = -0.5_f;
+        F7 = OBJECT(AR6)->spin.x = 0.4_f;
+        go_towards(F0 = 0.2_f);
+        R5 = 24;
+        break;
+    case 2: {
+        uint32_t r5 = R5;
+        R0 = 39;
+        try_blow(BLOWS_4);
+        if (LEAVE) return;
+        R5 = r5;
+        if (FLAGS & CARRY) {
+            if (R7 == 1) {
+                bounce_off();
+                return;
+            }
+            R5 = 8;
+            next = 3;
+        } else {
+            if (!--R5) goto over;
+        }
+        break;
+    }
+    case 3:
+        if (!--R5) goto over;
+        next = 3;
+        break;
+    default:
+        face_opponent();
+        move_over();
+        return;
+    }
+    process_sleep(1, MILEENA_ROLLS, next);
+    return;
+over:
+    unrolled();
+    if (LEAVE) return;
+    fighter_stop(AR6);
+    fighter_stand(AR6);
+    process_call(play_back_from_here, MILEENA_ROLLS, 4);
+}
+
+PORT(0011d240) { tries_from_air(golds(0x8C3294A0)); }
+PORT(0011d200) {
+    if (R7 == 1) bounce_off_flat();
+    else do_script(0x004EB280u);
+}
+PORT(0011d280) {
+    if (!step_now()) {
+        sway();
+        show_first();
+        if (LEAVE) return;
+        doing(545);
+        R2 = 0x1E0A;
+        play_numbered();
+        OBJECT(AR6)->velocity.y = 0.2_f;
+        F4 = 0.0_f;
+        process_call(until_lower, 0x0011D280u, 1);
+        return;
+    }
+    OBJECT(AR6)->position.y = -4.0_f;
+    happens_now(4);
+    F0 = 0.8_f;
+    F1 = 0.0_f;
+    before_opponent();
+    if (LEAVE) return;
+    face_opponent();
+    do_script(golds(0x8C3294B8));
+}
+
+/* ---- Kitana: her fans lift the opponent (40027) ------------------------------------------------------------------------------------------------------------------------------------ */
+
+static void go_backwards(fixed speed) { F0 = -speed; go_towards(F0); }
+#define LIFTS 0x0011A960u
+#define FAN_WIND 0x0011AD60u
+enum { LIFT_LEFT = 12 };                           /* where in the process the time is */
+PORT(0011a900) { doing(279); may_touch = R0 = 1; do_script(golds(0x8C329130)); }
+PORT(0011ace0) { /* what each ring of the wind does by itself: it fades and grows */
+    part_shade(AR1);
+    if (paused_by) return;
+    R0 = MOTION(AR1)->shade -= 8;
+    F0 = MOTION(AR1)->size += 0.05_f;
+}
+static void wind_ring(void) {
+    ref she = AR6;
+    motions_start_over();
+    parts_find_places();
+    if (LEAVE) return;
+    R0 = 10;
+    motion_with(10);
+    if (!(FLAGS & ZERO)) {
+        AR2 = AR1;
+        if (object_from_script(golds_ref(0x8C32914C))) {
+            struct object *ring = OBJECT(AR6);
+            const fixed *hand = VIEW(fixed, AR2);
+            ring->kind = 171;
+            F0 = ring->position.x = hand[15];
+            F0 = ring->position.y = hand[16];
+            F0 = ring->position.z = hand[17];
+            ring->velocity.y = -0.01_f;
+            ref made = AR0;
+            go_backwards(-0.01_f);
+            AR0 = made;
+            ring->fall = 0.4_f;
+            R5 = OBJECT(she)->flags & MIRRORED;
+            R0 = ring->flags |= R5;
+            AR1 = OBJECT(AR0)->parts;
+            PART(AR1)->number = 1;
+            R0 = PART(AR1)->flags |= 0x600;
+            AR0 = ring->parts;
+            AR1 = PART(AR0)->motion;
+            MOTION(AR1)->flags |= SIZED;
+            MOTION(AR1)->size = 0.7_f;
+            MOTION(AR1)->shade = 255;
+            R0 = MOTION(AR1)->draw = 0x0011ACE0u;
+            AR0 = AR6;
+            list_append(drawn_fe0c, AR0);
+        }
+        if (LEAVE) return;
+    }
+    AR6 = she;
+}
+PORT(0011afa0) { wind_ring(); }
+static int wind_ring_now(void) {              /* every sixteenth frame */
+    if (!--AR4) {
+        wind_ring();
+        AR4 = 16;
+    }
+    return !LEAVE;
+}
+static void fan_picture(void) {               /* the next of 18 */
+    pose();
+    if (LEAVE) return;
+    R0 = (uint32_t)OBJECT(AR6)->frame + 1;
+    if ((int32_t)R0 > 18) R0 = 0;
+}
+PORT(0011a960) {
+    switch (step_now()) {
+    case 0:
+        AR5 = AR7;
+        process_start(FAN_WIND, 129);
+        SELF->local[LIFT_LEFT] = 96;
+        R2 = 0x1D15;
+        play_numbered();
+        AR4 = 1;
+        process_sleep(1, LIFTS, 1);
+        return;
+    case 1:
+        if (!wind_ring_now()) return;
+        fan_picture();
+        if (LEAVE) return;
+        R0 = opponent_doing() & 0xF00;
+        if (R0 != 512) {
+            OBJECT(AR6)->frame = (int32_t)R0;
+            R0 = 37;
+            try_blow(BLOWS_4);
+            if (LEAVE) return;
+            if (FLAGS & CARRY) {
+                if (R7 != 1) SELF->local[LIFT_LEFT] = 48;
+                break;
+            }
+        }
+        R0 = --SELF->local[LIFT_LEFT];
+        if ((int32_t)R0 >= 0) {
+            process_sleep(1, LIFTS, 1);
+            return;
+        }
+        goto over;
+    case 2:
+        R0 = --SELF->local[LIFT_LEFT];
+        if ((int32_t)R0 < 0) {
+            AR5 = SELF->opponent;
+            F0 = OBJECT(AR5)->position.y;
+            if (!(F0 > -2.8_f)) goto over;
+        }
+        break;
+    default:
+        doing(0);
+        move_over();
+        return;
+    }
+    if (!wind_ring_now()) return;
+    fan_picture();
+    if (LEAVE) return;
+    OBJECT(AR6)->frame = (int32_t)R0;
+    process_sleep(1, LIFTS, 2);
+    return;
+over:
+    animation_waits(golds_ref(0x8C558FB4));
+    R5 = 13;
+    frame_go(13);
+    if (!LEAVE) process_call(play_back_from_here, LIFTS, 3);
+}
+/* The wind round her, as long as she is at it. */
+PORT(0011ad60) {
+    switch (step_now()) {
+    case 0: {
+        missile_begins();
+        aims();
+        AR1 = golds_ref(0x8C5705CC);
+        object_from_model();
+        if (LEAVE) return;
+        object_show_world(AR0);
+        if (LEAVE) return;
+        OBJECT(AR0)->kind = 67;
+        OBJECT(AR0)->spin.z = -0.2_f;
+        const struct vector *she = &OBJECT(AR6)->position;
+        F0 = she->x;
+        F1 = she->y + -0.2_f;
+        F2 = she->z;
+        OBJECT(AR0)->position = vector{F0, F1, F2};
+        AR1 = OBJECT(AR0)->parts;
+        PART(AR1)->number = 1;
+        R0 = PART(AR1)->flags |= 0x600;
+        AR4 = AR6;
+        AR6 = AR0;
+        process_sleep(1, FAN_WIND, 1);
+        return;
+    }
+    case 1:
+        break;
+    default: {
+        AR0 = AR6;
+        AR6 = AR4;
+        const struct vector *she = &OBJECT(AR6)->position;
+        F0 = she->x;
+        F1 = she->y + -0.2_f;
+        F2 = she->z;
+        OBJECT(AR0)->position = vector{F0, F1, F2};
+        AR4 = AR6;
+        AR6 = AR0;
+        R0 = VIEW(struct process, AR5)->doing;
+        if (R0 != 279) {
+            object_free_quietly(AR6);
+            process_end();
+            return;
+        }
+    }
+    }
+    process_sleep(1, FAN_WIND, 2);
+}
+
+/* ---- Sektor: up from under the ground, with a fist (40028) ------------------------------------------------------------------------------------------------------------------------------ */
+
+#define FROM_UNDER 0x0011CAA0u
+#define FIST_FALLS 0x0011C860u
+static void still_up(void) { F0 = OBJECT(AR6)->position.y; F1 = OBJECT(AR6)->ground; }
+static void falls_on(fixed fall) { animation_runs(golds_ref(0x8C558DEC)); F0 = OBJECT(AR6)->fall = fall; }
+static void fist_falls(void) {
+    uint32_t next;
+    switch (step_now()) {
+    case 0:
+        R2 = 0x40000000;                           /* 2.0 */
+        if (R7 == 1) {
+            state_clear(0x20);
+            next = 1;
+            break;
+        }
+        R0 = 202;
+        opponent_reacts();
+        if (LEAVE) return;
+        state_set(0x20);
+        next = 2;
+        break;
+    case 1:
+        still_up();
+        if (F0 > F1) {
+            state_clear(0x20);
+            next = 1;
+            break;
+        }
+        falls_on(0.01_f);
+        next = 3;
+        break;
+    case 2:
+        still_up();
+        if (F0 > F1) {
+            next = 2;
+            break;
+        }
+        falls_on(0.02_f);
+        next = 3;
+        break;
+    default:
+        he_in_air();
+        if (!(FLAGS & CARRY)) {
+            state_clear(0x20);
+            face_opponent();
+            move_over();
+            return;
+        }
+        next = 3;
+    }
+    process_sleep(1, FIST_FALLS, next);
+}
+PORT(0011c860) { fist_falls(); }
+static void from_under(void) {
+    uint32_t next = 2;
+    switch (step_now()) {
+    case 0:
+        show_first_picture(golds_ref(0x8C558F60));
+        if (LEAVE) return;
+        R2 = 0x1E9B;
+        play_numbered();
+        doing(551);
+        state_set(0x20);
+        OBJECT(AR6)->velocity.y = 0.1_f;
+        F4 = 0.0_f;
+        process_call(until_lower, FROM_UNDER, 1);
+        return;
+    case 1:
+        animation_runs(golds_ref(0x8C558DD4));
+        F0 = OBJECT(AR6)->position.y = 0.0_f;
+        opponent_place();
+        appear_behind();
+        F0 = -0.2_f;
+        F1 = 0.0_f;
+        before_opponent();
+        if (LEAVE) return;
+        OBJECT(AR6)->velocity.y = -0.15_f;
+        F0 = OBJECT(AR6)->fall = 0.0_f;
+        animation_runs(golds_ref(0x8C558DE0));
+        break;
+    case 2:
+        R0 = 40;
+        try_blow(BLOWS_4);
+        if (LEAVE) return;
+        if (FLAGS & CARRY) {
+            fist_falls();
+            return;
+        }
+        still_up();
+        if (F0 > F1) {
+            break;
+        }
+        falls_on(0.01_f);
+        next = 3;
+        break;
+    default:
+        he_in_air();
+        if (!(FLAGS & CARRY)) {
+            state_clear(0x20);
+            face_opponent();
+            move_over();
+            return;
+        }
+        next = 3;
+    }
+    process_sleep(1, FROM_UNDER, next);
+}
+PORT(0011caa0) { from_under(); }
+
+/* ---- Baraka: his blades (40029) ------------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+/* They are parts of their own, with numbers below zero, that take the place of his hands. */
+struct blade { uint32_t hand; int32_t number; ref model; };
+static const struct blade blades[2] = {{8, -28, golds_ref(0x8C570B6C)}, {7, -29, golds_ref(0x8C570B8C)}};
+void blades_out(void) {
+    for (int i = 0; i < 2; i++) {
+        for (;;) {
+            R0 = (uint32_t)blades[i].number;
+            object_find_part(AR6, R0);
+            if (!(FLAGS & ZERO)) break;
+            R0 = blades[i].hand;
+            AR0 = part_with(AR6, R0);
+            AR2 = AR0;
+            AR1 = blades[i].model;
+            parts_from_model();
+            if (FLAGS & ZERO) {
+                if (i == 0) break;
+                /* the second one it tries again and again */
+                continue;
+            }
+            R0 = PART(AR0)->number = (uint32_t)blades[i].number;
+            R0 = PART(AR2)->flags |= UNSEEN;
+            AR1 = AR2;
+            list_prepend(AR1, AR0);
+            break;
+        }
+    }
+    R2 = 0x1C02;
+    play_numbered();
+}
+PORT(0014f540) { blades_out(); }
+void blades_in(void) {
+    for (int i = 0; i < 2; i++) {
+        R0 = blades[i].hand;
+        AR0 = part_with(AR6, R0);
+        if (!AR0) continue;
+        PART(AR0)->flags &= ~4u;
+        R0 = (uint32_t)blades[i].number;
+        object_find_part(AR6, R0);
+        if (!(FLAGS & ZERO)) part_free(AR0, AR6);
+    }
+}
+PORT(0014f6c0) { blades_in(); }
+
+#define BLADES 0x0011BE20u
+#define BLADES_HIT 0x0011C060u
+PORT(0011bdc0) { move_script(550, golds(0x8C3291AC)); }
+static void blade_sound(void) {
+    R0 = 34;
+    R1 = SELF->spare[6] - 1;
+    if (!R1) R1 = 10;
+    SELF->spare[6] = R1;
+    if (R1 == 10) play_from_list(SOUNDS_2, 34);
+}
+PORT(0011c320) { blade_sound(); }
+static void blades_blocked(void) {
+    if (step_now()) {
+        happens_now(8);
+        move_over();
+        return;
+    }
+    doing(0x1015);
+    R0 = 7;
+    opponent_reacts();
+    if (LEAVE) return;
+    state_set(8);
+    fighter_stop(AR6);
+    blades_in();
+    animation_runs(REF(0x004FDE08u));
+    process_sleep(60, 0x0011C200u, 1);
+}
+PORT(0011c200) { blades_blocked(); }
+static void blades_on(void);
+static void blades_hit(void) {
+    switch (step_now()) {
+    case 0:
+        opponent_guards();
+        if (FLAGS & CARRY) {
+            blades_blocked();
+            return;
+        }
+        R0 = 5;
+        after_finish(0x004E19D8u /* 00431700 */);
+        R0 = 206;
+        opponent_reacts();
+        if (LEAVE) return;
+        R2 = 0x1C48;
+        play_numbered();
+        process_sleep(2, BLADES_HIT, 1);
+        break;
+    case 1:
+        doing(0);
+        F0 = 0.12_f;
+        take_health();
+        if (LEAVE) return;
+        happens_now(8);
+        process_sleep(1, BLADES_HIT, 2);
+        break;
+    default:
+        opponent_blows();
+        if ((int32_t)R0 > 2) {
+            blades_in();
+            move_over();
+        } else {
+            blades_on();
+        }
+    }
+}
+PORT(0011c060) { blades_hit(); }
+static void blades_on(void) {
+    enum { UNTIL_NEXT = 15 };                      /* where in the process the frames are until he may hit again */
+    switch (step_now()) {
+    case 0:
+        R0 = SELF->spare[6] = 20;
+        R5 = SELF->local[UNTIL_NEXT] = 8;
+        process_sleep(1, BLADES, 1);
+        return;
+    case 1:
+        R5 = --SELF->local[UNTIL_NEXT];
+        if (!R5) {
+            R5 = SELF->local[UNTIL_NEXT] = 8;
+            R0 = opponent_doing() & 0xF00;
+            if (R0 != 512) {
+                F0 = apart;
+                if (1.5_f > F0) {
+                    blades_hit();
+                    return;
+                }
+            }
+        }
+        blade_sound();
+        if (LEAVE) return;
+        opponent_blows();
+        if ((int32_t)R0 <= 2) {
+            speed_up(F0 = 0.6_f);
+            F7 = 1.0_f;
+            steered();
+            both_ports();
+            R2 = AR6 == fighter_1 ? 32 : 0x2000;
+            if (R2 & R0) {
+                process_sleep(1, BLADES, 1);
+                return;
+            }
+        }
+        fighter_stop(AR6);
+        state_set(8);
+        blades_in();
+        process_sleep(1, BLADES, 2);
+        return;
+    default:
+        happens_now(20);
+        move_over();
+    }
+}
+PORT(0011be20) { blades_on(); }
+#endif

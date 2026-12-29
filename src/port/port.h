@@ -51,7 +51,7 @@ typedef uint32_t ref;                              /* a pointer the arcade way: 
 #ifdef OMK4_APART
 /* In OpenMK4's engine nothing of MK4.EXE runs. The game's memory is a block, which begins with what the player's own MK4.EXE has
  * in its data, and an address is how far into the block something is. */
-enum : uint32_t { MEMORY_BYTES = 0x01400000 };
+enum : uint32_t { MEMORY_BYTES = 0x01700000 };
 extern uint8_t the_memory[MEMORY_BYTES];
 #define PLACE(address) (the_memory + (uint32_t)(address))
 static inline uint32_t address_of(const void *place) {             /* 0 for something of our own */

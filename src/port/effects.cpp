@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "effects.h"
+#include "roster.h"
 
 /* The object is gone, and the process with it. */
 void vanish(void) {
@@ -325,7 +326,7 @@ void pieces_bounce(void) { pieces_fly(PIECES_BOUNCE); }
 PORT(0040a8d0) { pieces_bounce(); }
 
 /* Their process: R4 of them, for 120 frames. Shortly before the end they go out. */
-PORT(0040ae30) {
+static void pieces(uint32_t routine, bool bounce) {
     if (step_now()) goto next;
     if (R4) {
         for (R5 = 120;;) {
@@ -333,18 +334,21 @@ PORT(0040ae30) {
             for (R3 = 0;;) {
                 AR0 = *VIEW(ref, AR1++);
                 struct object *piece = OBJECT(AR0);
-                piece->velocity.y = F0 = piece->velocity.y + 0.0035_f;
-                int hit = !(0.0_f > F0);
-                if (hit) {
-                    F1 = piece->position.y;
-                    hit = !(0.0_f > F1);
+                int hit = 1;
+                if (bounce) {
+                    piece->velocity.y = F0 = piece->velocity.y + 0.0035_f;
+                    hit = !(0.0_f > F0);
+                    if (hit) {
+                        F1 = piece->position.y;
+                        hit = !(0.0_f > F1);
+                    }
+                    if (hit) piece->velocity.y = F0 = -0.6_f * F0;
                 }
-                if (hit) piece->velocity.y = F0 = -0.6_f * F0;
                 if (hit && (int32_t)--piece->hook < 0) piece->flags &= ~(uint32_t)SMOKES;
                 if (R5 == 20) piece->flags &= ~(uint32_t)SMOKES;
                 if ((int32_t)++R3 >= (int32_t)R4) break;
             }
-            process_sleep(1, PIECES_BOUNCE, 1);
+            process_sleep(1, routine, 1);
             return;
         next:
             if ((int32_t)--R5 <= 0) break;
@@ -358,6 +362,13 @@ PORT(0040ae30) {
     }
     process_end();
 }
+PORT(0040ae30) { pieces(PIECES_BOUNCE, true); }
+#ifdef OMK4_APART
+/* Or they fly on, as when Cyrax is gone (roster.h). */
+enum { PIECES_FLY_ON = 0x0006CB80 };
+void pieces_burn(void) { pieces_fly(PIECES_FLY_ON); }
+PORT(0006cb80) { pieces(PIECES_FLY_ON, false); }
+#endif
 
 /* ---- pictures with a process ----------------------------------------------------------------------------------- */
 

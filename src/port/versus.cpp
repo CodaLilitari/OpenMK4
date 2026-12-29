@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 enum { VERSUS = 0x004919B0u, CURTAIN_OPENS = 0x00491C10u, WAVES_LEFT = 0x00492B50u, WAVES_RIGHT = 0x00492CC0u };      /* processes */
 enum { LOGO = 27, BATTLE, BATTLE_NUMBER, DIGIT, HALF, WAVE, CURTAIN };                    /* kinds of objects */
@@ -132,9 +133,17 @@ PORT(00492cc0) { waves(WAVES_RIGHT, 200.0_f, MIRRORED); }
  * Noob Saibot as Reiko. */
 #define PORTRAITS REF(0x00541008u)                 /* two for each: a model and its picture */
 static uint32_t portrait_of(uint32_t character) {
+    if (from_gold(character)) return character;
     return character == GORO ? 6 : character == KITANA ? 2 : character == NOOB_SAIBOT ? 7 : character;
 }
 static void portrait_read(uint32_t character, uint32_t first, uint32_t second) {
+#ifdef OMK4_APART
+    if (from_gold(character)) {
+        AR0 = *VIEW(ref, golds_ref(GOLDS_PORTRAITS) + character);
+        model_read();
+        return;
+    }
+#endif
     R0 = 2 * portrait_of(character);
     AR2 = PORTRAITS + R0;
     AR0 = *VIEW(ref, AR2++);

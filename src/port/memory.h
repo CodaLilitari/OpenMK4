@@ -32,6 +32,9 @@ void page_put(uint32_t slot, int32_t x, int32_t y, int32_t width, int32_t height
 /* Sixteen more, for what the PC version has no place for: a page without one shows whatever is on another. They are only used when the
  * original's are full. Their bookkeeping is behind the game's data, with engine.cpp's. */
 enum : uint32_t { MORE_SLOTS = 16, MORE_PAGES = 0x01200000, MORE_TAKEN = 0x00FA0C00, MORE_CHANGED = 0x00FA0C40 };
+/* And a second place for models, when the original's is full (memory.cpp). */
+enum : uint32_t { MORE_MODELS = 0x01400000 };
+static_assert(MORE_PAGES + MORE_SLOTS * 0x20000 <= MORE_MODELS && MORE_MODELS + 0x300000 <= MEMORY_BYTES);
 #endif
 enum { MODEL_NUMBERS = 111 };                      /* each model has one, whatever its colours are */
 enum : uint32_t { MODEL_COLOURS = 0x00FA0B00 };    /* a byte for each number, also behind the game's data: which of the model's files it was read from */

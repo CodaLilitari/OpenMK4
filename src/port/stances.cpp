@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 /* ---- may he? ------------------------------------------------------------------------------------------------- */
 
@@ -916,3 +917,18 @@ PORT(00461120) {
 PORT(00461180) { ducked_move(9); }
 PORT(004611b0) { ducked_move(6); }
 PORT(004611e0) { ducked_move(7); }
+
+#ifdef OMK4_APART
+/* ==== the six who are only in Gold (roster.h) ======================================================================== */
+
+PORT(000e4860) { allow((int32_t)others_blows() <= 4); }
+PORT(000e48c0) { allow((int32_t)others_blows() <= 3); }
+PORT(000e3a60) { if (long_ago(21, 31)) few_blows(4); }
+PORT(000e3b60) { allow_if_held(golds(0x8C323B58)); }
+PORT(000e3ac0) { /* high punch, held for one */
+    if (not_while(792)) return;
+    R0 = AR6 == fighter_1 ? GLOBAL(uint32_t, 0x0053FDA4u) : GLOBAL(uint32_t, 0x0053FDC0u);         /* (buttons.cpp) */
+    R1 = frames_passed - R0;
+    allow((int32_t)R1 > 59);
+}
+#endif

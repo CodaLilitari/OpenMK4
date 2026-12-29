@@ -4,6 +4,7 @@
  */
 #include "extras.h"
 #include "game.h"
+#include "roster.h"
 #include "outside.h"
 
 /* ---- settings that end somewhere ------------------------------------------------------------------------------------------- */
@@ -87,10 +88,32 @@ PORT(004a7e20) {
 enum { PRACTISE = 15, LEVELS = 5, OPPONENTS = 3 };
 static void one_back(uint32_t &value, uint32_t count) { if (--value == 0xFFFFFFFFu) value = count - 1; }
 static void one_on(uint32_t &value, uint32_t count) { if (++value == count) value = 0; }
-PORT(004a2f70) { one_back(practice_1, PRACTISE); }
-PORT(004a2f90) { one_back(practice_2, PRACTISE); }
-PORT(004a2fb0) { one_on(practice_1, PRACTISE); }
-PORT(004a2fd0) { one_on(practice_2, PRACTISE); }
+#ifdef OMK4_APART
+/* Gold's six (roster.h) come after the others. */
+static uint32_t place_of(uint32_t fighter) {
+    for (uint32_t i = 0; i < GOLDS_FIGHTERS; i++) if (golds_fighters[i] == fighter) return PRACTISE + i;
+    return fighter;
+}
+static uint32_t fighter_at(uint32_t place) { return place < PRACTISE ? place : golds_fighters[place - PRACTISE]; }
+static void next_fighter(uint32_t &who, void (*step)(uint32_t &value, uint32_t count)) {
+    uint32_t place = place_of(who);
+    step(place, PRACTISE + (roster_on ? GOLDS_FIGHTERS : 0));
+    who = fighter_at(place);
+}
+static uint32_t name_of_fighter(uint32_t who) {
+    const uint32_t place = place_of(who);
+    return place < PRACTISE ? GLOBAL(uint32_t, 0x004F11D8u + 4 * who) : GOLDS_NAMES + LONGEST_NAME * (place - PRACTISE);
+}
+/* They may have been chosen the last time, and not be there today. */
+static void must_be_there(uint32_t &who) { if (who >= PRACTISE && !(roster_on && from_gold(who))) who = 0; }
+#else
+static void next_fighter(uint32_t &who, void (*step)(uint32_t &value, uint32_t count)) { step(who, PRACTISE); }
+static uint32_t name_of_fighter(uint32_t who) { return GLOBAL(uint32_t, 0x004F11D8u + 4 * who); }
+#endif
+PORT(004a2f70) { next_fighter(practice_1, one_back); }
+PORT(004a2f90) { next_fighter(practice_2, one_back); }
+PORT(004a2fb0) { next_fighter(practice_1, one_on); }
+PORT(004a2fd0) { next_fighter(practice_2, one_on); }
 PORT(004a2ff0) { one_back(practice_level, LEVELS); }
 PORT(004a3010) { one_on(practice_level, LEVELS); }
 PORT(004a3030) { one_on(opponent_does, OPPONENTS); }
@@ -191,8 +214,8 @@ static void cheat_says(int row) {
 }
 static void practice_says(int row) {
     switch (row) {
-    case 1: words_from(0x004F232Cu, name_of(0x004F11D8u, practice_1), 0); break;
-    case 2: words_from(0x004F2320u, name_of(0x004F11D8u, practice_2), 0); break;
+    case 1: words_from(0x004F232Cu, name_of_fighter(practice_1), 0); break;
+    case 2: words_from(0x004F2320u, name_of_fighter(practice_2), 0); break;
     case 3: words_from(0x004F2310u, name_of(0x004F1220u, practice_level), 0); break;
     case 4: words_from(0x004F2304u, name_of(0x004F1240u, opponent_does), 0); break;
     case 5: words_from(0x004F22F4u, name_of(0x004F11A0u, practice_arena), 0); break;
@@ -351,6 +374,10 @@ PORT(004a33d0) {
         menu_picture();
         play_this(9);
         R5 = 7200;
+#ifdef OMK4_APART
+        must_be_there(practice_1);
+        must_be_there(practice_2);
+#endif
         settings_begin(PRACTICE_MENU, PRACTICE_LINES, ~0u);
         row_now = BEGINS;
         both_held_for = 0;

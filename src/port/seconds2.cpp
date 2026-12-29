@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "effects.h"
+#include "roster.h"
 #include "scenes.h"
 
 enum { HEAD = 2, NECK = 3, RIGHT_HAND = 10 };
@@ -355,6 +356,11 @@ static void flame_from_chest(void) {
     scene_sound();
     if (!LEAVE) flame_from(NECK, -0.4_f);
 }
+#ifdef OMK4_APART
+enum : uint32_t { FROM_CHEST = 0x000C3520 };                  /* Sektor's (roster.h) */
+#else
+enum : uint32_t { FROM_CHEST = 0x004444E0 };                  /* nobody's */
+#endif
 static void fire(int mouth) {
     if (!step_now()) {
         keep_two();
@@ -387,7 +393,7 @@ static void fire(int mouth) {
     else flame_from_chest();
     if (LEAVE) return;
     AR4 = stack_pop();
-    process_sleep(1, mouth ? 0x00444570u : 0x004444E0u, 1);
+    process_sleep(1, mouth ? 0x00444570u : FROM_CHEST, 1);
 }
 PORT(00444570) { fire(1); }
 #define SWEEPS 0x00444760u
@@ -1174,3 +1180,36 @@ PORT(00445c90) {
     neck_drips();
     if (!LEAVE) process_sleep(step == 2 || step == 4 ? 2 : 1, DRIPS, step + 1);
 }
+
+#ifdef OMK4_APART
+/* ==== the six who are only in Gold (roster.h) ======================================================================== */
+
+/* Sektor's fire comes from his chest. */
+PORT(000c2fa0) { fire_begins(0x000C2FA0u, golds(0x8C31F868)); }        /* Sektor's */
+PORT(000c30e0) { flame_from_chest(); }
+PORT(000c3520) { fire(0); }
+PORT(000c3700) { /* Sektor's chest opens */
+    switch (step_now()) {
+    case 0:
+        R0 = 46;
+        scene_sound();
+        if (!LEAVE) process_sleep(20, 0x000C3700u, 1);
+        return;
+    case 1:
+        process_start_as_this(0x000C3520u);
+        process_sleep(80, 0x000C3700u, 2);
+        return;
+    default: script(0x004E9A28u);
+    }
+}
+PORT(000c1380) {
+    switch (step_now()) {
+    case 0: sees_him(0x000C1380u); return;
+    case 1: process_sleep(50, 0x000C1380u, 2); return;
+    default:
+        R0 = 5;
+        after_finish(0x004E19D8u /* 00431700 */);
+        ends();
+    }
+}
+#endif

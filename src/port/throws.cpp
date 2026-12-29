@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 /* ---- before -------------------------------------------------------------------------------------------------- */
 
@@ -98,9 +99,9 @@ PORT(0042bdd0) { holds_again(0x004E12E0u); }
 /* ---- which --------------------------------------------------------------------------------------------------------- */
 
 /* The computer may have seen it coming. Then his is the throw, and the thrower's process waits. */
-static void throw_of_character(uint32_t list) {    /* each character's own */
+void throw_of_character(uint32_t list) {           /* each character's own */
     R0 = throws_like(SELF->character);
-    AR0 = *VIEW(uint32_t, REF(list) + R0);
+    AR0 = *VIEW(uint32_t, by_character(list, R0));
     port_go_on(AR0);
 }
 PORT(0048e4e0) { throw_of_character(c->argument[0]); }
@@ -128,7 +129,7 @@ static int has_back_to_edge(uint32_t character) {  /* those who throw over their
     static const uint8_t those[] = {SCORPION, SONYA, LIU_KANG, SUB_ZERO, SHINNOK, TANYA, REPTILE, JAX, CAGE};
     for (unsigned i = 0; i < sizeof those; i++)
         if (character == those[i]) return 1;
-    return 0;
+    return from_gold(character);
 }
 static void punch_throw(void) {
     R0 = may_touch = 64;
@@ -498,3 +499,43 @@ PORT(0042ce80) {
     onto_line_behind();
     next_move();
 }
+
+#ifdef OMK4_APART
+/* ==== the six who are only in Gold (roster.h) ======================================================================== */
+
+/* The two leap together, and meet the ground again. */
+enum { BOTH_UP = 0x0009E2E0, BOTH_DOWN = 0x0009E460 };
+static int both_there(void) {                 /* one of the two is at picture R5 */
+    both_play(frame_play_fast);
+    return (int32_t)R0 >= (int32_t)R5 || (int32_t)R1 >= (int32_t)R5;
+}
+PORT(0009e2e0) {
+    uint32_t step = step_now();
+    if (step < 2) {
+        if (!step) R5 = 26;
+        int there = both_there();
+        if (!LEAVE) process_sleep(1, BOTH_UP, there ? 2 : 1);
+        return;
+    }
+    R2 = 7395;
+    play_numbered();
+    leap(-0.05_f, -0.4_f, 0.02_f);
+    AR5 = AR6;
+    if (AR5 == fighter_1) AR6 = fighter_2;
+    else if (AR5 == fighter_2) AR6 = fighter_1;
+    leap(-0.05_f, -0.4_f, 0.02_f);
+    AR6 = AR5;
+    stack_push(BOTH_DOWN);
+    wait_to_fall();
+}
+PORT(0009e460) {
+    uint32_t step = step_now();
+    if (step > 1) {
+        do_script(golds(0x8C31C954));
+        return;
+    }
+    if (!step) R5 = 46;
+    int there = both_there();
+    if (!LEAVE) process_sleep(1, BOTH_DOWN, there ? 2 : 1);
+}
+#endif

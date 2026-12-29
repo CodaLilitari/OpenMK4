@@ -186,7 +186,8 @@ static void entrants_begin(void) {
         who->state = 0;
         random_word();
         who->skill = 0;
-        who->face = (int8_t)((R0 & 0xFFFF) % 15);
+        who->face = 0;
+        if (!face_turns(who->face, (int)(R0 & 0xFFFF))) who->face = (int8_t)((R0 & 0xFFFF) % ALL_FACES);
         who->number = (int8_t)i;
         who->is_human = i < 2;
     }
@@ -251,11 +252,11 @@ static void entrants_change(void) {                /* what the keys do, for eith
         menu_sound_moved();
     }
     if (menu_keys & 0x0404) {
-        if (--who->face < 0) who->face = 14;
+        if (!face_turns(who->face, -1) && --who->face < 0) who->face = 14;
         menu_sound_moved();
     }
     if (menu_keys & 0x0808) {
-        if (++who->face > 14) who->face = 0;
+        if (!face_turns(who->face, 1) && ++who->face > 14) who->face = 0;
         menu_sound_moved();
     }
 }

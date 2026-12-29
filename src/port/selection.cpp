@@ -218,7 +218,7 @@ void player_chooses(uint32_t side) {
     if (R0 != CHOOSING) return;
     R4 = side;
     R3 = side ? place_2 : place_1;
-    if (R3 > CHARACTERS) {
+    if (is_box(R3)) {
         box_chosen(side);
         return;
     }
@@ -275,7 +275,7 @@ PORT(004a0af0) {
         if (LEAVE) return;
         registers_pop();
         AR6 = AR0;
-        R0 = R3;
+        R0 = is_on_wing(R3) ? wing_tile(R3) : R3;
         motion_with(R0);
         MOTION(AR1)->flags = 2;
         AR6 = AR1;

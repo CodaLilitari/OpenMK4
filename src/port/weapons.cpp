@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 /* ---- what there is to know about each ----------------------------------------------------------------------------- */
 
@@ -23,6 +24,9 @@ enum { FIRST_KIND = 96, WEAPONS_OF_ALL = REF(0x00541180u) };
 
 static void weapon_of_kind(uint32_t kind) {        /* AR1 */
     ref at = WEAPONS_OF_ALL;
+#ifdef OMK4_APART
+    if (kind >= FIRST_GOLDS_WEAPON) at = by_character(0x00541180u, BARAKA) - (BARAKA - KITANA);
+#endif
     while (VIEW(struct weapon, *VIEW(ref, at))->kind != kind) at++;
     AR1 = *VIEW(ref, at);
 }
@@ -56,9 +60,24 @@ PORT(00494010) {                             /* and what draws it steps that par
     kept.ar[7] = AR7;
     POINTERS = kept;
 }
+#ifdef OMK4_APART
+#define SAW golds_ref(0x8C32F160)                  /* and Cyrax's */
+static void saw_runs(void) {
+    AR1 = golds_ref(0x8C32E454);
+    AR0 = AR6;
+    object_set_scripts();
+    R2 = 0x1EC3;
+    play_numbered();
+    motor_on();
+}
+PORT(0013d0a0) { MOTION(AR1)->script = 0; }
+#endif
 static void motor_of(void) {                       /* the one that R0 tells about */
     GLOBAL(ref, 0x0053FD44u) = WHEEL;
     if (R0 == WHEEL) wheel_spins();
+#ifdef OMK4_APART
+    else if (R0 == SAW) saw_runs();
+#endif
 }
 PORT(00493ec0) { motor_of(); }
 static void own_motor(void) { R0 = SELF->weapon; motor_of(); }
@@ -136,6 +155,9 @@ void weapon_by_character(void) {
     if (chosen < 2) AR0 = WEAPONS_OF_ALL;
     if (chosen == 2) AR0 = REF(0x005411D0u);
     if (chosen == 3) AR0 = REF(0x00541220u);
+#ifdef OMK4_APART
+    if (from_gold(R0)) AR0 = by_character(0x00541180u, R0) - R0;                         /* it is always their own */
+#endif
     has_weapon();
 }
 PORT(004930f0) { weapon_by_character(); }
@@ -323,10 +345,9 @@ static void bounce(void) {
 }
 PORT(004943e0) { bounce(); }
 static void bounces(void) {
-    enum { SOUND_BY_KIND = REF(0x004EFA20u) };
     if (step_now()) {
         R0 = OBJECT(AR6)->kind - FIRST_KIND;
-        AR0 = R0 + SOUND_BY_KIND;
+        AR0 = in_table(0x004EFA20u, R0);
         play_from_list(SOUNDS_2, R0 = *VIEW(uint32_t, AR0));
         if (LEAVE) return;
     }
@@ -348,13 +369,12 @@ static void bounces(void) {
 PORT(00494280) { bounces(); }
 PORT(00494560) { shake(R4 = 0); }            /* from such a list */
 void weapon_comes_down(void) {                       /* the weapon AR4 */
-    enum { FALLS_BY_KIND = REF(0x00541140u) };
     AR6 = AR4;
     struct object *it = OBJECT(AR6);
     F0 = 0.0_f;
     it->angles = vector{0, 0, 0};
     R0 = it->kind - FIRST_KIND;
-    AR0 = R0 + FALLS_BY_KIND;
+    AR0 = in_table(0x00541140u, R0);
     AR4 = *VIEW(ref, AR0);
     F6 = *VIEW(fixed, AR4++);
     bounces();
@@ -603,7 +623,7 @@ PORT(00495350) {                           /* 9 */
 static void by_kind(void) {
     AR0 = SELF->weapon;
     R0 = VIEW(struct weapon, AR0)->kind - FIRST_KIND;
-    AR1 = R0 + AR1;
+    AR1 = in_table(ADDRESS(AR1), R0);
     AR0 = *VIEW(uint32_t, AR1);
     port_go_on(AR0);
 }
@@ -614,7 +634,6 @@ PORT(004955a0) { AR1 = REF(0x004EFBE8u); by_kind(); }
 /* He takes it out and strikes with it. Whoever has lost his is told, and if the opponent has just taken more than three
  * blows in a row, this one takes less off him. */
 PORT(00494660) {
-    enum { FIRST_BY_KIND = REF(0x004EFB28u) };
     arm();
     if (LEAVE) return;
     interrupt_opponent();
@@ -629,7 +648,7 @@ PORT(00494660) {
     *EDIT(fixed, AR1) = F0;
     AR0 = SELF->weapon;
     R0 = VIEW(struct weapon, AR0)->kind - FIRST_KIND;
-    AR0 = R0 + FIRST_BY_KIND;
+    AR0 = in_table(0x004EFB28u, R0);
     AR0 = *VIEW(uint32_t, AR0);
     port_go_on(AR0);
 }
@@ -984,3 +1003,25 @@ static void two_ways(void (*one)(void), void (*back)(void)) {
     else one();
 }
 PORT(00495cb0) { two_ways(crossbow_ahead, crossbow_up); }
+
+#ifdef OMK4_APART
+/* ==== the six who are only in Gold (roster.h) ======================================================================== */
+
+/* Cyrax's is a saw. */
+static void cyrax_wide(void) { strikes(NO_THROW, 530, golds(0x8C32E8BC), blow_and, golds(0x8C32E8C8)); }
+PORT(00140020) { cyrax_wide(); }
+PORT(0013fbe0) { two_blows(cyrax_wide, golds(0x8C32E808)); }
+PORT(0013fc80) { back_to_stand(0x0013FC80u); }
+PORT(0013fd80) { first_of_two(golds(0x8C32E88C)); }
+PORT(0013fde0) { again_into(golds(0x8C32E8A0), golds(0x8C32E8AC), 0x0013FDE0u, 0x0013FF20u); }
+PORT(0013ff20) { goes_on(0x0013FF20u); }
+
+/* Sektor's shoots (shots.cpp): one pulse, three, or one upwards. */
+PORT(0013fa00) { shoots(802, GOLDS_LISTS | 0x20025); }
+static void pulse_ahead(void) { shoots(800, GOLDS_LISTS | 0x20024); }
+static void pulse_up(void) { shoots(801, GOLDS_LISTS | 0x20026); }
+PORT(0013fac0) { pulse_ahead(); }
+PORT(0013fb20) { pulse_up(); }
+PORT(0013fb80) { shoots(800, GOLDS_LISTS | 0x20027); }
+PORT(0013fa60) { two_ways(pulse_ahead, pulse_up); }
+#endif

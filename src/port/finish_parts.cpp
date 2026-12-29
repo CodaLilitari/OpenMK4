@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "effects.h"
+#include "roster.h"
 #include "scenes.h"
 
 enum { HEAD = 2, NECK = 3 };
@@ -133,7 +134,7 @@ void head_falls(void) {                       /* for process_call */
         AR3 = head->parts;
         PART(AR3)->position = vector{0.0_f, 0.0_f, 0.0_f};
         F0 = 0.0_f;
-        AR1 = *VIEW(ref, REF(0x005402F8u) + SELF->character);        /* what is under it */
+        AR1 = *VIEW(ref, by_character(0x005402F8u, SELF->character));        /* what is under it */
         parts_from_model();
         if (!(FLAGS & ZERO)) attach(AR3);
     }
@@ -406,37 +407,58 @@ PORT(0041bbb0) {
 
 /* ---- a hail of knives ---------------------------------------------------------------------------------------------- */
 
-/* Reiko throws them. A list has eight words for each: the part it is for, whether it stays in it, where it is to stick,
- * and how it is turned. A number below 0 between them is a wait. */
+/* Reiko throws them, and in Gold Mileena does (roster.h), with her hands and with her mouth. A list has eight words for each: the part it
+ * is for, whether it stays in it, where it is to stick, and how it is turned. A number below 0 between them is a wait. */
 struct knife { uint32_t part, stays; struct vector point; fixed y, x, z; };
 #define KNIFE_TURN GLOBAL(fixed, 0x004D334Cu)
-#define knife_hits GLOBAL(int32_t, 0x00535E68u)    /* 0 until the first one hits, and -1 after the last */
 
-PORT(0041c360) {
-    if (!step_now()) {
-        knife_hits = (int32_t)(R0 = 0);
-        process_call(finish_in_middle, 0x0041C360u, 1);
-        return;
-    }
-    AR1 = 0x0041C430u;
+/* Each has routines of its own, which do the same. */
+struct hail {
+    uint32_t hits;                                 /* 0 until the first one hits, and -1 after the last */
+    uint32_t begins, script;                       /* what the other one does: he waits for the first, and goes on */
+    uint32_t moves, aims, flies;                   /* the knives */
+    uint32_t pushed, jumps, cries, sounds, bleeds; /* and what else goes on while they hit */
+    uint32_t thrower, list;
+    uint32_t model;
+    bool from_mouth;                               /* or else with both hands in turn */
+    bool one_piece;                                /* how the model is made */
+    fixed spin;
+};
+static const struct hail reikos = {
+    0x00535E68u, 0x0041C430u, 0x004D5D60u, 0x0041CC00u, 0x0041CC90u, 0x0041CD60u, 0x0041C510u, 0x0041C690u, 0x0041C9E0u, 0x0041C960u,
+    0x0041C8E0u, 0x0041D260u, 0x004D6018u, 0x0050FF24u, false, true, 0.7_f,
+};
+#define hits_of(hail) GLOBAL(int32_t, (hail)->hits)
+
+static void hail_begins(const struct hail *of, uint32_t routine) {
+    hits_of(of) = (int32_t)(R0 = 0);
+    process_call(finish_in_middle, routine, 1);
+}
+static void hail_stand(const struct hail *of, uint32_t script) {
+    AR1 = of->begins;
     opponent_does();
     if (LEAVE) return;
     sway();
-    do_script(0x004D5D10u);
+    do_script(script);
 }
-PORT(0041c430) {
+PORT(0041c360) {
+    if (!step_now()) hail_begins(&reikos, 0x0041C360u);
+    else hail_stand(&reikos, 0x004D5D10u);
+}
+static void waits_for_first(const struct hail *of) {
     if (!step_now()) {
         face_opponent();
-        process_start(0x0041CC00u, 0);
+        process_start(of->moves, 0);
     } else {
-        R0 = (uint32_t)knife_hits;
+        R0 = (uint32_t)hits_of(of);
         if (R0) {
-            do_script(0x004D5D60u);
+            do_script(of->script);
             return;
         }
     }
-    process_sleep(1, 0x0041C430u, 1);
+    process_sleep(1, of->begins, 1);
 }
+PORT(0041c430) { waits_for_first(&reikos); }
 static void hail_over(uint32_t script) {
     lies_in_blood(4);
     if (!LEAVE) do_script(script);
@@ -452,11 +474,11 @@ static void step_back(void) {
     OBJECT(AR6)->position.x = F6 + OBJECT(AR6)->position.x;
     OBJECT(AR6)->position.z = F0 = F7 + OBJECT(AR6)->position.z;
 }
-PORT(0041c510) {
+static void pushed_back(const struct hail *of) {
     uint32_t step = step_now();
     if (step > 1) {
-        R0 = (uint32_t)knife_hits;
-        if (knife_hits < 0) {
+        R0 = (uint32_t)hits_of(of);
+        if (hits_of(of) < 0) {
             step_back();
             process_end();
             return;
@@ -471,13 +493,14 @@ PORT(0041c510) {
         step = 2;
     }
     if (step > 1) {
-        process_sleep(1, 0x0041C510u, 2);
+        process_sleep(1, of->pushed, 2);
         return;
     }
     step_back();
-    process_sleep(5, 0x0041C510u, 1);
+    process_sleep(5, of->pushed, 1);
 }
-PORT(0041c690) {         /* every hit throws him up at once, and he is down in four frames */
+PORT(0041c510) { pushed_back(&reikos); }
+static void jumps(const struct hail *of) {         /* every hit throws him up at once, and he is down in four frames */
     static const fixed by[] = {-0.1_f, 0.01_f, 0.02_f, 0.03_f, 0.04_f};
     uint32_t step = step_now(), next = step + 1;
     fixed *height = &OBJECT(AR6)->position.y;
@@ -494,15 +517,16 @@ PORT(0041c690) {         /* every hit throws him up at once, and he is down in f
             next = 1;
         }
     } else if (step == 5) {
-        R0 = (uint32_t)knife_hits;
-        if (knife_hits >= 0) next = 5;
+        R0 = (uint32_t)hits_of(of);
+        if (hits_of(of) >= 0) next = 5;
         else *height = *height + by[0];
     } else {
         *height = *height + by[step - 5];
     }
-    process_sleep(1, 0x0041C690u, next);
+    process_sleep(1, of->jumps, next);
 }
-PORT(0041c8e0) {
+PORT(0041c690) { jumps(&reikos); }
+static void drips(const struct hail *of) {
     if (!step_now()) {
         AR5 = 5;
     } else {
@@ -512,9 +536,10 @@ PORT(0041c8e0) {
         }
     }
     lies_in_blood(HEAD);
-    if (!LEAVE) process_sleep(18, 0x0041C8E0u, 1);
+    if (!LEAVE) process_sleep(18, of->bleeds, 1);
 }
-PORT(0041c960) {
+PORT(0041c8e0) { drips(&reikos); }
+static void hits_sound(const struct hail *of) {
     if (!step_now()) {
         AR5 = 9;
     } else {
@@ -524,19 +549,20 @@ PORT(0041c960) {
         }
     }
     play_one_of(0x004ED868u);
-    if (!LEAVE) process_sleep(10, 0x0041C960u, 1);
+    if (!LEAVE) process_sleep(10, of->sounds, 1);
 }
-PORT(0041c9e0) {
+PORT(0041c960) { hits_sound(&reikos); }
+static void cries_out(const struct hail *of) {
     static const uint8_t cries[] = {3, 2, 9, 3, 1, 0, 8}, waits[] = {20, 15, 15, 35, 1};
     uint32_t step = step_now();
     if (step > 6) step = 6;
     if (step == 5) {
-        R0 = (uint32_t)knife_hits;
-        if (knife_hits < 0) {
-            process_sleep(5, 0x0041C9E0u, 6);
+        R0 = (uint32_t)hits_of(of);
+        if (hits_of(of) < 0) {
+            process_sleep(5, of->cries, 6);
             return;
         }
-        process_sleep(1, 0x0041C9E0u, 5);
+        process_sleep(1, of->cries, 5);
         return;
     }
     if (!step) {
@@ -547,22 +573,24 @@ PORT(0041c9e0) {
     play_voice();
     if (LEAVE) return;
     if (step == 6) process_end();
-    else process_sleep(waits[step], 0x0041C9E0u, step + 1);
+    else process_sleep(waits[step], of->cries, step + 1);
 }
+PORT(0041c9e0) { cries_out(&reikos); }
 
 /* What the knives do: for each the place it is meant for, and then whether it is there. */
-PORT(0041cc00) {
+static void knives_move(const struct hail *of) {
     AR0 = world_objects;
-    R0 = 0x0041CC90u;
+    R0 = of->aims;
     list_each(AR0, R0);
     if (LEAVE) return;
     parts_find_places();
     if (LEAVE) return;
     AR0 = world_objects;
-    R0 = 0x0041CD60u;
+    R0 = of->flies;
     list_each(AR0, R0);
-    if (!LEAVE) process_sleep(1, 0x0041CC00u, 1);
+    if (!LEAVE) process_sleep(1, of->moves, 1);
 }
+PORT(0041cc00) { knives_move(&reikos); }
 static void knife_aims(void) {
     R0 = OBJECT(AR0)->kind;
     if (R0 == A_KNIFE) {
@@ -586,7 +614,7 @@ static int reached(void) {
     F0 = way->z < 0.0_f ? -way->z : way->z;
     return !(F0 > F1);
 }
-static void knife_goes_on(void) {
+static void knife_goes_on(const struct hail *of) {
     R0 = OBJECT(AR0)->kind;
     if (R0 != A_KNIFE) return;
     struct object *it = OBJECT(AR0);
@@ -605,14 +633,14 @@ static void knife_goes_on(void) {
         vector_scale();
         return;
     }
-    R0 = (uint32_t)knife_hits;
+    R0 = (uint32_t)hits_of(of);
     if (!R0) {
-        knife_hits = (int32_t)(R0 = 1);
-        process_start(0x0041C510u, 0);
-        process_start(0x0041C690u, 0);
-        process_start(0x0041C9E0u, 0);
-        process_start(0x0041C960u, 0);
-        process_start(0x0041C8E0u, 0);
+        hits_of(of) = (int32_t)(R0 = 1);
+        process_start(of->pushed, 0);
+        process_start(of->jumps, 0);
+        process_start(of->cries, 0);
+        process_start(of->sounds, 0);
+        process_start(of->bleeds, 0);
     }
     AR0 = AR4 + offsetof(struct object, position) / 4;
     F0 = 0.3_f;
@@ -640,7 +668,7 @@ static void knife_goes_on(void) {
     int deep = R0 == HEAD;
     if (deep) {                                    /* the last one */
         ref ar3 = AR3;
-        knife_hits = -1;
+        hits_of(of) = -1;
         R0 = 0xFFFFFFFFu;
         play_one_of(0x004ED868u);
         if (LEAVE) return;
@@ -671,18 +699,19 @@ static void knife_goes_on(void) {
     list_prepend(AR1, AR0);
     object_free(AR0 = AR4);
 }
-PORT(0041cd60) {        /* for list_each: it goes on to the next one */
-    knife_goes_on();
+static void knife_flies(const struct hail *of) {        /* for list_each: it goes on to the next one */
+    knife_goes_on(of);
     if (!LEAVE) FLAGS &= ~(uint32_t)CARRY;
 }
-PORT(0041d260) {
+PORT(0041cd60) { knife_flies(&reikos); }
+static void throws(const struct hail *of) {
     uint32_t step = step_now();
     if (step == 1) {
         AR5++;
     } else {
         if (!step) {
             AR4 = AR6;
-            AR5 = REF(0x004D6018u);
+            AR5 = REF(of->list);
         }
         SELF->local[0] = R0 = !step || step == 2;
     }
@@ -692,11 +721,12 @@ PORT(0041d260) {
         return;
     }
     if ((int32_t)R0 < 0) {
-        process_sleep(-R0, 0x0041D260u, 1);
+        process_sleep(-R0, of->thrower, 1);
         return;
     }
-    AR1 = REF(0x0050FF24u);
-    object_from_mesh();
+    AR1 = REF(of->model);
+    if (of->one_piece) object_from_mesh();
+    else object_from_model();
     if (LEAVE) return;
     if (!(FLAGS & ZERO)) {
         struct object *knife = OBJECT(AR0);
@@ -708,8 +738,11 @@ PORT(0041d260) {
         motions_start_over();
         parts_find_places();
         if (LEAVE) return;
-        R1 = SELF->local[0];
-        R0 = R1 ? 9 : 10;
+        R0 = HEAD;
+        if (!of->from_mouth) {
+            R1 = SELF->local[0];
+            R0 = R1 ? 9 : 10;
+        }
         motion_with(R0);
         AR6 = it;
         knife->position = MOTION(AR1)->place;
@@ -717,14 +750,15 @@ PORT(0041d260) {
         knife->flags = R0 = knife->flags | R0;
         F0 = quarter_turn + OBJECT(AR4)->angles.y;
         knife->angles.y = angle_wrap_r0(F0);
-        knife->spin.z = F0 = 0.7_f;
+        if (of->spin != 0.0_f) knife->spin.z = F0 = of->spin;
         object_show_last(AR6);
     }
     AR5 += sizeof(struct knife) / 4;
     R0 = SELF->local[0];
-    if (R0) process_sleep(1, 0x0041D260u, 3);
-    else process_sleep(2, 0x0041D260u, 2);
+    if (R0) process_sleep(1, of->thrower, 3);
+    else process_sleep(2, of->thrower, 2);
 }
+PORT(0041d260) { throws(&reikos); }
 
 /* ---- Jarek's: he tears the heart out, and others ------------------------------------------------------------------ */
 
@@ -1185,3 +1219,57 @@ PORT(0041ef20) {
     process_sleep(1, 0x0041EF20u, 1);
 }
 
+#ifdef OMK4_APART
+/* ==== the six who are only in Gold (roster.h) ======================================================================== */
+
+/* After Kung Lao's hat. */
+PORT(000f3760) { headless_stays(); }
+PORT(000f37e0) { half_falls(0x000F37E0u); }
+
+/* Mileena's come from her mouth, or from both hands. */
+static const struct hail
+    from_mouth = {golds(0x8C326230), 0x000F3E00u, golds(0x8C325198), 0x000F46E0u, 0x000F47A0u, 0x000F4860u, 0x000F3F60u, 0x000F4100u,
+                  0x000F44E0u, 0x000F4440u, 0x000F4380u, 0x000F4DA0u, golds(0x8C3251E4), golds(0x8C56D644), true, false, 0.0_f},
+    from_hands = {golds(0x8C326234), 0x000F5140u, golds(0x8C3259D4), 0x000F5A20u, 0x000F5AE0u, 0x000F5BA0u, 0x000F52A0u, 0x000F5440u,
+                  0x000F5820u, 0x000F5780u, 0x000F56C0u, 0x000F60E0u, golds(0x8C325A20), golds(0x8C570B2C), false, false, 1.0_f};
+
+PORT(000f5040) {
+    if (!step_now()) hail_begins(&from_hands, 0x000F5040u);
+    else hail_stand(&from_hands, golds(0x8C325988));
+}
+PORT(000f3cc0) {
+    if (!step_now()) {
+        hail_begins(&from_mouth, 0x000F3CC0u);
+        return;
+    }
+    place_find();
+    R1 = R0;
+    AR0 = golds_ref(0x8C56D11C);
+    model_read_into();
+    if (!LEAVE) hail_stand(&from_mouth, golds(0x8C325140));
+}
+PORT(000f3e00) { waits_for_first(&from_mouth); }
+PORT(000f5140) { waits_for_first(&from_hands); }
+PORT(000f3ec0) { hail_over(golds(0x8C3251C8)); }
+PORT(000f5200) { hail_over(golds(0x8C325A04)); }
+PORT(000f3f20) { head_stays(); }
+PORT(000f5260) { head_stays(); }
+PORT(000f3f60) { pushed_back(&from_mouth); }
+PORT(000f52a0) { pushed_back(&from_hands); }
+PORT(000f4100) { jumps(&from_mouth); }
+PORT(000f5440) { jumps(&from_hands); }
+PORT(000f4380) { drips(&from_mouth); }
+PORT(000f56c0) { drips(&from_hands); }
+PORT(000f4440) { hits_sound(&from_mouth); }
+PORT(000f5780) { hits_sound(&from_hands); }
+PORT(000f44e0) { cries_out(&from_mouth); }
+PORT(000f5820) { cries_out(&from_hands); }
+PORT(000f46e0) { knives_move(&from_mouth); }
+PORT(000f5a20) { knives_move(&from_hands); }
+PORT(000f47a0) { knife_aims(); }
+PORT(000f5ae0) { knife_aims(); }
+PORT(000f4860) { knife_flies(&from_mouth); }
+PORT(000f5ba0) { knife_flies(&from_hands); }
+PORT(000f4da0) { throws(&from_mouth); }
+PORT(000f60e0) { throws(&from_hands); }
+#endif

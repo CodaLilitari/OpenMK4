@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 static void script_as(uint32_t what, uint32_t script) {
     doing(what);
@@ -532,7 +533,7 @@ PORT(0046c310) {
 static void near_high_punch(void) {           /* each character has one of three */
     doing(264);
     R0 = SELF->character;
-    AR0 = *VIEW(uint32_t, REF(0x004E9BF8u) + throws_like(R0));
+    AR0 = *VIEW(uint32_t, by_character(0x004E9BF8u, throws_like(R0)));
     OBJECT(AR6)->animation = AR0;
     R0 = 0;
     OBJECT(AR6)->frame = 0;
@@ -570,7 +571,7 @@ PORT(0046c260) {
         return;
     }
     R0 = throws_like(SELF->character);
-    AR0 = *VIEW(uint32_t, R0 + REF(0x004E9C38u));
+    AR0 = *VIEW(uint32_t, by_character(0x004E9C38u, R0));
     port_go_on(AR0);
 }
 PORT(0046c440) {
@@ -1238,3 +1239,10 @@ void hop_back(void) {
     if (!LEAVE) process_sleep(1, HOP_BACK, 1);
 }
 PORT(00480d40) { hop_back(); }
+
+#ifdef OMK4_APART
+/* ==== the six who are only in Gold (roster.h) ======================================================================== */
+
+PORT(00104660) { doing(1282); throw_begins(64, golds(0x8C32788C)); }
+PORT(00104700) { hurt(196, 0.13_f); if (!LEAVE) do_script(golds(0x8C3278B8)); }
+#endif

@@ -304,6 +304,25 @@ void process_kill_own(uint32_t id) {
     }
     AR0 = ar0;
 }
+#ifdef OMK4_APART
+bool has_process(uint32_t id) {
+    for (int i = 0; i < PROCESSES; i++) {
+        const struct process *p = process_at(slot(i));
+        if (p->running && p->id == id && p->ar6 == AR6) return true;
+    }
+    return false;
+}
+/* Each of the sparks round Raiden (effects_moves.cpp) has a process of its own, which moves it and gives it back in the end. But the limb that
+ * it sits on can be gone before: with the changelings, two of them turn somebody round at the same moment, or he bursts just then. MK4.EXE goes on
+ * with a part that is somebody else's by now, and stops soon. Here the process ends with its spark. */
+void spark_gone(ref part) {
+    enum { SPARK = 178 };
+    for (int i = 0; i < PROCESSES; i++) {
+        const struct process *p = process_at(slot(i));
+        if (p->running && p->id == SPARK && p->ar5 == part && REF(slot(i)) != AR7) process_free(slot(i));
+    }
+}
+#endif
 PORT(0049cc20) { process_kill_own(R0); }
 /* Ends every process with an id. */
 void process_kill_all_of(uint32_t id) {

@@ -8,7 +8,7 @@ OpenMK4 is a clean-room reverse-engineering and reimplementation project for **M
 - **The game itself (`src/port/`)**, on `main` and not yet in a release: MK4.EXE's own code, rewritten by hand in C++. 4,233 routines, from the title and the menus to every move, fatality and ending, compared with the 1998 original call by call. The engine plays it whenever the 1998 CD's `MK4.EXE` lies beside `FILESYS.DAT`, and takes only data from that file: tables, scripts and texts. Without it (GOG's `mk4.exe` is another build and won't do yet) you get the engine's own approximation of the fight, which is what the releases so far have ([port](docs/port.md)).
 - **Phase 2 Hook-and-Replace (`src/hook/dsound.dll`)**: **66 active C detours** (plus superseded `DeobfuscateConfig` core) running inside the unmodified 1998 CD `MK4.EXE` (SHA-256 `45791cdf…40f5`), retiring the legacy `ADVAPI32` HKLM→HKCU IAT shim in active mode, passing **108/108** `test_harness.exe` unit checks and matching both M6 Arcade (`bf5ff831…`) and 2P Versus (`08ed60cb…`) live fight traces byte-for-byte in shadow and active modes ([replacements](docs/replacements.md)).
 
-[Game plan](docs/game-plan.md) · [Developer handoff](docs/handoff.md) · [Binary notes](docs/binary-notes.md) · [File formats](docs/file-formats.md) · [Traces](docs/traces.md) · [Replacements](docs/replacements.md) · [Port](docs/port.md) · [Arcade effects](docs/arcade-effects.md) · [Dreamcast graphics](docs/dreamcast-graphics.md) · [Rules for contributors](AGENTS.md)
+[Game plan](docs/game-plan.md) · [Developer handoff](docs/handoff.md) · [Binary notes](docs/binary-notes.md) · [File formats](docs/file-formats.md) · [Traces](docs/traces.md) · [Replacements](docs/replacements.md) · [Port](docs/port.md) · [Arcade effects](docs/arcade-effects.md) · [Dreamcast graphics](docs/dreamcast-graphics.md) · [Gold's fighters](docs/gold-fighters.md) · [Rules for contributors](AGENTS.md)
 
 ## Screenshots
 
@@ -29,6 +29,10 @@ The Tomb with the [Dreamcast graphics](docs/dreamcast-graphics.md), from the pla
 | Dreamcast graphics | 1998 |
 | --- | --- |
 | ![Raiden and Shinnok in the Tomb, with Gold's models](docs/screenshots/dreamcast-tomb-on.png) | ![The same moment as the PC version drew it](docs/screenshots/dreamcast-tomb-off.png) |
+
+[Gold's fighters](docs/gold-fighters.md) stand on both sides of the board, and fight with everybody else:
+
+![The board where the fighters are chosen, with three more on each side](docs/screenshots/gold-fighters-choose.png)
 
 The engine's own fight, rendered from the 1998 CD's `FILESYS.DAT` (zero hardcoded placeholder art):
 
@@ -73,7 +77,7 @@ No game assets are bundled with OpenMK4. On first launch — or anytime by press
 With the 1998 CD's `MK4.EXE` beside `FILESYS.DAT` (a disc image is enough, see above) you play Mortal Kombat 4's own rules, not an imitation:
 - **`Esc` or Start** pauses a fight: continue, moves list, options, quit, and restarting the match, which the 1998 version can do but doesn't offer. Outside of a fight `Esc` opens the options: controls for both players, graphics, sound, and the original's game-play settings.
 - **`F2`** changes the look: *Software* (320×240, as the original without a 3D card), *3dfx card* (640×480, smoothed) and *Enhanced* (as many pixels as your window has, corners that don't jitter, textures in perspective, and more of the arena on a wide screen, up to 21:9).
-- **New in OpenMK4**, in the options, all of it off until you turn it on: the [**arcade effects**](docs/arcade-effects.md) that the PC version lost, such as the flash of an explosion, organs, and lanterns and steam in the Prison (some of it flashes brightly), **The Skull**, an arena that is in the 1998 game's files but can't be reached, and the [**Dreamcast graphics**](docs/dreamcast-graphics.md): fighters, weapons and arenas from your own disc of Mortal Kombat Gold (US V1.006, a `.chd` or `.gdi` image), in the same fights.
+- **New in OpenMK4**, in the options, all of it off until you turn it on: the [**arcade effects**](docs/arcade-effects.md) that the PC version lost, such as the flash of an explosion, organs, and lanterns and steam in the Prison (some of it flashes brightly), **The Skull**, an arena that is in the 1998 game's files but can't be reached, the [**Dreamcast graphics**](docs/dreamcast-graphics.md): fighters, weapons and arenas from your own disc of Mortal Kombat Gold (US V1.006, a `.chd` or `.gdi` image), in the same fights, and [**Gold's fighters**](docs/gold-fighters.md): Kitana, Baraka, Mileena, Cyrax, Kung Lao and Sektor, from the same disc.
 - `--no-port` brings the engine's own fight back. Online play needs that for now.
 
 ### Modern GPU & NVIDIA RTX Enhancements (`F7`)
@@ -137,7 +141,7 @@ cmake --build /tmp/openmk4-build-win64
 - **Assets & Config**: `--data-dir <dir|img>` (folder or `.cue`/`.iso`/`.bin`, or `OPENMK4_DATA_DIR`), `--cd-cue <path>`, `--config <path>`, `--override-dir <dir>`, `--setup` (open Asset Setup GUI)
 - **Video, RTX Enhancements & Texture Packs**: `--classic` (320×240 4:3), `--glide` (640×480 4:3), `--enhanced` (native 16:9 widescreen), `--width <W> --height <H>` (up to 4K UHD), `--msaa <0|2|4|8>`, `--fxaa` / `--no-fxaa`, `--anisotropy <1..16>`, `--render-scale <50..200>`, `--bloom` / `--no-bloom`, `--sharpen <0..100>`, `--no-enhanced-lighting`, `--graphics-menu` (`F7`), `--fullscreen`, `--scanlines`, `--no-vsync`, `--dump-textures <dir>`, `--texture-pack <dir>`
 - **Determinism & Traces**: `--replay-trace <path>`, `--dump-trace <path>`, `--headless`, `--headless-frames <N>`, `--screenshot <path.png>`, `--seed <hex|dec>`, `--start-screen <boot|attract|menu|select|fight|options|theater|graphics>`, `--start-fight`, `--p1 <0..17> --p2 <0..17> --stage <0..11>`
-- **The ported game**: `--no-port` (the engine's own fight instead), `--gold <path>` ([Dreamcast graphics](docs/dreamcast-graphics.md) from this disc image or folder), `--films` / `--no-films`, and for tests `--port-keys <script>` and `--port-pokes <script>` ([port.md](docs/port.md#in-the-engine))
+- **The ported game**: `--no-port` (the engine's own fight instead), `--gold <path>` (this disc image or folder, for the [Dreamcast graphics](docs/dreamcast-graphics.md) and [Gold's fighters](docs/gold-fighters.md)), `--films` / `--no-films`, and for tests `--port-keys <script>` and `--port-pokes <script>` ([port.md](docs/port.md#in-the-engine))
 - **Rollback Netplay**: `--net-host <port>`, `--net-join <host:port>`, `--net-relay <host:port>`, `--net-room <code32>`, `--net-delay <0..6>`, `--net-rollback <1..12>`
 
 ### Phase 2 Hook DLL (32-bit Windows, MSVC)
@@ -180,7 +184,7 @@ OpenMK4 follows the OpenJKDF2 path: verify C replacements piece by piece inside 
 
 ## Bring your own copy
 
-This repository contains code, documentation, screenshots, and file hashes only: **no executables, DLLs, data files (`FILESYS.DAT`, `*.ECM`), audio, music, movies, or extracted assets**. You need your own copy of Mortal Kombat 4 for the PC: the 1998 CD or the [GOG release](https://www.gog.com/game/mortal_kombat_4). The Dreamcast graphics need your own disc of Mortal Kombat Gold, too.
+This repository contains code, documentation, screenshots, and file hashes only: **no executables, DLLs, data files (`FILESYS.DAT`, `*.ECM`), audio, music, movies, or extracted assets**. You need your own copy of Mortal Kombat 4 for the PC: the 1998 CD or the [GOG release](https://www.gog.com/game/mortal_kombat_4). The Dreamcast graphics and Gold's fighters need your own disc of Mortal Kombat Gold, too.
 
 ## Credits & Attribution
 

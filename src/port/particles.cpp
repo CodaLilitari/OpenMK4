@@ -96,9 +96,12 @@ void part_step_particles(ref part) {
     }
 }
 
-void particle_place(ref particle, ref at) {
-    PARTICLE(particle)->position = *VIEW(struct vector, at);
-    R0 = VIEW(uint32_t, at)[2];
+void particle_place(ref particle, ref at) {        /* one word after the other */
+    uint32_t *to = &EDIT(uint32_t, particle)[offsetof(struct particle, position) / 4];
+    const uint32_t *from = VIEW(uint32_t, at);
+    to[0] = from[0];
+    to[1] = from[1];
+    to[2] = R0 = from[2];
 }
 
 void particle_throw(ref particle, ref velocity) {

@@ -330,7 +330,7 @@ fighters invert `gl_FrontFacing` cleanly and match P1's smooth lighting.
 
 ## Mortal Kombat Gold's models
 
-For the [Dreamcast graphics](dreamcast-graphics.md). The disc is the player's own, US V1.006. Its files are in the high-density area of the GD-ROM, which begins at sector 45,000, in the root of an ISO 9660 file system. [`omk4_gold.c`](../src/core/omk4_gold.c) reads them from a `.gdi` (a list of tracks, each in a file), from a `.chd` (through [libchdr](../third_party/libchdr/README.md)) or from a folder. It knows the right disc by `1ST_READ.BIN`: 6,326,337 bytes, SHA-256 `05185248…d1e37a`.
+For the [Dreamcast graphics](dreamcast-graphics.md) and [Gold's fighters](gold-fighters.md). The disc is the player's own, US V1.006. Its files are in the high-density area of the GD-ROM, which begins at sector 45,000, in the root of an ISO 9660 file system. [`omk4_gold.c`](../src/core/omk4_gold.c) reads them from a `.gdi` (a list of tracks, each in a file), from a `.chd` (through [libchdr](../third_party/libchdr/README.md)) or from a folder. It knows the right disc by `1ST_READ.BIN`: 6,326,337 bytes, SHA-256 `05185248…d1e37a`.
 
 There are 149 models, each in two files. All numbers are little-endian, and both files begin with `0.1v`, their size, how many meshes or pages there are, and 20 bytes of nothing. Checked with all 298 files.
 
@@ -352,3 +352,13 @@ There are 149 models, each in two files. All numbers are little-endian, and both
 x goes to the right, y down and z away. One unit is one of the game's. With the way round taken into account, the triangles agree with their normals (97% and more).
 
 **`NAME.IMG`** has the textures: for each page a head of 32 bytes, which begins with its width and height as `u16`, and then its texels row by row, 16 bits each: one that says whether there is something, and 5 for red, green and blue. Fighters have a page of 512 by 256, arenas two of 512 by 512.
+
+**A flat picture** (kind `0x80`) has a rectangle instead of strips, and may have several, each with a page of its own: portraits, flames, letters. It is drawn in the order of the game's lists, not by its distance. Besides the four ways above there is `3`: what is behind it gets darker, the more so the brighter the picture is. The shadows on the screen before a match are made that way.
+
+## Mortal Kombat Gold's sounds
+
+A bank is a `.KAT` file. It begins with how many sounds there are, and 44 bytes for each follow: `+0x04` where it is, `+0x08` how many bytes, `+0x0C` samples a second, `+0x14` the kind (4). Each is ADPCM as the Dreamcast's sound chip has it, two samples to a byte. Which number a sound of a bank has in the game stands in lists in `1ST_READ.BIN`. There are 25 banks: one for all fights, one for the menus, and one for each character. The numbers are the PC version's, five times the number in the name of its file; from 7,100 on they are the new fighters'.
+
+## Mortal Kombat Gold's films
+
+The 49 `.SFD` files are streams in sectors of 2,048 bytes, each with a packet of picture (`0xE0`) or sound (`0xC0`): MPEG-1 with 320 by 240 points and 30 pictures a second, and ADX with 44,100 samples a second on two sides. The names stand in a list at `0x8C21F050`. A character's story is number + 3, his ending number + 26. [`omk4_gold_film.c`](../src/core/omk4_gold_film.c) reads them sector by sector while they are shown.

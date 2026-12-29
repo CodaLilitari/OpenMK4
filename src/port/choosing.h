@@ -7,7 +7,7 @@
 #include "game.h"
 
 /* The places a frame can be at: 1 to 15 are characters, and the boxes follow. A pair's second begins somewhere else. */
-enum { CHARACTERS = 15, RANDOM_ONE, ALL_IN_TURN, HIDDEN_ONE };
+enum { CHARACTERS = 15, RANDOM_ONE, ALL_IN_TURN, HIDDEN_ONE, LEFT_WING, RIGHT_WING = LEFT_WING + 3, WINGS_END = RIGHT_WING + 3 };
 static inline uint32_t PLACE_2_OF(uint32_t side) { return side ? 4 : 2; }
 enum { CHOOSING, CHOSEN };                         /* states */
 enum { PLAYS = 1, STILL_CHOOSES = 2 };             /* first_human and second_human */
@@ -32,6 +32,27 @@ struct side {                                      /* a player's: routines, addr
     uint32_t frame;
 };
 extern const struct side sides[2];
+
+/* wings.cpp: the places behind the boxes are characters, too, if Gold's fighters are there. */
+#ifdef OMK4_APART
+bool is_on_wing(uint32_t place);
+uint32_t places_on_wings(void);
+uint32_t wing_character(uint32_t place);
+uint32_t wing_name(uint32_t place);                /* the number of a sound */
+uint32_t wing_tile(uint32_t place);                /* the number of the board's part */
+fixed board_distance(void);                        /* of the camera */
+void wings_add(void), wings_ready(void);           /* to the board AR0 */
+#else
+static inline bool is_on_wing(uint32_t) { return false; }
+static inline uint32_t places_on_wings(void) { return 0; }
+static inline uint32_t wing_character(uint32_t) { return 0; }
+static inline uint32_t wing_name(uint32_t) { return 0; }
+static inline uint32_t wing_tile(uint32_t) { return 0; }
+static inline fixed board_distance(void) { return 10.0_f; }
+static inline void wings_add(void) {}
+static inline void wings_ready(void) {}
+#endif
+static inline bool is_box(uint32_t place) { return place > CHARACTERS && !is_on_wing(place); }
 
 void camera_comes(void);                           /* for process_call */
 void both_choose_again(void);

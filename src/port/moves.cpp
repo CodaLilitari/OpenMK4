@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 /* ---- reading a script ----------------------------------------------------------------------------------------- */
 
@@ -23,9 +24,16 @@ PORT(0045c040) { next_word(); }
 /* Goes on with the next command. The table has the routine for each. */
 #define COMMANDS REF(0x004E6970u)
 #define NEXT_COMMAND 0x00459500u
+#ifdef OMK4_APART
+enum { ONE_MORE = 0x77 };                          /* only in Gold (roster.h) */
+static void opponents_part_bleeds(void);
+#endif
 static void next_command(void) {
     R1 = next_word();
     R0 = R1 >> 24;
+#ifdef OMK4_APART
+    if (R0 == ONE_MORE) return opponents_part_bleeds();
+#endif
     AR0 = *VIEW(uint32_t, COMMANDS + R0);
     port_go_on(AR0);
 }
@@ -69,7 +77,7 @@ PORT(0045b410) { jump(); }
 PORT(0045b610) { jump_if_carry(); }
 
 PORT(0045b4f0) {                               /* a script for each character */
-    AR3 = moves_like(SELF->character) + SELF->script;
+    AR3 = by_character(ADDRESS(SELF->script), moves_like(SELF->character));
     SELF->script = R0 = *VIEW(uint32_t, AR3);
     next_command();
 }
@@ -349,7 +357,8 @@ PORT(0045bb60) {
     if (!step) R5 = number();
     both_play(frame_play);
     if (LEAVE) return;
-    process_sleep(1, 0x0045BB60u, (int32_t)R0 < (int32_t)R5 ? 1 : 2);
+    const bool there = (int32_t)R0 >= (int32_t)R5 || (from_gold(SELF->character) && (int32_t)R1 >= (int32_t)R5);          /* in Gold, either's */
+    process_sleep(1, 0x0045BB60u, there ? 2 : 1);
 }
 PORT(0045bc10) {                            /* backwards, and only his own counts */
     uint32_t step = step_now();
@@ -578,7 +587,11 @@ void do_move(void) {
         if (!(R1 & lists[i].bit)) continue;
         fighter_ready();
         if (lists[i].stops) fighter_stop(AR6);
-        AR0 = *VIEW(uint32_t, lists[i].list + R4);
+        ref list = lists[i].list;
+#ifdef OMK4_APART
+        if (move & GOLDS_LISTS) list = golds_ref(i == 0 ? GOLDS_MOVES_1 : i == 1 ? GOLDS_MOVES_2 : GOLDS_MOVES_4);
+#endif
+        AR0 = *VIEW(uint32_t, list + R4);
         set_flag(ZERO, !AR0);
         if (!AR0) break;
         port_go_on(AR0);
@@ -659,3 +672,7 @@ PORT(00487e70) {                                   /* a point on a circle: at th
 }
 PORT(0048bfd0) { }
 PORT(004a2770) { }
+
+#ifdef OMK4_APART
+static void opponents_part_bleeds(void) { R0 = number(); for_opponent(0x0040A470u); and_next(); }
+#endif

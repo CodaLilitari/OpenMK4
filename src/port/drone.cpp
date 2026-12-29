@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "drone.h"
+#include "roster.h"
 
 /* ---- what he remembers: a set for each side ----------------------------------------------------------------- */
 
@@ -305,8 +306,8 @@ PORT(0043a530) { close_in_instead(); }
 void move_from_list(uint32_t list) {
     AR0 = REF(list);
     R0 = moves_like(SELF->character);
-    if (R0 < 16) {
-        AR0 = R0 + AR0;
+    if (R0 < 16 || from_gold(R0)) {
+        AR0 = by_character(list, R0);
         R4 = *VIEW(uint32_t, AR0);
         if (R4) {
             do_move();

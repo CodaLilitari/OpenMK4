@@ -32,6 +32,12 @@ typedef struct Omk4PortHost {
     void (*fails)(void *user, const char *why);                /* must not come back */
     /* One of Mortal Kombat Gold's models will be wanted: omk4_port_gold_file() has its name. False: it is not on the disc. May be NULL. */
     bool (*gold)(void *user, uint32_t file);
+    /* What kind of mesh one of them is: the first byte of its head. -1: there is none with this number. */
+    int (*gold_mesh)(void *user, uint32_t file, uint32_t mesh);
+    /* The sounds of one of that game's 25 banks will be wanted (omk4_gold_bank_read). Those from 1420 on are not in FILESYS.DAT. May be NULL. */
+    void (*gold_bank)(void *user, uint32_t bank);
+    /* One of its films, by its name on the disc (omk4_gold_film_open). 0: it is over, 1: somebody has ended it, -1: there is none. May be NULL. */
+    int (*gold_film)(void *user, const char *name, bool may_end);
 } Omk4PortHost;
 
 /* Reads the data of an MK4.EXE. False, and a reason, if it is not the one from the 1998 CD. */
@@ -43,6 +49,8 @@ void omk4_port_start(const Omk4PortHost *host);
 void omk4_port_gold(const uint8_t *program, size_t bytes);
 /* The names of the models from it, as on the disc but without .GEO or .IMG. NULL behind the last one. */
 const char *omk4_port_gold_file(uint32_t file);
+/* That game's fighters take part. When extras.roster changes, it counts from the main menu on. */
+bool omk4_port_roster(void);
 
 /* What the player sets. The game takes it over whenever the main menu comes. */
 typedef struct Omk4PortSettings {
@@ -57,10 +65,10 @@ typedef struct Omk4PortSettings {
 #define OMK4_PORT_SETTINGS_1998 {2, 2, 3, true, true, true, false}
 void omk4_port_set(const Omk4PortSettings *settings);
 
-/* The best players and what has been unlocked, to be kept until the next time. */
-enum { OMK4_PORT_KEPT_BYTES = 0x151 };
+/* The best players and what has been unlocked, to be kept until the next time. The first bytes are what the 1998 version keeps. */
+enum { OMK4_PORT_KEPT_BYTES_1998 = 0x151, OMK4_PORT_KEPT_BYTES = OMK4_PORT_KEPT_BYTES_1998 + 6 };
 void omk4_port_keep(uint8_t kept[OMK4_PORT_KEPT_BYTES]);
-void omk4_port_recall(const uint8_t kept[OMK4_PORT_KEPT_BYTES]);                      /* before the first frame */
+bool omk4_port_recall(const uint8_t *kept, size_t bytes);                             /* before the first frame. One of these two lengths */
 
 enum {                                             /* what a player can hold */
     OMK4_PORT_UP = 1, OMK4_PORT_DOWN = 2, OMK4_PORT_LEFT = 4, OMK4_PORT_RIGHT = 8, OMK4_PORT_HIGH_PUNCH = 0x10, OMK4_PORT_BLOCK = 0x20,
@@ -91,7 +99,7 @@ enum {
     OMK4_PORT_PAGE = 15, OMK4_PORT_MORE_PAGE = 0x800,                             /* 16 farther on */
     OMK4_PORT_SHADED = 0x10, OMK4_PORT_UPRIGHT = 0x20,                            /* UPRIGHT: a rectangle from the first corner to the last */
     OMK4_PORT_MIXING = 0x180, OMK4_PORT_ADDED = 0x80, OMK4_PORT_CHECKED = 0x100, OMK4_PORT_HALF = 0x180,
-    OMK4_PORT_FRONTS = 0x200, OMK4_PORT_BACKDROP = 0x400,                         /* only of pieces (below) */
+    OMK4_PORT_FRONTS = 0x200, OMK4_PORT_BACKDROP = 0x400, OMK4_PORT_IN_ORDER = 0x800,                         /* only of pieces (below) */
     OMK4_PORT_FLASHED = 0x3000                     /* so many times it gets the flash's colour (below): 0, or 0x1000 for once */
 };
 enum { OMK4_PORT_PAGES = 32, OMK4_PORT_OWN_PAGE = 15 };                                /* OWN: the program's letters and the dragon for its menus */
@@ -106,9 +114,10 @@ typedef struct Omk4PortPiece {                     /* a mesh of one of the Dream
     uint16_t file, mesh;
     uint16_t how;                                  /* OMK4_PORT_FLASHED; OMK4_PORT_SHADED: the two lamps shine on it; OMK4_PORT_FRONTS: those of
                                                       its triangles that look away from the camera are not there; OMK4_PORT_BACKDROP: it is seen
-                                                      only where nothing else is */
+                                                      only where nothing else is; OMK4_PORT_IN_ORDER: a flat picture. It hides only what is
+                                                      before it in the order of the triangles */
     uint16_t depth;                                /* as a triangle's, */
-    int32_t after;                                 /* and it follows so many of them, if it does not hide what is behind it */
+    int32_t after;                                 /* and it follows so many of them, if it is a picture or does not hide what is behind it */
     float turn[9], place[3];                       /* to how the camera sees it: x to the right, y down, z away, 256 for each of the game's units */
     float light;                                   /* 0 to 1, for all of it */
     float dark[3], lamp[2][3], lamp_colour[2][3];  /* how bright it is where no lamp shines; where the lamps are, and their light */

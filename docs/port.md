@@ -168,6 +168,17 @@ Nothing, unless somebody turns it on (Options, NEW IN OPENMK4). The comparison r
 - **[Arcade effects](arcade-effects.md)**: what the arcade machine showed and the PC version does not. Most of it hangs on a few numbers in routines that are there anyway. Steam and lanterns are processes of their own, and a process needs an address. They have free ones, `0x004CFEC0` and `0x004CFED0`, behind the original's last routine, and the comparison leaves these out. The flash is not drawn as the square it is: whatever it falls on carries a mark (`OMK4_PORT_FLASHED`), and the picture says what colour and light such things get. So they keep their places in front of and behind each other.
 - **The Skull**, the arena that 1998 left out, comes after the ten others wherever the game goes on to the next arena, and practice can choose it. It has no floor of its own. The game reads two models for an arena, but The Skull names its own twice. So the second one can be the Well's, whose ground becomes the floor. With that there are more pages of textures than the original has room for, and a fighter would lose his. The engine's build has sixteen more, which are only used when the original's fifteen are full.
 - **[The Dreamcast game's graphics](dreamcast-graphics.md)**, from the player's own disc. Where the port is about to turn a mesh into triangles, `gold.cpp` looks for its twin among Gold's models, and the engine gets that one instead. The game goes on reading its own models, and whatever it takes from them is what it was.
+- **[Gold's fighters](gold-fighters.md)**, from the same disc: their data in a place of their own in the game's memory, their moves as routines with Gold's addresses.
+
+### Where the 1998 program stops
+
+Long sessions of random keys, with a guard on all addresses that the 1998 program does not have, found places where `MK4.EXE` ends with an error or draws rubbish. The engine's build goes on there. The build for the comparison leaves them as they are.
+
+- **Randper Kombat**, the kode with which the fighters keep turning into others (`0x0048CA90`), reads one fighter after another and gives none back before the match is over. After about six of them the fifteen places for textures are taken, and the next ones wear whatever is on another's page. After about twenty the three megabytes for models are full, and the game ends with "Mem_Malloc()". The engine has room for twice as many. When that is full as well, those leave whom nobody looks like at the moment.
+- **Nobody may turn after the round is over** or in the middle of a jump: `0x0048C500` finds out and says no in `R0`. But the caller (`0x0048C560`) looks at the zero flag, which the PC version's compiler has left out there. So somebody could turn into Raiden while he was bursting. The new body was then taken apart as well, and Raiden's sparks looked for limbs that had flown off. Here nobody turns after the round or while he bursts.
+- **Raiden's sparks** (`0x00414CF0`) are parts, each with a process that moves it. When the limb goes, so does the spark, but not its process, and that goes on with a part that is somebody else's by then. Here the process ends with it.
+- **Bursting twice.** With the kode for explosions both can lose at once and burst. When the round is over the kode wants them to burst again (`0x0041A370`), but there is no head any more that could fly into the camera. Here nothing happens.
+- **Lists.** When there is no part with the number that is asked for, its address is 0, and what should hang on it is put on a list there (`0x00409970`). Here it is put on none.
 
 ## Adding routines
 
@@ -205,17 +216,17 @@ What the C++ has to respect:
 - after a process has given up the CPU, the registers that the scheduler does not keep, and the stack pointer (see above);
 - 4 of the 28 bytes of each entry in the list of what is to be drawn (`0x00F6F1E0`), 4 more if it is an upright rectangle, which has two corners and not three, and 2 of the 28 that belong to each of the 2,200 sounds (`0x00F8D9A0`). The original copies them from its stack without having set them.
 
-**The result of 29 December 2026**, with four seeds, 900 trials at a time and long sessions of random keys (`--seeds 1,2,3,4 --trials 900 --wander 20000`, eleven minutes on two cores):
+**The result of 29 December 2026**, with four seeds, 900 trials at a time and long sessions of random keys (`--seeds 1,2,3,4 --trials 900 --wander 20000`, a quarter of an hour on two cores):
 
 | Part | Compared | Differences |
 | --- | --- | ---: |
 | The two fights | all 2,950 frames, with the original's code, with the port, and with the port alone in 64 bits | 0 |
-| Call by call | 509,081 calls to 4,180 routines | 0 |
+| Call by call | 508,471 calls to 4,176 routines | 0 |
 | Moves | 2,160, a quarter of them finishing moves | 0 |
 | Call by call within moves | 53,166 calls to 43 routines, those that still had code left to see | 0 |
 | Random keys | five sessions, 100,000 frames in all | 0 |
 
-148,962 of the 152,691 instructions of the original routines ran in one of these comparisons, 97.6%. Sixty more sessions of random keys, 1.2 million frames, agreed as well.
+148,964 of the 152,691 instructions of the original routines ran in one of these comparisons, 97.6%. Twenty more sessions of random keys, 400,000 frames, agreed as well.
 
 **What no comparison has reached** has been read beside the original instead, all of it: 54 routines, and the branches in others that `unseen.txt` lists. Much of that can't happen. The PC version's compiler left the code behind tests whose answer is always the same (`0x00405420`, `0x004A1C10`). One routine ends the game (`0x004A2780`), and with two others the original itself crashes in every trial. The rest needs something that nothing has hit upon, such as a certain part of a certain model.
 
@@ -242,7 +253,7 @@ The tests that need no game are `python3 -B tools/port test` and `tests/test_por
 
 ## Next
 
-- **The [options](game-plan.md#andreis-goals)** of 28 December: The Skull, the arcade effects and the Dreamcast game's graphics are there. Its other characters come next, the last on the list. All of them are off by default, and the comparison runs without them.
+- **The [options](game-plan.md#andreis-goals)** of 28 December are there: The Skull, the arcade effects, the Dreamcast game's graphics and its other characters. OpenMKGold's own additions to the roster (Smoke, Cyber Sub-Zero and others) are left. All of them are off by default, and the comparison runs without them.
 - **Online.** Rollback needs the game's memory kept and put back several times in a frame. With the port that is one block, but a big one.
 - **GOG's `mk4.exe`**, with a table that says where each piece of its data belongs.
 - **Use it in the 1998 game on Windows.** The hook DLL ([replacements](replacements.md)) could call `port_install`. It is C and built with Microsoft's compiler, which has not seen this code yet. 16 of the hook's 66 replacements stand at addresses the port has as well.

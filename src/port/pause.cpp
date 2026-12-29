@@ -4,6 +4,7 @@
  */
 #include "game.h"
 #include "outside.h"
+#include "roster.h"
 
 enum { PAUSE = 0x004A42B0u, MOVE_LIST = 0x004A38A0u, TITLE = 0x004200B0u, BEGIN_MATCH = 0x004202C0u, GAME = 0x1000 };
 #define is_paused   GLOBAL(uint32_t, 0x00AB2214u)      /* by the window */
@@ -24,13 +25,64 @@ static int gets_lighter(void) {
     all_light = 256;
     return 1;
 }
-static uint32_t list_of(uint32_t character) { return GLOBAL(uint32_t, 0x004F13B8u + 4 * character); }
+/* A page for each character: its picture, and the model that has it. Gold's (roster.h) have both side by side. */
+static uint32_t list_of(uint32_t character) {
+#ifdef OMK4_APART
+    if (from_gold(character)) return *VIEW(ref, golds_ref(GOLDS_PAGES) + 2 * character + 1) << 2;
+#endif
+    return GLOBAL(uint32_t, 0x004F13B8u + 4 * character);
+}
+static ref model_of_list(uint32_t character) {
+#ifdef OMK4_APART
+    if (from_gold(character)) return *VIEW(ref, golds_ref(GOLDS_PAGES) + 2 * character);
+#endif
+    return REF(GLOBAL(uint32_t, 0x004D32B8u + 4 * character));
+}
+enum : uint32_t { SKULLS = 0x00506694 };           /* around the PC version's pages */
+#ifdef OMK4_APART
+/* Gold does not tell what Sektor can do, so this page is ours. */
+enum { PAGE_TEXT = 0xA000 };                       /* what menu_text() makes */
+static const char sektors_moves[][2][16] = {
+    {"SEKTOR", ""}, {"WEAPON", "B.F.HK"}, {"ROCKET", "F.F.LP"}, {"HOMING ROCKET", "F.D.B.HP"}, {"TWO ROCKETS", "B.B.F.LP"},
+    {"TELEPORT PUNCH", "F.F.LK"}, {"FATALITY", "F.F.D.F.BLK"}, {"FATALITY II", "F.F.F.B.BLK"}, {"SPIKE FATALITY", "D.F.B.LK"},
+    {"FAN FATALITY", "B.F.F.HK"}};
+enum { SEKTORS_LINES = sizeof sektors_moves / sizeof *sektors_moves };
+static void keys_up_to(uint32_t text, fixed x, fixed y) {
+    put_aside_too();
+    AR1 = REF(text);
+    R0 = PAGE_TEXT;
+    R1 = 4;
+    F3 = x;
+    F4 = y;
+    text_make_up_to();
+    if (!LEAVE) take_back_too();
+}
+static void sektors_page(void) {
+    AR1 = REF(SKULLS);
+    flat_from_mesh();
+    if (LEAVE || FLAGS & ZERO) return;
+    AR6 = AR0;
+    show_flat(drawn_fe14, AR0, 0xA2);
+    memcpy(&GLOBAL(char, GOLDS_WORDS), sektors_moves, sizeof sektors_moves);
+    for (int i = 0; i < SEKTORS_LINES && !LEAVE; i++) {
+        const uint32_t name = GOLDS_WORDS + (uint32_t)sizeof *sektors_moves * (uint32_t)i, keys = name + (uint32_t)sizeof **sektors_moves;
+        const fixed y = fixed_of(16 * i - 102);
+        if (!i) {
+            menu_centre(name, y);
+        } else {
+            menu_text(name, -138.0_f, y);
+            keys_up_to(keys, 130.0_f, y);
+        }
+    }
+}
+static void sektors_page_goes(void) { for (int i = 0; i < 2 * SEKTORS_LINES; i++) object_free_kind(PAGE_TEXT); }
+#endif
 static void list_shown(void) {
     int first = AR4 == fighter_1_process;
     F0 = first ? -140.0_f : 140.0_f;
     R1 = first ? character_1 : character_2;
     if (list_of(R1)) {
-        AR1 = REF(0x00506694u);
+        AR1 = REF(SKULLS);
         flat_from_mesh();
         if (LEAVE) return;
         AR6 = AR0;
@@ -41,6 +93,13 @@ static void list_shown(void) {
         AR5 = AR0;
         if (!(FLAGS & ZERO)) show_flat(drawn_fe14, AR0, 0xA2);
     }
+#ifdef OMK4_APART
+    else if (from_gold(R1)) {
+        AR5 = AR6 = 0;
+        sektors_page();
+        if (LEAVE) return;
+    }
+#endif
     next_frame(2);
 }
 static void list_goes(void) {
@@ -48,11 +107,14 @@ static void list_goes(void) {
     object_free(AR0);
     AR0 = AR6;
     object_free(AR0);
+#ifdef OMK4_APART
+    sektors_page_goes();
+#endif
 }
 static void lists_read(void) {
     models_go(8);
     for (int i = 0; i < 2; i++) {
-        AR0 = REF(GLOBAL(uint32_t, 0x004D32B8u + 4 * (i ? character_2 : character_1)));
+        AR0 = model_of_list(i ? character_2 : character_1);
         if (!AR0) continue;
         model_read();
         if (LEAVE) return;

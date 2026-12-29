@@ -3551,6 +3551,15 @@ static const char *k_fs_piece =
     "        FragColor = vec4(color.rgb * vColor * color.a, 0.0);\n"
     "        return;\n"
     "    }\n"
+    "    if (uMode == 5) {\n"
+    "        FragColor = vec4(0.0, 0.0, 0.0, color.r * color.a * vColor.r);\n"
+    "        return;\n"
+    "    }\n"
+    "    if (uMode >= 3) {\n"
+    "        float there = uMode == 3 ? color.a : 1.0;\n"
+    "        FragColor = vec4(color.rgb * vColor * there, there);\n"
+    "        return;\n"
+    "    }\n"
     "    float there = 1.0;\n"
     "    if (uMode == 1) {\n"
     "        if (uSmooth != 0) there = clamp((color.a - 0.5) / max(fwidth(color.a), 0.001) + 0.5, 0.0, 1.0);\n"
@@ -3768,6 +3777,12 @@ static void piece_draw(Omk4Renderer *r, const Omk4ScreenPiece *p) {
     if (p->fronts) gl->Disable(OMK4_GL_CULL_FACE);
 }
 
+/* What is drawn from now on is seen only between so many points beside the 640. */
+static void screen_seen(Omk4Renderer *r, float beside) {
+    const float pixels = screen_pixels(r);
+    const int w = (int)((640.0f + 2.0f * beside) * pixels + 0.5f), h = (int)(480.0f * pixels + 0.5f);
+    r->gl.Scissor((r->scene_fb.width - w) / 2, (r->scene_fb.height - h) / 2, w, h);
+}
 void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices, uint32_t count, const Omk4ScreenPiece *pieces,
                                uint32_t piece_count, float beside) {
     if (!r || (count && !vertices) || !screen_ready(r)) return;
@@ -3775,7 +3790,6 @@ void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices
     if (!count && !piece_count) return;
     const Omk4GL *gl = &r->gl;
     const float pixels = screen_pixels(r), wide = (float)r->scene_fb.width, high = (float)r->scene_fb.height;
-    const int seen_w = (int)((640.0f + 2.0f * beside) * pixels + 0.5f), seen_h = (int)(480.0f * pixels + 0.5f);
     const float scale[2] = {2.0f * pixels / wide, 2.0f * pixels / high};
     r->drew_screen_this_frame = true;
 
@@ -3789,7 +3803,7 @@ void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices
     gl->Disable(OMK4_GL_CULL_FACE);
     gl->Disable(OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE);
     gl->Enable(OMK4_GL_SCISSOR_TEST);
-    gl->Scissor((r->scene_fb.width - seen_w) / 2, (r->scene_fb.height - seen_h) / 2, seen_w, seen_h);
+    screen_seen(r, beside);
     gl->BlendFunc(OMK4_GL_ONE, OMK4_GL_ONE_MINUS_SRC_ALPHA);
     if (piece_count) {
         const bool samples = r->scene_msaa_fb.fbo && r->mode == OMK4_RENDER_ENHANCED;
@@ -3821,7 +3835,7 @@ void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices
     uint32_t done = 0;
     for (uint32_t i = 0; done < count || i < piece_count;) {
         uint32_t until = count;
-        while (i < piece_count && pieces[i].mode != OMK4_PIECE_ADDED) ++i;
+        while (i < piece_count && pieces[i].mode < OMK4_PIECE_ADDED) ++i;
         if (i < piece_count && pieces[i].after < count) until = pieces[i].after;
         if (until > done) {
             gl->UseProgram(r->screen_prog);
@@ -3835,8 +3849,12 @@ void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices
         }
         if (i >= piece_count) continue;
         gl->UseProgram(r->piece_prog);
-        for (; i < piece_count && (pieces[i].mode != OMK4_PIECE_ADDED || pieces[i].after <= done || done == count); ++i)
-            if (pieces[i].mode == OMK4_PIECE_ADDED) piece_draw(r, &pieces[i]);
+        for (; i < piece_count && (pieces[i].mode < OMK4_PIECE_ADDED || pieces[i].after <= done || done == count); ++i) {
+            if (pieces[i].mode < OMK4_PIECE_ADDED) continue;
+            if (pieces[i].framed) screen_seen(r, 0.0f);
+            piece_draw(r, &pieces[i]);
+            if (pieces[i].framed) screen_seen(r, beside);
+        }
     }
     gl->Disable(OMK4_GL_DEPTH_TEST);
     gl->Disable(OMK4_GL_SCISSOR_TEST);

@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "drone.h"
+#include "roster.h"
 
 /* ---- does he see it in time? ------------------------------------------------------------------------------------- */
 
@@ -286,8 +287,8 @@ static void begin_fatality(void) {
     if (R1) AR0 = FATALITY_2_FROM;
     R0 = SELF->character;
     if (R0 == GORO) R0 = CAGE;
-    if (R0 == KITANA) R0 = SONYA;
-    AR0 = AR0 + R0;
+    if (R0 == KITANA && !from_gold(R0)) R0 = SONYA;
+    AR0 = by_character(ADDRESS(AR0), R0);
     R6 = *VIEW(uint32_t, AR0);
     F0 = apart;
     if (F0 > F6) {

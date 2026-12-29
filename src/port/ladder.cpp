@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 enum {                                             /* processes */
     LADDER = 0x00461C90u, LOOKS_AT_ALL = 0x00462460u, TIME_RUNS_OUT = 0x00462650u, LAMP_BLINKS = 0x004626E0u, JOINS = 0x00462970u,
@@ -16,7 +17,7 @@ enum { STAGE = 592, HIS_FACE = 621, TOWERS_NAME = 623 };       /* kinds of objec
 enum { ALL_TOWERS = 5, ON_THE_LADDER = 9 };        /* the latter is a game_phase */
 
 #define tower_turns GLOBAL(ref, 0x0053FF34u)       /* a word for each: how many quarter turns it stands from its beginning */
-#define towers      GLOBAL(ref, 0x0053FF38u)       /* the first of them; behind the last is one with the kind 0 */
+#define their_towers GLOBAL(ref, 0x0053FF38u)      /* the first of them; behind the last is one with the kind 0 */
 #define hands_off   GLOBAL(uint32_t, 0x00535EF4u)  /* no button counts now */
 #define may_skip    GLOBAL(uint32_t, 0x005386B4u)
 #define skips       GLOBAL(uint32_t, 0x005382D0u)
@@ -31,6 +32,13 @@ struct tower {
 };
 #define TOWER(r) VIEW(struct tower, r)
 #define FACES REF(0x00540988u)                     /* a mesh for each character */
+
+#ifdef OMK4_APART
+static ref the_towers(void) { return roster_on ? golds_ref(GOLDS_TOWERS) : their_towers; }                    /* Gold's stand at the same places */
+#define towers the_towers()
+#else
+#define towers their_towers
+#endif
 
 static void says(uint32_t sound) { play_sound(GLOBAL(int16_t, sound)); }
 
@@ -109,8 +117,9 @@ static void tower_build(void) {                    /* AR2 */
         AR4 = FACES;
         for (R0 = 1; R0 <= 4; R0++) {              /* a character on each side */
             IR0 = R2 & R1;
-            if (IR0 > KITANA) return;
+            if (IR0 > KITANA && !from_gold(IR0)) return;
             R3 = VIEW(uint32_t, AR4)[IR0];
+            if (from_gold(IR0)) R3 = *VIEW(uint32_t, by_character(0x00540988u, IR0));
             AR0 = part_with(AR6, R0);
             PART(AR0)->mesh = R3;
             struct motion *motion = MOTION(PART(AR0)->motion);
@@ -343,7 +352,7 @@ static void both_climb(void) {
 PORT(00463060) { both_climb(); }
 static void face_show(void) {                      /* AR0, or zero is set */
     R0 = first_human == 1 ? character_1 : character_2;
-    AR0 = FACES + R0;
+    AR0 = by_character(0x00540988u, R0);
     AR1 = *VIEW(uint32_t, AR0);
     object_from_mesh();
     if (LEAVE) return;

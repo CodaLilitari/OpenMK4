@@ -9,6 +9,7 @@
  */
 #include "game.h"
 #include "outside.h"
+#include "roster.h"
 
 /* ---- what most of them begin with ------------------------------------------------------------------------------------ */
 
@@ -334,6 +335,11 @@ void is_hit(void) {
         port_call(0x00481350u);
         if (LEAVE) return;
     }
+#ifdef OMK4_APART
+    if (R0 == BARAKA) blades_in();                 /* and others in their hands */
+    if (R0 == KUNG_LAO) hat_again();
+    if (R0 == KUNG_LAO || R0 == KITANA || R0 == MILEENA) lets_copies_go();
+#endif
     struct process *self = SELF;
     self->spare[WAS_DOING] = self->doing;
     self->spare[3] = self->doing = self->on_landing = 0;
@@ -2594,3 +2600,127 @@ PORT(00481bd0) {
     flies_off();
 }
 
+#ifdef OMK4_APART
+/* ==== the six who are only in Gold (roster.h). The numbers are Gold's ======================================================================== */
+
+PORT(00122a80) { /* 202 */
+    frees_577();
+    hurts_less(0.4_f);
+    drop_weapon();
+    if (!LEAVE) do_script(0x004EC740u);
+}
+PORT(0012a9e0) { on_ground_then(0, golds(0x8C32B278)); }              /* 193 */
+PORT(0012aa40) { on_ground_then(0, golds(0x8C32B280)); }              /* 198 */
+PORT(0012aaa0) { script(golds(0x8C32B288)); }                            /* 203 */
+PORT(0012aac0) {
+    if (!step_now()) {
+        missile_begins();
+        go_towards(F0 = 0.02_f);
+        process_sleep(1, 0x0012AAC0u, 1);
+        return;
+    }
+    F0 = apart;
+    if (F0 > 0.8_f) {
+        process_sleep(1, 0x0012AAC0u, 1);
+        return;
+    }
+    OBJECT(AR6)->velocity.x = 0.0_f;
+    OBJECT(AR6)->velocity.z = 0.0_f;
+    process_end();
+}
+PORT(0012aba0) { /* 194 */
+    if (!step_now()) {
+        drop_weapon();
+        if (LEAVE) return;
+        animation_runs(golds_ref(0x8C558E10));
+        state_set(0x80);
+        process_start(0x0012AAC0u, 38);
+    } else {
+        opponent_doing();
+        if (R0 != 278) {
+            state_clear(0x80);
+            script(golds(0x8C32B2E8));
+            return;
+        }
+    }
+    process_sleep(1, 0x0012ABA0u, 1);
+}
+PORT(0012aca0) { /* he shivers to and fro, while he is held up there */
+    if (!step_now()) {
+        F6 = -0.02_f;
+    } else {
+        AR0 = VIEW(struct process, AR5)->opponent_process;
+        R0 = VIEW(struct process, AR0)->doing;
+        if (R0 != 279) {
+            F0 = OBJECT(AR6)->position.y;
+            if (!(F0 > -2.8_f)) {
+                process_end();
+                return;
+            }
+        }
+    }
+    OBJECT(AR6)->velocity.x = F6;
+    OBJECT(AR6)->velocity.z = F6;
+    F6 = -F6;
+    process_sleep(5, 0x0012ACA0u, 1);
+}
+#define HELD_UP 0x0012ADC0u
+PORT(0012adc0) { /* 195 */
+    switch (step_now()) {
+    case 0:
+        drop_weapon();
+        if (LEAVE) return;
+        animation_runs(golds_ref(0x8C558E58));
+        state_set(0x80);
+        process_sleep(8, HELD_UP, 1);
+        return;
+    case 1:
+        AR5 = AR7;
+        process_start(0x0012ACA0u, 38);
+        animation_runs(golds_ref(0x8C558E64));
+        leap(-0.0_f, -0.01_f, 0.0_f);
+        process_sleep(1, HELD_UP, 2);
+        return;
+    case 2:
+        opponent_doing();
+        if (R0 == 279) {
+            process_sleep(1, HELD_UP, 2);
+            return;
+        }
+        F0 = OBJECT(AR6)->position.y;
+        if (F0 > -2.8_f) {
+            process_sleep(1, HELD_UP, 2);
+            return;
+        }
+        OBJECT(AR6)->velocity.x = 0.0_f;
+        OBJECT(AR6)->velocity.z = 0.0_f;
+        leap(-0.025_f, -0.0_f, 0.0_f);
+        AR4 = 32;
+        AR5 = 0;
+        F6 = -0.02_f;
+        break;
+    }
+    OBJECT(AR6)->velocity.y = F6;                  /* up and down, and then he drops */
+    if ((int32_t)++AR5 > 3) {
+        F6 = -F6;
+        AR5 = 0;
+    }
+    if (--AR4) {
+        process_sleep(1, HELD_UP, 3);
+        return;
+    }
+    OBJECT(AR6)->velocity.y = 0.0_f;
+    OBJECT(AR6)->fall = F0 = 0.06_f;
+    show_last_picture(REF(0x004FE690u));
+    if (!LEAVE) do_script(golds(0x8C32B2A4));
+}
+PORT(0012b020) { freed(golds(0x8C32B2C0)); }                             /* 196 */
+PORT(0012b0e0) { script(golds(0x8C32B2E8)); }                            /* 199 */
+PORT(0012b100) { script(golds(0x8C32B318)); }
+PORT(0012b120) { script(golds(0x8C32B348)); }
+PORT(0012b140) { drops(golds(0x8C32B370)); }                           /* 200 */
+PORT(0012b180) { drops(golds(0x8C32B3BC)); }                           /* 201 */
+PORT(0012b1c0) { one_blow_more(); if (pushes_and_drops()) do_script(golds(0x8C32B408)); }       /* 206 */
+PORT(0012b220) { drops(golds(0x8C32B454)); }                           /* 204 */
+PORT(0012b060) { let_fall(); }
+#endif

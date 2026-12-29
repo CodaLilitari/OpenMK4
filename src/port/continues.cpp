@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 enum {                                             /* processes */
     AFTER_MATCH = 0x0042D230u, TUMBLES = 0x0042DFA0u, COMES_NEARER = 0x0042E080u, CAMERA_SHAKES = 0x0042E1C0u,
@@ -626,6 +627,18 @@ static void hits_the_ground(void) {
 }
 
 /* What comes first: who has won, and does a player have to go on? */
+/* The next man to beat. Goro would come after the last one, and stands for nobody. */
+static bool next_in_line(uint32_t &character) {
+    character++;
+#ifdef OMK4_APART
+    if (roster_on) {                               /* then Gold's six come (roster.h) */
+        if (character == GORO) character = KITANA;
+        else if (character == NOOB_SAIBOT) character = BARAKA;
+        else if (character > SEKTOR) character = GORO;
+    }
+#endif
+    return character != GORO;
+}
 static void loser_may_go_on(uint32_t winner) {
     GLOBAL(uint32_t, winner == 1 ? 0x00536028u : 0x00538694u) = R0 = 0;    /* he begins with the first of all in turn again */
     R1 = winner;
@@ -660,7 +673,7 @@ static void loser_may_go_on(uint32_t winner) {
     int first = round_winner == 1;
     (first ? health_2 : health_1) = (first ? run_meter_2 : run_meter_1) = 1.0_f;
     uint32_t &next = first ? character_2 : character_1;
-    if (++next == GORO) {
+    if (!next_in_line(next)) {
         port_go_on(ALL_BEATEN);
         return;
     }

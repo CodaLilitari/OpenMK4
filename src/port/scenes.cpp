@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "effects.h"
+#include "roster.h"
 #include "scenes.h"
 
 #define first_in_7178  GLOBAL(ref, 0x0053FDD0u)
@@ -471,7 +472,7 @@ static void body_of(ref first) {
 }
 static void body_kind(uint32_t r1) {
     if (!MATCHES) R1 = character_2;
-    int woman = R1 == SONYA || R1 == TANYA;
+    int woman = is_woman(R1);
     R0 = woman ? 0 : R1 == RAIDEN ? 2 : 1;
     set_flag(ZERO, woman);
     R1 = r1;

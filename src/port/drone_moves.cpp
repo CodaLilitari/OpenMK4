@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "drone.h"
+#include "roster.h"
 
 /* ---- lists of routines ---------------------------------------------------------------------------------------- */
 
@@ -23,8 +24,7 @@ PORT(004392b0) { one_of(c->argument[0]); }
 
 /* The one with number R0. */
 void one_by_number(uint32_t list) {
-    AR0 = REF(list);
-    AR0 = R0 + AR0;
+    AR0 = in_table(list, R0);
     AR0 = *VIEW(uint32_t, AR0);
     port_go_on(AR0);
 }

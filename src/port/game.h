@@ -133,6 +133,8 @@ void process_kill_like(uint32_t id, uint32_t mask);
 void process_find_id(uint32_t id);
 void process_look_for(uint32_t id);
 void process_kill_own(uint32_t id);                /* those that were started for the object AR6 */
+bool has_process(uint32_t id);                     /* does the object AR6 have one? */
+void spark_gone(ref part);
 void process_push(uint32_t value);                 /* on the running one's own stack */
 void registers_aside(void);                        /* the running process keeps its registers on its stack, */
 void registers_back(void);                         /* and takes them back */
@@ -410,17 +412,26 @@ static inline void parts_find_places(void) { port_call(0x004B8380u); }
 #define no_blows      GLOBAL(uint32_t, 0x0052B6A4u)    /* none lands any more */
 enum : uint32_t {                                  /* characters, as in the list of names at 004F11D8 */
     SCORPION, RAIDEN, SONYA, LIU_KANG, SUB_ZERO, FUJIN, SHINNOK, REIKO, QUAN_CHI, TANYA, REPTILE, KAI,
-    JAREK, JAX, CAGE, GORO, KITANA, NOOB_SAIBOT
+    JAREK, JAX, CAGE, GORO, KITANA, NOOB_SAIBOT,
+    BARAKA, MILEENA, CYRAX, KUNG_LAO, SEKTOR, BELOKK, GOLDS_CHARACTERS        /* these are Mortal Kombat Gold's (roster.h) */
 };
 /* Weapons are objects of the kinds from 96 on (weapons.cpp). One of these has a motor: Sonya's. The other is nobody's, and
  * lies about (guess: the rocks that some arenas have). */
 enum { WITH_MOTOR = 98, A_ROCK = 108 };
 /* Two are hidden, and have the animations and sounds of others. */
+#ifdef OMK4_APART
+extern bool roster_on;                             /* but with Mortal Kombat Gold's fighters Kitana has her own (roster.h) */
+#else
+enum { roster_on = 0 };
+#endif
 static inline uint32_t as_another(uint32_t character, uint32_t kitana, uint32_t noob_saibot) {
-    return character == KITANA ? kitana : character == NOOB_SAIBOT ? noob_saibot : character;
+    return character == KITANA && !roster_on ? kitana : character == NOOB_SAIBOT ? noob_saibot : character;
 }
 static inline uint32_t moves_like(uint32_t character) { return as_another(character, SONYA, REIKO); }
 static inline uint32_t throws_like(uint32_t character) { return as_another(character, SONYA, SUB_ZERO); }
+static inline int is_woman(uint32_t character) {
+    return character == SONYA || character == TANYA || (character == KITANA && roster_on) || character == MILEENA;
+}
 #define the_arena     GLOBAL(int32_t, 0x0053849Cu)
 #define arena_radius  GLOBAL(fixed, 0x005383ECu)
 #define kodes         GLOBAL(uint32_t, 0x00528AC0u)    /* a bit for each that two players can enter before a match */
@@ -645,6 +656,7 @@ void play_unless_moved(void);
 void play_new_from_first(void);
 void play_or_think(void);
 void play_then(uint32_t list);          /* throws.cpp */
+void throw_of_character(uint32_t list); /* throws.cpp: goes on with the routine in this list */
 void glow_while_above(void);
 void glow_until_lower(void);
 void show_first_picture(ref animation);

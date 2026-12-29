@@ -16,13 +16,13 @@ It has to be the **US version, V1.006**, the one that [OpenMKGold](https://githu
 | A fighter | 1,350 to 2,350 triangles, a texture of 256 by 256 | 11,000 to 17,300 triangles, 512 by 256 |
 | An arena | 500 to 1,400 triangles, three textures of 256 by 256 | 1,400 to 20,600 triangles, two of 512 by 512 |
 
-**What comes from Gold:** the fighters in all their costumes, the weapons, the ten arenas, and what flies about in a fight or a finishing move: fireballs, organs, limbs, Scorpion's scorpion and Liu Kang's dragon.
+**What comes from Gold:** the fighters in all their costumes, the weapons, the ten arenas, and what flies about in a fight or a finishing move: fireballs, organs, limbs, Scorpion's scorpion and Liu Kang's dragon. The fighters' stories and endings are the films from Gold's disc, too, with twice as many pictures a second.
 
 **What does not:**
 
 - Everything flat: menus, portraits, letters, life bars, fire, smoke and light.
 - **The Skull.** Gold doesn't have this arena. Its fighters and weapons are Gold's all the same.
-- What Gold has nothing for: the skulls and masks on the ground of some arenas, the spikes, and Kitana, whose model in Gold is another one.
+- What Gold has nothing for: the skulls and masks on the ground of some arenas, the spikes, and the PC version's Kitana, whose model in Gold is another one. With [Gold's fighters](gold-fighters.md) on, she is Gold's.
 
 It goes with the three looks (`F2`), with wide screens and with the [arcade effects](arcade-effects.md).
 

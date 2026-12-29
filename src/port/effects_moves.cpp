@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "effects.h"
+#include "roster.h"
 
 /* ---- acid from Reptile's mouth --------------------------------------------------------------------------------- */
 
@@ -864,6 +865,9 @@ static void light_fades(void) {
     if (!paused_by) R0 = MOTION(AR1)->shade -= 25;
 }
 PORT(00413e60) { light_fades(); }
+#ifdef OMK4_APART
+void other_light(void) { light_here(golds_ref(0x8C30B3EC), 170, 0x00413E60u); }          /* that of Kung Lao's hat (roster.h) */
+#endif
 
 /* The green one for 19 frames, a larger one. */
 PORT(00413970) {

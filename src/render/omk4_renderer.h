@@ -438,7 +438,12 @@ Omk4ScreenModel *omk4_renderer_screen_model(Omk4Renderer           *renderer,
 void omk4_renderer_screen_model_page(Omk4Renderer *renderer, Omk4ScreenModel *model, int page, uint32_t width, uint32_t height, const uint8_t *rgba);
 void omk4_renderer_screen_model_free(Omk4Renderer *renderer, Omk4ScreenModel *model);
 
-typedef enum Omk4ScreenPieceMode { OMK4_PIECE_SOLID = 0, OMK4_PIECE_CUT_OUT = 1, OMK4_PIECE_ADDED = 2 } Omk4ScreenPieceMode;
+typedef enum Omk4ScreenPieceMode {
+    OMK4_PIECE_SOLID = 0, OMK4_PIECE_CUT_OUT = 1,
+    /* These have their place among the triangles, and hide nothing by being nearer: added to what is there, flat pictures, cut out or solid,
+     * and shadows, which make it darker. */
+    OMK4_PIECE_ADDED = 2, OMK4_PIECE_PICTURE = 3, OMK4_PIECE_SOLID_PICTURE = 4, OMK4_PIECE_SHADOW = 5
+} Omk4ScreenPieceMode;
 /* A part of a model in the picture. Pieces hide one another and the triangles, and triangles hide pieces, all by how far away each
  * point is. */
 typedef struct Omk4ScreenPiece {
@@ -448,13 +453,15 @@ typedef struct Omk4ScreenPiece {
     bool     lit;
     bool     fronts;        /* without those of its triangles that look away from the camera */
     bool     backdrop;      /* it hides nothing, however near it is */
+    bool     framed;        /* a wide screen does not show more of it than the 640 */
     float    turn[9];       /* to how the camera sees it, row by row, in the vertices' `away`: 256 for each of the game's units */
     float    place[3];
     float    dark[3];       /* 0 to 1, where no lamp shines */
     float    lamp[2][3];    /* the way from there to it, 1 long */
     float    lamp_color[2][3];
     float    color[3];      /* all of it is multiplied by this */
-    uint32_t after;         /* one that is ADDED comes after so many vertices. The others come first */
+    uint32_t after;         /* one that is ADDED or a picture comes after so many vertices. The others come first */
+    uint32_t number;        /* not for the renderer: which of them it was before they were put in order */
 } Omk4ScreenPiece;
 
 /* On a wide screen there is room for so many points beside the 640, on each side. */

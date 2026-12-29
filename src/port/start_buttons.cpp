@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 /* Goes on in the routine for what the game is doing at the moment. */
 static void by_phase(uint32_t routines) {
@@ -133,11 +134,10 @@ static int on_the_ground(void) {
     return F3 == F2;
 }
 /* The condition with the number R1: carry. */
-#define CONDITIONS REF(0x004E7EA8u)
 static void condition_asked(void) {
     ref ar0 = AR0, ar3 = AR3;
     uint32_t r0 = R0;
-    AR0 = VIEW(uint32_t, CONDITIONS)[R1];
+    AR0 = *VIEW(uint32_t, in_table(0x004E7EA8u, R1));
     port_call(AR0);
     if (LEAVE) return;
     R0 = r0;
@@ -233,6 +233,6 @@ PORT(0045dd80) {
     SELF->spare[6] = AR4;
     ref lists = REF(c->argument[0]);
     AR2 = lists + 15;
-    AR0 = *VIEW(ref, lists + R3);
+    AR0 = *VIEW(ref, by_character(c->argument[0], R3));
     find_row();
 }

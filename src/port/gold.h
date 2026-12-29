@@ -20,7 +20,10 @@ enum { GOLD_AT_ONCE = 2 };                         /* some of the PC version's m
 /* What stands for a mesh of the PC version's, and how many: 0 if there is nothing on the disc for it. */
 int gold_twins(uint32_t model_record, uint32_t number, struct gold_mesh found[GOLD_AT_ONCE]);
 enum { GOLD_HIDES = -1 };                          /* or this: Gold has nothing there, and the PC version's is not to be seen either */
+int gold_only(uint32_t model_record, uint32_t number, struct gold_mesh *found);        /* a model that only Gold has (roster.h): the mesh's kind, or -1 */
+uint32_t gold_file_named(const char *name);        /* for omk4_port_gold_file(): the number of the file with this name on the disc */
 
+float gold_nearer(uint32_t file);                  /* a mesh from this file has to be so much nearer than it is: 256 for each of the game's units */
 /* An empty place for one more in this picture, or NULL. */
 Omk4PortPiece *gold_piece(struct gold_mesh mesh);
 
@@ -32,6 +35,10 @@ void gold_arena(const struct gold_place *from, float light, float wheel);       
 void gold_file_comes(uint32_t model_record);       /* the PC version has read a model */
 void gold_frame(bool drawn, bool paused);
 int32_t gold_pieces(const Omk4PortPiece **first);  /* so many are in this picture */
+int32_t gold_made_after(int32_t piece);            /* and when this one was made, there were so many triangles */
 bool host_has_gold(uint32_t file);                 /* engine.cpp */
+int host_gold_mesh(uint32_t file, uint32_t mesh);
+void roster_program(const uint8_t *program, size_t bytes);                               /* roster.cpp: there is another disc, or none */
+void roster_forget(void);                          /* and the game's memory is a new one */
 #endif
 #endif

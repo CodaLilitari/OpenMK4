@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "omk4_gold.h"
+#include "omk4_gold_film.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -71,7 +72,7 @@ static void file_make(const char *name, const void *data, size_t bytes)
 
 /* ---- models ---------------------------------------------------------------------------------------------------------------- */
 
-enum { STRIP = 5, GEO_BYTES = 32 + 3 * 32 + 3 * 32 + (STRIP + 3 + STRIP) * 32, IMG_BYTES = 32 + 32 + 2 * 8 * 4 };
+enum { STRIP = 5, GEO_BYTES = 32 + 3 * 32 + 4 * 32 + (STRIP + 3 + 4 + STRIP) * 32, IMG_BYTES = 32 + 32 + 2 * 8 * 4 };
 
 /* A strip in a zigzag. Its first triangle goes one way round, or the other. */
 static uint8_t *strip_make(uint8_t *at, uint32_t corners, uint32_t page, uint32_t round, uint32_t mode)
@@ -105,8 +106,13 @@ static void geo_make(uint8_t geo[GEO_BYTES])
     at = strip_make(at, STRIP, 0, 0, OMK4_GOLD_SOLID);
     at = strip_make(at, 3, 0, 1, OMK4_GOLD_SOLID);
     mesh += 32;
-    mesh[0] = 0x80;                                                             /* a flat picture */
-    put16(mesh + 2, 9);
+    mesh[0] = 0x80;                                                             /* a flat picture: 512 to 1, so 2 wide and 1 high, at 3, -1 */
+    put16(mesh + 4, 1024);
+    put16(mesh + 6, 512);
+    put16(mesh + 8, 1536);
+    put16(mesh + 10, (uint32_t)-512);
+    put32(mesh + 12, (uint32_t)(at - (mesh + 12)));
+    at = strip_make(at, 4, 1, 0, 4);
     mesh += 32;
     put16(mesh + 2, 1);
     put32(mesh + 4, (uint32_t)(at - (mesh + 4)));
@@ -129,11 +135,20 @@ static void test_model(void)
     geo_make(geo);
     img_make(img);
     CHECK(omk4_gold_model_parse(geo, sizeof geo, img, sizeof img, &m));
-    CHECK(m.meshes == 3 && m.corners == 13 && m.indices == 3 * (3 + 1 + 3) && m.pages == 1);
-    CHECK(m.runs == 2);                                                         /* two strips with the same page and mode are one */
+    CHECK(m.meshes == 3 && m.corners == 17 && m.indices == 3 * (3 + 1 + 2 + 3) && m.pages == 1);
+    CHECK(m.runs == 3);                                                         /* two strips with the same page and mode are one */
     CHECK(!m.mesh[0].flat && m.mesh[0].kind == 1 && m.mesh[0].runs == 1 && m.run[0].count == 3 * 4 && m.run[0].mode == OMK4_GOLD_SOLID);
-    CHECK(m.mesh[1].flat && m.mesh[1].runs == 0);
-    CHECK(m.mesh[2].first_run == 1 && m.run[1].first == 12 && m.run[1].count == 9 && m.run[1].page == 1 && m.run[1].mode == OMK4_GOLD_ADDED);
+    CHECK(m.mesh[1].flat && m.mesh[1].runs == 1 && m.run[1].first == 12 && m.run[1].count == 6 && m.run[1].page == 1 && m.run[1].mode == OMK4_GOLD_DARKENS);
+    CHECK(m.mesh[2].first_run == 2 && m.run[2].first == 18 && m.run[2].count == 9 && m.run[2].page == 1 && m.run[2].mode == OMK4_GOLD_ADDED);
+    float left = 9, right = -9, top = 9, bottom = -9;                           /* its four corners come after the 5 and 3 of the first mesh */
+    for (uint32_t i = 8; i < 12; i++) {
+        const float *at = m.corner[i].place;
+        left = at[0] < left ? at[0] : left;
+        right = at[0] > right ? at[0] : right;
+        top = at[1] < top ? at[1] : top;
+        bottom = at[1] > bottom ? at[1] : bottom;
+    }
+    CHECK(left == 3.0f && right == 5.0f && top == -1.0f && bottom == 0.0f);
     for (uint32_t i = 0; i + 2 < m.indices; i += 3) {                           /* every triangle is the same way round */
         const float *a = m.corner[m.index[i]].place, *b = m.corner[m.index[i + 1]].place, *c = m.corner[m.index[i + 2]].place;
         CHECK((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0.0f);
@@ -167,9 +182,175 @@ static void test_model(void)
     }
 }
 
+/* ---- sounds ----------------------------------------------------------------------------------------------------------------- */
+
+enum { BANK_BYTES = 4 + 2 * 44 + 4 };
+static struct { int sounds; uint32_t number[2], samples[2], rate[2]; int16_t first[2][4]; } heard;
+static void sound_met(void *user, uint32_t number, const Omk4PcmBuffer *sound)
+{
+    CHECK(user == &heard && sound->samples && sound->channels == 1);
+    if (heard.sounds < 2) {
+        heard.number[heard.sounds] = number;
+        heard.samples[heard.sounds] = sound->frame_count;
+        heard.rate[heard.sounds] = sound->sample_rate;
+        for (uint32_t i = 0; i < 4 && i < sound->frame_count; i++) heard.first[heard.sounds][i] = sound->samples[i];
+    }
+    heard.sounds++;
+}
+static void test_bank(void)
+{
+    static const uint32_t numbers[2] = {1420, 7};
+    uint8_t kat[BANK_BYTES] = {0};
+    put32(kat, 2);
+    for (uint32_t i = 0; i < 2; i++) {
+        uint8_t *entry = kat + 4 + 44 * i;
+        put32(entry + 4, 4 + 2 * 44 + 2 * i);                                   /* where, how long, how fast, and which kind */
+        put32(entry + 8, 2);
+        put32(entry + 12, i ? 11025 : 22050);
+        put32(entry + 20, 4);
+    }
+    memcpy(kat + 4 + 2 * 44, "\x00\x80\x07\x00", 4);
+    CHECK(omk4_gold_bank_parse(kat, sizeof kat, numbers, 2, sound_met, &heard) && heard.sounds == 2);
+    CHECK(heard.number[0] == 1420 && heard.number[1] == 7 && heard.samples[0] == 4 && heard.rate[0] == 22050 && heard.rate[1] == 11025);
+    static const int16_t first[4] = {15, 30, 45, 30};                           /* an eighth of 127 up, or down */
+    CHECK(!memcmp(heard.first[0], first, sizeof first));
+    CHECK(heard.first[1][0] == 127 * 15 / 8 && heard.first[1][1] == 127 * 15 / 8 + 127 * 614 / 256 / 8);                    /* the steps grow */
+    CHECK(omk4_gold_bank_parse(kat, sizeof kat, numbers, 1, sound_met, &heard) && heard.sounds == 3);                       /* one has no number */
+    for (size_t n = 0; n < sizeof kat; n++) CHECK(!omk4_gold_bank_parse(kat, n, numbers, 2, sound_met, &heard));
+    for (int i = 0; i < 20000; i++) {
+        uint8_t bad[BANK_BYTES];
+        memcpy(bad, kat, sizeof kat);
+        for (uint32_t k = dice() % 3; k < 3; k++) bad[dice() % sizeof bad] = (uint8_t)dice();
+        (void)omk4_gold_bank_parse(bad, sizeof bad, numbers, 2, sound_met, &heard);
+    }
+}
+
+/* ---- a film ------------------------------------------------------------------------------------------------------------------ */
+
+/* Two pictures. The first has lines of 16 points, each a bit brighter than the one above it, and the second is the same again. What is heard
+ * goes up on the left and down on the right for 40 samples. */
+enum { FILM_SECTORS = 4, FILM_BYTES = FILM_SECTORS * 2048 - 700, LINES = OMK4_GOLD_FILM_HEIGHT / 16, HEARD = 40 };
+struct bits { uint8_t *to; size_t at; };                                        /* counted in bits */
+static void bits_put(struct bits *b, uint32_t value, int count)
+{
+    while (count--) {
+        if (value >> count & 1) b->to[b->at / 8] |= (uint8_t)(0x80 >> (b->at & 7));
+        b->at++;
+    }
+}
+static void unit_begins(struct bits *b, uint32_t code)
+{
+    b->at = (b->at + 7) & ~(size_t)7;
+    bits_put(b, 0x100 | code, 32);
+}
+static size_t video_make(uint8_t *to)
+{
+    struct bits b = {to, 0};
+    unit_begins(&b, 0xB3);
+    bits_put(&b, OMK4_GOLD_FILM_WIDTH, 12);
+    bits_put(&b, OMK4_GOLD_FILM_HEIGHT, 12);
+    bits_put(&b, 1 << 4 | 5, 8);                                                /* 30 a second */
+    bits_put(&b, 0, 18);
+    bits_put(&b, 1, 1);
+    bits_put(&b, 0, 11 + 2);
+    for (uint32_t second = 0; second < 2; second++) {
+        unit_begins(&b, 0);
+        bits_put(&b, second, 10);
+        bits_put(&b, 1 + second, 3);
+        bits_put(&b, 0, 16);
+        if (second) bits_put(&b, 1, 4);
+        bits_put(&b, 0, 1);
+        for (uint32_t line = 0; line < LINES; line++) {
+            unit_begins(&b, 1 + line);
+            bits_put(&b, 8, 5);
+            bits_put(&b, 0, 1);
+            for (int i = 0; i < OMK4_GOLD_FILM_WIDTH / 16; i++) {
+                bits_put(&b, 1, 1);
+                if (second) {
+                    bits_put(&b, 1, 3);                                         /* as before, and it has not moved */
+                    bits_put(&b, 3, 2);
+                    continue;
+                }
+                bits_put(&b, 1, 1);
+                for (int k = 0; k < 4; k++) {
+                    if (i || k) bits_put(&b, 4, 3);                             /* no brighter than the last one, */
+                    else bits_put(&b, 14, 4), bits_put(&b, 16 + line, 5);       /* or so much brighter than 128 */
+                    bits_put(&b, 2, 2);
+                }
+                for (int k = 0; k < 2; k++) bits_put(&b, 2, 4);
+            }
+        }
+    }
+    unit_begins(&b, 0xB7);
+    return b.at / 8;
+}
+static void big32(uint8_t *p, uint32_t v)
+{
+    for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (24 - 8 * i));
+}
+static void packet_make(uint8_t *to, uint32_t channel, const uint8_t *data, size_t bytes)
+{
+    big32(to, 0x1BA);
+    big32(to + 12, 0x100 | channel);
+    to[16] = (uint8_t)((bytes + 3) >> 8);
+    to[17] = (uint8_t)(bytes + 3);
+    to[18] = to[19] = 0xFF;                                                     /* nothing, twice */
+    to[20] = 0x0F;
+    memcpy(to + 21, data, bytes);
+}
+static void film_make(uint8_t *to)
+{
+    static uint8_t video[8192];
+    uint8_t sound[20 + 2 * 36] = {0x80, 0, 0, 16, 3, 18, 4, 2};
+    big32(sound + 8, OMK4_GOLD_FILM_RATE);
+    big32(sound + 12, HEARD);
+    sound[16] = 1;
+    sound[17] = 0xF4;
+    sound[18] = 3;
+    for (uint32_t i = 0; i < 4; i++) {
+        uint8_t *block = sound + 20 + 18 * i;
+        block[1] = 100;
+        memset(block + 2, i & 1 ? 0xFF : 0x11, 16);
+    }
+    memset(video, 0, sizeof video);
+    size_t bytes = video_make(video), first = 1001;                             /* in the middle of something */
+    CHECK(bytes > first && bytes < first + 1000);
+    packet_make(to, 0xC0, sound, sizeof sound);
+    packet_make(to + 2048, 0xE0, video, first);
+    packet_make(to + 2 * 2048, 0xBE, sound, sizeof sound);                      /* something else, */
+    packet_make(to + 3 * 2048, 0xE0, video + first, bytes - first);             /* and the rest: the last sector is not full */
+}
+static void film_look(Omk4GoldDisc *d)
+{
+    static uint8_t picture[4 * OMK4_GOLD_FILM_WIDTH * OMK4_GOLD_FILM_HEIGHT];
+    int16_t sound[2 * OMK4_GOLD_FILM_SAMPLES];
+    Omk4GoldFilm *f = omk4_gold_film_open(d, "test.sfd");
+    CHECK(f != NULL);
+    if (!f) return;
+    omk4_gold_film_sound(f, sound);
+    CHECK(sound[0] == 100 && sound[1] == -100 && sound[2] > 100 && sound[3] < -100);
+    CHECK(sound[2 * (HEARD - 1)] > 0 && sound[2 * HEARD - 1] < 0 && !sound[2 * HEARD] && !sound[2 * HEARD + 1]);
+    omk4_gold_film_sound(f, sound);
+    CHECK(!sound[0] && !sound[2 * OMK4_GOLD_FILM_SAMPLES - 1]);
+    for (int n = 0; n < 2; n++) {
+        memset(picture, 0, sizeof picture);
+        CHECK(omk4_gold_film_picture(f, picture));
+        int wrong = 0;
+        for (size_t i = 0; i < sizeof picture / 4; i++) {
+            int line = (int)(i / OMK4_GOLD_FILM_WIDTH / 16), grey = (298 * (128 + 16 + line - 16) + 128) >> 8;
+            const uint8_t *p = picture + 4 * i;
+            wrong += p[0] != grey || p[1] != grey || p[2] != grey || p[3] != 255;
+        }
+        CHECK(!wrong);
+    }
+    CHECK(!omk4_gold_film_picture(f, picture));
+    omk4_gold_film_close(f);
+    CHECK(!omk4_gold_film_open(d, "long") && !omk4_gold_film_open(d, "none.sfd"));
+}
+
 /* ---- discs ------------------------------------------------------------------------------------------------------------------- */
 
-enum { SECTOR = 2048, AREA = 45000, SECTORS = 24, DIRECTORY = 18, PROGRAM = 19, GEO = 20, IMG = 21, LONG = 22, LONG_BYTES = SECTOR + 100 };
+enum { SECTOR = 2048, AREA = 45000, SECTORS = 24 + FILM_SECTORS, DIRECTORY = 18, PROGRAM = 19, GEO = 20, IMG = 21, LONG = 22, LONG_BYTES = SECTOR + 100, FILM = 24 };
 static uint8_t area[SECTORS * SECTOR];                                          /* the third track */
 static uint8_t *sector(int i) { return area + (size_t)i * SECTOR; }
 
@@ -197,10 +378,12 @@ static void area_make(void)
     entry_make(&at, "TEST.GEO;1", GEO, GEO_BYTES, 0);
     entry_make(&at, "TEST.IMG;1", IMG, IMG_BYTES, 0);
     entry_make(&at, "LONG.;1", LONG, LONG_BYTES, 0);
+    entry_make(&at, "TEST.SFD;1", FILM, FILM_BYTES, 0);
     memcpy(sector(PROGRAM), "no program.", 11);
     geo_make(sector(GEO));
     img_make(sector(IMG));
     for (int i = 0; i < LONG_BYTES; i++) sector(LONG)[i] = (uint8_t)(i * 7);
+    film_make(sector(FILM));
 }
 /* A sector as it is on the disc: 16 bytes before it, and 288 behind. */
 static void raw_make(uint8_t raw[2352], const uint8_t *data)
@@ -232,6 +415,7 @@ static void disc_look(const char *path)
     CHECK(omk4_gold_model_read(d, "TEST", &m) && m.meshes == 3 && m.pages == 1);
     omk4_gold_model_free(&m);
     CHECK(!omk4_gold_model_read(d, "TOAST", &m) && !m.mesh);
+    film_look(d);
     omk4_gold_close(d);
 }
 
@@ -250,6 +434,22 @@ static void test_gdi(void)
     const char *whole = "2\n1 0 4 2352 omk4gold1.bin 0\n\n  2 45000 4 2352 omk4gold3.bin 7056\n";
     file_make("omk4goldB.GDI", whole, strlen(whole));
     disc_look(path_of("omk4goldB.GDI"));
+    for (int i = 0; i < 300; i++) {                                             /* a damaged film ends, or shows something, but does no harm */
+        static uint8_t bad[sizeof raw];
+        static uint8_t picture[4 * OMK4_GOLD_FILM_WIDTH * OMK4_GOLD_FILM_HEIGHT];
+        int16_t sound[2 * OMK4_GOLD_FILM_SAMPLES];
+        memcpy(bad, raw, sizeof raw);
+        for (uint32_t k = dice() % 8; k < 8; k++) bad[(3 + FILM + dice() % FILM_SECTORS) * 2352 + 16 + dice() % 1100] = (uint8_t)dice();
+        file_make("omk4gold3.bin", bad, sizeof bad);
+        Omk4GoldDisc *d = omk4_gold_open_any(path_of("omk4goldB.GDI"), &why);
+        Omk4GoldFilm *f = d ? omk4_gold_film_open(d, "test.sfd") : NULL;
+        if (f) {
+            for (int n = 0; n < 4 && omk4_gold_film_picture(f, picture); n++) omk4_gold_film_sound(f, sound);
+            omk4_gold_film_close(f);
+        }
+        omk4_gold_close(d);
+    }
+    file_make("omk4gold3.bin", raw, sizeof raw);
 
     static const char *const bad[] = {
         "", "0\n", "x\n", "100\n", "2\n1 0 4 2352 omk4gold1.bin 0\n", "1\n1 45000 4 2352 omk4gold3.bin 7056\n2 60000 0 2352 a 0\n",
@@ -266,16 +466,12 @@ static void test_gdi(void)
 }
 
 /* An image that holds nothing but the third track, not compressed. What the map says nothing about is empty. */
-static void big32(uint8_t *p, uint32_t v)
-{
-    for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (24 - 8 * i));
-}
 static void test_chd(void)
 {
     enum { FRAME = 2448, TOGETHER = 8, HUNK = FRAME * TOGETHER, HEAD = 124, FRAMES = AREA + 8 + SECTORS, HUNKS = FRAMES / TOGETHER, STORED = SECTORS / TOGETHER + 1 };
     static uint8_t file[4 * HUNK + STORED * HUNK];
     static const char *const tracks[] = {"TYPE:MODE1_RAW SUBTYPE:NONE FRAMES:601 PAD:0", "TYPE:AUDIO SUBTYPE:NONE FRAMES:44399 PAD:0",
-                                         "TYPE:MODE1_RAW SUBTYPE:NONE FRAMES:24 PAD:0"};
+                                         "TYPE:MODE1_RAW SUBTYPE:NONE FRAMES:28 PAD:0"};
     memset(file, 0, sizeof file);
     memcpy(file, "MComprHD", 8);
     big32(file + 8, HEAD);
@@ -353,6 +549,7 @@ int main(void)
 {
     area_make();
     test_model();
+    test_bank();
     test_gdi();
     test_chd();
     const char *own = getenv("OPENMK4_GOLD_DISC");

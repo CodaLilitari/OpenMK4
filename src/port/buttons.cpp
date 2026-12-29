@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 /* The numbers of the buttons in the histories. */
 enum { UP = 1, DOWN, LEFT, RIGHT, HIGH_PUNCH, LOW_PUNCH, BLOCK, HIGH_KICK, LOW_KICK, RUN };
@@ -60,8 +61,20 @@ static void watch_port(ref last, ref before, ref presses, ref releases, ref port
     queue_end = AR5 = to;
 }
 PORT(0045c6b0) { watch_port(AR0, AR1, AR2, AR3, AR6); }
+/* Of the first port's buttons nobody cares when one comes up, unless Gold's Mileena may be there (roster.h): her high punch does something
+ * then. */
+static ref when_let_go(void) {
+#ifdef OMK4_APART
+    if (roster_there) {
+        static constexpr struct watched high_punches[] = {{0x10, 0x000E1740}, {0x1000, 0x000E1760}, {0, 0}};
+        memcpy(PLACE(GOLDS_BUTTONS), high_punches, sizeof high_punches);
+        return REF(GOLDS_BUTTONS);
+    }
+#endif
+    return REF(0x005408C8u);
+}
 PORT(0045c5b0) {
-    watch_port(REF(0x00538420u), REF(0x00538424u), REF(0x004E7250u), REF(0x005408C8u), REF(0x004D30A4u));
+    watch_port(REF(0x00538420u), REF(0x00538424u), REF(0x004E7250u), when_let_go(), REF(0x004D30A4u));
     watch_port(REF(0x00538428u), REF(0x0053842Cu), REF(0x004E72C8u), REF(0x004E7300u), REF(0x004D30A8u));
     watch_port(REF(0x00538430u), REF(0x00538434u), REF(0x004E7318u), REF(0x005408CCu), REF(0x004D30B0u));
 }
@@ -349,6 +362,16 @@ static void let_go_2(uint32_t list) {
 }
 PORT(0045cdb0) { let_go_1(0x005405F8u); }
 PORT(0045cdf0) { let_go_2(0x00540640u); }
+#ifdef OMK4_APART                                  /* and high punch, for those who are only in Gold (roster.h) */
+enum : uint32_t { HIGH_PUNCH_ROWS = golds(0x8C3226A0) };
+static bool may_let_go(uint32_t human, ref process) {
+    if (human && game_phase == 4 && process && from_gold(VIEW(struct process, process)->character)) return true;
+    process_end();
+    return false;
+}
+PORT(000e1740) { if (may_let_go(first_human, fighter_1_process)) let_go_1(HIGH_PUNCH_ROWS); }
+PORT(000e1760) { if (may_let_go(second_human, fighter_2_process)) let_go_2(HIGH_PUNCH_ROWS); }
+#endif
 
 /* Two more buttons on the third port: a move he can make once in two seconds, when he stands on the ground and is free
  * to. */

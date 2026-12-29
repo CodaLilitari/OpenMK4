@@ -5,6 +5,7 @@
 #include "memory.h"
 #include "gold.h"
 #include "outside.h"
+#include "roster.h"
 
 /* ---- blocks ---------------------------------------------------------------------------------------------------- */
 
@@ -16,18 +17,36 @@ struct block {                                     /* and then its data */
 enum : uint32_t { POOL = 0x007B2080, POOL_BYTES = 0x300000, POOL_END = 0x00AB2074, HEAD = 12, SIZE = 0xFFFFFF, KIND = 0x3F000000, FREE = 0x80000000 };
 #define BLOCK(address) GLOBAL(struct block, address)
 #define OUT_OF_MEMORY 0x004F2F08u                  /* a text */
+/* The 1998 version ends when its three megabytes are full. That happens if everybody keeps turning into somebody else, which is one of its
+ * kodes: no fighter's model is given back during a match. Here there is as much again behind them. And see others_leave. */
+static constexpr struct pool { uint32_t begin, end; } pools[] = {
+    {POOL, POOL_END},
+#ifdef OMK4_APART
+    {MORE_MODELS, MORE_MODELS + (POOL_END - POOL)},
+#endif
+};
 
 void memory_begin(void) {
     memset(&GLOBAL(uint8_t, POOL), 0, POOL_BYTES);
-    BLOCK(POOL).before = POOL;
-    BLOCK(POOL).size = (POOL_END - POOL) | FREE;
+    for (const struct pool &p : pools) {
+        BLOCK(p.begin).before = p.begin;
+        BLOCK(p.begin).size = (p.end - p.begin) | FREE;
+    }
 }
 PORT(004b4e80) { memory_begin(); }
 
+static bool others_leave(uint32_t but);
+
 uint32_t memory_take(uint32_t owner, uint32_t bytes, uint32_t kind) {
-    uint32_t need = (bytes + 27) & ~3u, found = 0;
-    for (uint32_t at = POOL; at < POOL_END; at += BLOCK(at).size & SIZE)               /* the last one that is large enough */
-        if (BLOCK(at).size & FREE && (BLOCK(at).size & SIZE) >= need) found = at;
+    uint32_t need = (bytes + 27) & ~3u, found = 0, end = 0;
+    do {
+        for (const struct pool &p : pools) {
+            if (found) break;
+            end = p.end;
+            for (uint32_t at = p.begin; at < p.end; at += BLOCK(at).size & SIZE)       /* the last one that is large enough */
+                if (BLOCK(at).size & FREE && (BLOCK(at).size & SIZE) >= need) found = at;
+        }
+    } while (!found && others_leave(0xFFFFFFFFu));
     if (!found) outside_fails(OUT_OF_MEMORY);
     need -= HEAD;
     uint32_t mine = found + (BLOCK(found).size & SIZE) - need;                         /* its end is taken */
@@ -39,7 +58,7 @@ uint32_t memory_take(uint32_t owner, uint32_t bytes, uint32_t kind) {
         BLOCK(found).size = (((size - need) ^ size) & SIZE) ^ size;
         BLOCK(found).size |= FREE;
         uint32_t next = mine + (BLOCK(mine).size & SIZE);
-        if (next < POOL_END) BLOCK(next).before = mine;
+        if (next < end) BLOCK(next).before = mine;
     }
     return GLOBAL(uint32_t, owner) = mine + HEAD;
 }
@@ -47,7 +66,9 @@ PORT(004b4fc0) { c->result = memory_take(c->argument[0], c->argument[1], c->argu
 
 static uint32_t together(uint32_t size, uint32_t more) { return (size & ~SIZE) | ((size + more) & SIZE); }
 void memory_give(uint32_t data) {
-    if (data < POOL || data > POOL_END) return;
+    uint32_t end = 0;
+    for (const struct pool &p : pools) if (data >= p.begin && data <= p.end) end = p.end;
+    if (!end) return;
     uint32_t mine = data - HEAD, owner = BLOCK(mine).owner;
     BLOCK(mine).size |= FREE;
     if (owner) GLOBAL(uint32_t, owner) = 0;
@@ -58,21 +79,22 @@ void memory_give(uint32_t data) {
         mine = BLOCK(mine).before;
     }
     uint32_t next = mine + (BLOCK(mine).size & SIZE);
-    if (next >= POOL_END || !(BLOCK(next).size & FREE)) return;
+    if (next >= end || !(BLOCK(next).size & FREE)) return;
     BLOCK(mine).size = together(BLOCK(mine).size, BLOCK(next).size);
     next = mine + (BLOCK(mine).size & SIZE);
-    if (next < POOL_END) BLOCK(next).before = mine;
+    if (next < end) BLOCK(next).before = mine;
 }
 PORT(004b4f10) { memory_give(c->argument[0]); }
 
-void memory_give_kind(uint32_t kind) {
-    for (uint32_t at = POOL; at < POOL_END; at += BLOCK(at).size & SIZE) {
+static void kind_give(const struct pool &p, uint32_t kind) {
+    for (uint32_t at = p.begin; at < p.end; at += BLOCK(at).size & SIZE) {
         uint32_t size = BLOCK(at).size;
         if (size & (FREE | 0x40000000) || (kind != 0xFFFFFFFFu && (size & KIND) >> 24 != kind)) continue;
         uint32_t owner = BLOCK(at).owner, data = owner ? GLOBAL(uint32_t, owner) : 0;
         memory_give(data ? data : at + HEAD);
     }
 }
+void memory_give_kind(uint32_t kind) { for (const struct pool &p : pools) kind_give(p, kind); }
 PORT(004b5090) { memory_give_kind(c->argument[0]); }
 
 /* ---- triangles that were made ready ------------------------------------------------------------------------------- */
@@ -212,6 +234,9 @@ static void slot_leave(int32_t slot) {
 static uint32_t file_for(uint32_t which) {
     const struct model_record *record = VIEW(struct model_record, AR0);
     uint32_t place = ADDRESS(AR0) + 4;
+#ifdef OMK4_APART
+    if (is_golds(ADDRESS(AR0))) gold_file_comes(ADDRESS(AR0));
+#endif
     if (record->data) return record->data;
     faces_give();
     const struct file_entry entry = GLOBAL(struct file_entry, record->files + 12 * which);
@@ -233,6 +258,7 @@ static uint32_t file_for(uint32_t which) {
         at += 8;
         GLOBAL(uint16_t, slots) = 0xFFFF;
         int32_t slot = slot_for_page();
+        if (slot < 0 && others_leave(entry.number)) slot = slot_for_page();
         if (slot >= 0) {
             page_unpack((uint32_t)slot, width, height, &GLOBAL(uint8_t, at));
             GLOBAL(uint16_t, slots) = GLOBAL(uint16_t, slots + 2) = (uint16_t)slot;
@@ -249,6 +275,9 @@ PORT(004bc810) { c->result = file_for(c->argument[0]); }
 
 static void model_leaves(ref record) {
     uint32_t data = GLOBAL(uint32_t, ADDRESS(record) + 4);
+#ifdef OMK4_APART
+    if (is_golds(ADDRESS(record))) return;
+#endif
     if (!data) return;
     uint32_t at = pages_at(data);
     for (int32_t count = GLOBAL(uint16_t, at); count > 0; count--) {
@@ -262,6 +291,28 @@ static void model_leaves(ref record) {
     slot_next = 0;
 }
 PORT(004bca10) { model_leaves(AR0); }
+
+/* Every fighter whom somebody has turned into stays in memory until the match is over, and so do his textures. When there is no room left, those
+ * leave whom nobody looks like at the moment. */
+static bool others_leave([[maybe_unused]] uint32_t but) {
+    bool left = false;
+#ifdef OMK4_APART
+    enum { FIGHTERS = 2, PARTS = 450 };
+    if (!(kodes & KODE_CHANGELINGS)) return false;
+    for (uint32_t i = 0; i < MODELS; i++) {
+        const ref record = model_here(i);
+        if (!record || record & WANTED || i == but || GLOBAL(struct file_entry, *VIEW(uint32_t, record)).group != FIGHTERS) continue;
+        bool shown = false;
+        const struct part *p = VIEW(struct part, the_parts);
+        for (int k = 0; k < PARTS && !shown; k++, p++)
+            shown = p->siblings.list != part_store && p->mesh && VIEW(uint32_t, p->mesh)[1] == ADDRESS(record);          /* drawing.cpp: struct mesh */
+        if (shown) continue;
+        model_leaves(record);
+        left = true;
+    }
+#endif
+    return left;
+}
 
 /* All that are wanted are read now. */
 PORT(004bc980) {

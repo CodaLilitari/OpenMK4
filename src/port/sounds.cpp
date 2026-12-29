@@ -4,6 +4,7 @@
  */
 #include "game.h"
 #include "outside.h"
+#include "roster.h"
 
 void play_sound(int32_t number) { outside_sound(number); }
 
@@ -24,6 +25,12 @@ void play_from_list(int list, uint32_t which) {
     static const struct { uint32_t first, count; } lists[] = {         /* SOUNDS_1 to SOUNDS_4 */
         {0x004ED998u, 51}, {0x004EDA00u, 113}, {0x004EDAE0u, 20}, {0x004EDD18u, 66}};
     R0 = which;
+#ifdef OMK4_APART
+    if (roster_there && list == SOUNDS_2 && which >= lists[list].count - 1) {
+        if (golds_sound_2(which)) play_sound((int32_t)golds_sound_2(which));
+        return;
+    }
+#endif
     if (which < lists[list].count) play_if_any(lists[list].first + 2 * which);
 }
 PORT(00489f50) { play_from_list(SOUNDS_1, R0); }
@@ -66,6 +73,13 @@ PORT(0048a380) { play_one_of(0x004ED8F0); }
  * if it begins with 0, a list of several to choose from. */
 void play_voice(void) {
     uint32_t character = SELF->character;
+#ifdef OMK4_APART
+    if (from_gold(character)) {
+        uint32_t number = golds_voice(character, R0);
+        if (number) play_sound((int32_t)number);
+        return;
+    }
+#endif
     R1 = (uint32_t)(int32_t)GLOBAL(const int8_t, 0x004EDD00 + (character == KITANA ? REPTILE : character));
     AR0 = *VIEW(ref, REF(0x00540BC0) + R0);
     R0 = *VIEW(uint32_t, AR0);
@@ -80,6 +94,7 @@ PORT(0048a040) { play_voice(); }
 /* A sound for the character of the fighter AR7, from list R0. In list 1 it is how he falls. */
 void play_by_character(void) {
     AR0 = *VIEW(ref, REF(0x00540C60) + R0);
+    if (from_gold(SELF->character)) return;        /* Gold has none for them */
     R1 = moves_like(SELF->character);
     play_if_any(ADDRESS(AR0) + 2 * R1);
 }

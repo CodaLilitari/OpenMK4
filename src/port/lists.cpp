@@ -31,7 +31,16 @@ void list_of_all(ref at, ref object, uint32_t link, uint32_t words, int32_t coun
     list->first = object;
 }
 
+/* There is no list 0. MK4.EXE stops when something is put on it, and that can happen: when somebody who is bursting turns into Raiden,
+ * whose sparks then look for limbs that have just flown off. The engine leaves the thing on no list. */
+#ifdef OMK4_APART
+static bool no_list(ref at) { return !at; }
+#else
+static bool no_list(ref) { return false; }
+#endif
+
 void list_append(ref at, ref object) {
+    if (no_list(at)) return;
     struct list *list = EDIT(struct list, at);
     R0 = list->last;
     *EDIT(struct link, object + list->link) = link{list->last, at, 0};
@@ -42,6 +51,7 @@ void list_append(ref at, ref object) {
 }
 
 void list_prepend(ref at, ref object) {
+    if (no_list(at)) return;
     struct list *list = EDIT(struct list, at);
     struct link *link = EDIT(struct link, object + list->link);
     link->list = at;

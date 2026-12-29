@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 enum { TOUR = 0x00401B70u, MAKERS = 0x00402350u, TITLE = 0x00402540u, TITLE_RISES = 0x00402B40u, EMBLEM = 0x00402C10u, WHO_FIGHTS = 0x00402DE0u,
        DEMO_FIGHT = 0x00402F60u, DEMO_ENDS = 0x00403070u, DEMO_BEGINS = 0x00403170u, DEMO_FINISH = 0x004032D0u, BEST_PLAYERS = 0x00403670u,
@@ -353,9 +354,9 @@ PORT(00404920) {
 /* They are drawn from the first twelve. The fifth try for the second one counts even if both are the same then. */
 static void two_are_drawn(void) {
     enum { DRAWN_FROM = 12 };
-    character_1 = random_below(R0 = DRAWN_FROM);
+    character_1 = any_fighter(DRAWN_FROM);
     for (int tries = 5; tries; tries--) {
-        random_below(R0 = DRAWN_FROM);
+        any_fighter(DRAWN_FROM);
         if (R0 != character_1) break;
     }
     character_2 = R0;

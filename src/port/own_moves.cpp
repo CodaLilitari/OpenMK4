@@ -4,6 +4,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
+#include "roster.h"
 #include "scenes.h"
 
 /* ---- Scorpion's fire ----------------------------------------------------------------------------------------------- */
@@ -108,7 +109,7 @@ PORT(00468af0) {
     case 1:
         AR0 = SELF->opponent_process;
         R0 = moves_like(VIEW(struct process, AR0)->character);
-        if (R0 != TANYA && R0 != SONYA) {
+        if (!is_woman(R0)) {
             opponent_doing();
             if (R0 != 0x1014) {
                 R5 = 11;
@@ -552,3 +553,152 @@ PORT(0046a2d0) {                             /* first he is carried up */
     }
     process_sleep(1, 0x0046A2D0u, 2);
 }
+
+#ifdef OMK4_APART
+/* ==== the six who are only in Gold (roster.h) ======================================================================== */
+
+PORT(00103e00) {
+    doing(278);
+    blades_out();
+    if (!LEAVE) do_script(golds(0x8C327834));
+}
+/* Every AR3 frames a sound from a list of three, and with AR1 other than 1 blood as well. */
+void tears(void) {
+    if ((int32_t)--AR4 > 0) return;
+    AR4 = AR3;
+    AR0 = SELF->local[11] + 1;
+    if ((int32_t)AR0 >= (int32_t)AR2) AR0 = 0;
+    SELF->local[11] = AR0;
+    if (AR1 == 1) {
+        R2 = GLOBAL(uint32_t, golds(0x8C32785C) + 4 * AR0);
+        play_numbered();
+        return;
+    }
+    R0 = 16;
+    uint32_t which = AR0;
+    bleed();
+    if (LEAVE) return;
+    R2 = GLOBAL(uint32_t, golds(0x8C327868) + 4 * which);
+    play_numbered();
+}
+/* He turns and turns with the blades out, for 129 frames at most: seven pictures of an animation of nineteen (0 to 18). */
+#define BLADE_SPIN 0x00103F20u
+static void next_of_spin(void) {
+    pose();
+    if (LEAVE) return;
+    R0 = (uint32_t)OBJECT(AR6)->frame + 1;
+    if ((int32_t)R0 > 18) R0 = 0;
+    OBJECT(AR6)->frame = (int32_t)R0;
+}
+static int spins_on(void) {
+    R0 = --SELF->spare[4];
+    return (int32_t)R0 >= 0;
+}
+static void spin_over(void) {
+    blades_in();
+    do_script(golds(0x8C32784C));
+}
+PORT(00103f20) {
+    uint32_t step = step_now();
+    switch (step) {
+    case 0:
+        SELF->spare[4] = 128;
+        SELF->spare[3] = 0;
+        AR4 = 1;
+        break;
+    case 1:
+        next_of_spin();
+        if (LEAVE) return;
+        R0 = 36;
+        try_blow(BLOWS_4);
+        if (LEAVE) return;
+        if (FLAGS & CARRY) {
+            if (R7 == 1) {
+                step = 2;                          /* blocked: he only turns on */
+                break;
+            }
+            AR4 = 7;
+            F6 = 0.8_f;
+            goto cuts;
+        }
+        if (!spins_on()) {
+            spin_over();
+            return;
+        }
+        step = 0;
+        break;
+    case 2:
+        next_of_spin();
+        if (LEAVE) return;
+        if (!spins_on()) {
+            spin_over();
+            return;
+        }
+        break;
+    default:
+        if (!spins_on()) {
+            spin_over();
+            return;
+        }
+    cuts:
+        AR1 = 160;
+        AR2 = 3;
+        AR3 = 5;
+        tears();
+        next_of_spin();
+        process_sleep(1, BLADE_SPIN, 3);
+        return;
+    }
+    AR1 = 1;
+    AR2 = 2;
+    AR3 = 7;
+    tears();
+    process_sleep(1, BLADE_SPIN, step ? 2 : 1);
+}
+
+PORT(00104260) { blades_out(); if (!LEAVE) do_script(golds(0x8C327874)); }
+PORT(001042a0) {
+    switch (step_now()) {
+    case 0:
+        R4 = 3;
+        R5 = 38;
+        process_call(may_hit, 0x001042A0u, 1);
+        return;
+    case 1: process_call(play_from_next, 0x001042A0u, 2); return;
+    default:
+        blades_in();
+        move_over();
+    }
+}
+#define FAN_BLOW 0x00104400u
+PORT(00104400) {
+    enum { FAN = golds_ref(0x8C57058C), FAN_ITS_SIZE = golds_ref(0x8C5713BC) };      /* the second is a guess */
+    switch (step_now()) {
+    case 0:
+        animation_waits(golds_ref(0x8C558DC8));
+        AR1 = FAN;
+        AR2 = FAN_ITS_SIZE;
+        into_right_hand();
+        play_from_list(SOUNDS_2, R0 = 29);
+        if (LEAVE) return;
+        R5 = 16;
+        process_call(play_until_fast, FAN_BLOW, 1);
+        return;
+    case 1:
+        AR1 = FAN;
+        AR2 = FAN_ITS_SIZE;
+        R4 = 3;
+        R5 = 38;
+        process_call(may_hit, FAN_BLOW, 2);
+        return;
+    case 2: process_call(play_from_next, FAN_BLOW, 3); return;
+    default:
+        lets_copies_go();
+        move_over();
+    }
+}
+PORT(00104760) {
+    if (step_now()) move_over();
+    else process_call(landing, 0x00104760u, 1);
+}
+#endif

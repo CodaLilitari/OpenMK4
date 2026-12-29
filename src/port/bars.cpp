@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 enum {                                             /* kinds of objects */
     CLOCK = 34, PLATE_1, PLATE_2, WINS_1, WINS_2, FRAME, NAME_1 = 43, NAME_2, JOIN_1 = 562, JOIN_2, ROUND_MARK = 573,
@@ -181,7 +182,7 @@ struct flat_mesh { uint32_t unknown[3]; fixed width; };
 static int name_mesh(uint32_t character) {
     AR0 = NAME_MESHES;
     IR0 = character;
-    AR1 = *VIEW(uint32_t, NAME_MESHES + character);
+    AR1 = *VIEW(uint32_t, in_table(0x00540AA0u, character));
     if (AR1 == 0xFFFFFFFFu) return 0;
     return 1;
 }
@@ -197,7 +198,7 @@ static void names_write(void) {
     uint32_t r1 = R1, ar1 = AR1, ir0 = IR0;
     AR0 = NAME_MESHES;
     IR0 = character_1;
-    int go_on = character_1 <= NOOB_SAIBOT;
+    int go_on = character_1 <= NOOB_SAIBOT || from_gold(character_1);
     if (go_on && name_mesh(character_1)) {
         object_from_mesh();
         if (LEAVE) return;

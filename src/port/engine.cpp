@@ -5,9 +5,11 @@
 #ifdef OMK4_APART
 #include "engine.h"
 #include "drawing.h"
+#include "extras.h"
 #include "gold.h"
 #include "memory.h"
 #include "outside.h"
+#include "roster.h"
 #include "settings.h"
 #include "start.h"
 #include "turns.h"
@@ -53,6 +55,7 @@ bool omk4_port_load(const uint8_t *exe, size_t bytes, const char **why) {
     *why = "This is not the MK4.EXE of the 1998 CD. OpenMK4 needs that one.";
     if (sum != 0xC7680224BADA5B30u) return false;
     memset(the_memory, 0, sizeof the_memory);
+    roster_forget();
     uint32_t sections = word_in(exe, bytes, head + SECTIONS) & 0xFFFF;
     size_t section = head + 24 + (word_in(exe, bytes, head + OPTIONAL) & 0xFFFF);
     for (; sections; sections--, section += 40) {
@@ -69,29 +72,35 @@ void omk4_port_set_word(uint32_t address, uint32_t value) { GLOBAL(uint32_t, add
 
 enum : uint32_t { CODE = 0x00401000, CODE_BYTES = 0xCF000 };
 static uint16_t entry[CODE_BYTES];                 /* 0, or 1 more than the place in `body` */
+static uint16_t golds_entry[(GOLDS_CODE_END - GOLDS_CODE) / 4];                          /* the same for routines that only Gold has (roster.h) */
 static void (*body[8192])(call *c);
+static uint16_t *entry_of(uint32_t routine) {
+    if (routine - CODE < CODE_BYTES) return &entry[routine - CODE];
+    return routine - GOLDS_CODE < GOLDS_CODE_END - GOLDS_CODE && !(routine & 3) ? &golds_entry[(routine - GOLDS_CODE) / 4] : nullptr;
+}
 static void entries_find(void) {
     uint16_t count = 0;
     for (const replacement *r = replacement::first; r; r = r->next) {
         body[count++] = r->body;
-        entry[r->address - CODE] = count;
+        *entry_of(r->address) = count;
     }
 }
 static Omk4PortHost host;
 bool host_has_gold(uint32_t file) { return host.gold && host.gold(host.user, file); }
+int host_gold_mesh(uint32_t file, uint32_t mesh) { return host.gold_mesh ? host.gold_mesh(host.user, file, mesh) : -1; }
 [[noreturn]] static void fail_with(const char *why) {
     host.fails(host.user, why);
     abort();
 }
 static void run(uint32_t routine, call *c) {
-    uint32_t at = routine - CODE;
-    if (at >= CODE_BYTES || !entry[at]) {
+    const uint16_t *its = entry_of(routine);
+    if (!its || !*its) {
         static char why[80] = "The game wants to call a routine that is not there: ";
         size_t end = strlen(why);
         for (int digit = 28; digit >= 0; digit -= 4) why[end++] = "0123456789ABCDEF"[routine >> digit & 15];
         fail_with(why);
     }
-    body[entry[at] - 1](c);
+    body[*its - 1](c);
 }
 void port_call(uint32_t routine) {
     call c = {};
@@ -166,30 +175,52 @@ void outside_sound_ends(uint32_t asked) {
 }
 void outside_voice_ends(uint32_t voice) { host.voice_ends(host.user, voice); }
 
+static void sound_is_there(int32_t number, int32_t level) {
+    uint32_t file = file_of(number);
+    int32_t loud = cut_to_whole(level * 0.7874015748031495);
+    if (!track_of(number) && file < SOUND_FILES) ours.loud[file] = (uint8_t)(1 + (loud < 0 || loud > 100 ? 100 : loud));
+}
+/* A bank of Gold's, from that number on (roster.h). */
+static void golds_sounds(uint32_t bank, uint32_t from) {
+    struct golds_sound s;
+    if (host.gold_bank) host.gold_bank(host.user, bank);
+    for (uint32_t i = 0; golds_sound_in(bank, i, &s); i++) if (s.number >= from) sound_is_there((int32_t)s.number, (int32_t)s.loud);
+}
 /* What is needed now: a bank has a number and a loudness for each of its sounds. The others can no longer be heard. */
 void outside_banks(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     enum { BANKS = 0x004F5D48, BANK_COUNT = 47, IN_A_BANK = 170 };
+    enum { FOR_SIGNING_UP = 6, FOR_CHOOSING = 30 };                                     /* with everybody's name */
     struct sound { int16_t number, loud; };
     memset(ours.loud, 0, sizeof ours.loud);
     for (uint32_t bank : {a, b, c, d}) {
+        if ((bank == FOR_CHOOSING || bank == FOR_SIGNING_UP) && roster_on) golds_sounds(GOLDS_MENU_SOUNDS, GOLDS_FIRST_SOUND);
+        if (bank != 0xFFFFFFFF && bank >= GOLDS_BANKS) golds_sounds(bank - GOLDS_BANKS + GOLDS_FIRST_CHARACTER, 0);
         if (bank >= BANK_COUNT) continue;
         const struct sound *s = &GLOBAL(struct sound, BANKS + sizeof(struct sound) * IN_A_BANK * bank);
-        for (int i = 0; i < IN_A_BANK && s[i].number != -1; i++) {
-            uint32_t file = file_of(s[i].number);
-            int32_t loud = cut_to_whole(s[i].loud * 0.7874015748031495);
-            if (!track_of(s[i].number) && file < SOUND_FILES) ours.loud[file] = (uint8_t)(1 + (loud < 0 || loud > 100 ? 100 : loud));
-        }
+        for (int i = 0; i < IN_A_BANK && s[i].number != -1; i++) sound_is_there(s[i].number, s[i].loud);
     }
 }
 
 /* ---- films ---------------------------------------------------------------------------------------------------------------------- */
 
+/* The same film on Gold's disc: 30 pictures a second and not 15, and sound from two sides. That goes for the characters' stories and their
+ * ends. The game's beginning stays what it is, for Gold's is about another game. */
+static const char *film_on_disc(uint32_t film) {
+    enum { FIRST_STORY = 3, FIRST_END = 19, BEHIND_ENDS = 34, FIRST_END_THERE = 26 };
+    if (film >= GOLDS_FILMS) return golds_film(film - GOLDS_FILMS);
+    if (!extras.gold || film < FIRST_STORY || film >= BEHIND_ENDS) return nullptr;
+    return golds_film(film < FIRST_END ? film : film - FIRST_END + FIRST_END_THERE);
+}
 int outside_film(uint32_t film, uint32_t may_end) {
-    enum { FILMS = 0x004F5850, FILM_COUNT = 39, SOMEBODY_ENDED_IT = 10 };
+    enum { FILMS = 0x004F5850, FILM_COUNT = 39, SOMEBODY_ENDED_IT = 10, THERE_IS_NONE = -1 };
     struct reel { uint32_t name, first, last, next; };                                    /* `next` goes on where this one ends */
     bool ended = false;
     host.music(host.user, 0, 0);
     host.sounds_end(host.user);
+    if (const char *name = host.gold_film ? film_on_disc(film) : nullptr) {
+        const int played = host.gold_film(host.user, name, may_end);
+        if (played != THERE_IS_NONE) ended = played, film = FILM_COUNT;
+    }
     for (int parts = 0; film < FILM_COUNT && !ended && parts < FILM_COUNT; parts++) {
         const struct reel &f = GLOBAL(struct reel, FILMS + 16 * film);
         ended = host.film(host.user, &GLOBAL(char, f.name), f.first, f.last, may_end);
@@ -267,12 +298,19 @@ void omk4_port_set(const Omk4PortSettings *s) {
     what_is_kept.set.lamps = s->lamps;
     what_is_kept.set.easy_fatalities = s->easy_fatalities;
 }
-static_assert(offsetof(struct kept, between) == OMK4_PORT_KEPT_BYTES);
+static_assert(offsetof(struct kept, between) == OMK4_PORT_KEPT_BYTES_1998);
+static_assert((int)OMK4_PORT_KEPT_BYTES_1998 + (int)GOLDS_FIGHTERS == (int)OMK4_PORT_KEPT_BYTES);
 void omk4_port_keep(uint8_t to[OMK4_PORT_KEPT_BYTES]) {
     settings_note();
-    memcpy(to, &what_is_kept, OMK4_PORT_KEPT_BYTES);
+    memcpy(to, &what_is_kept, OMK4_PORT_KEPT_BYTES_1998);
+    golds_films_keep(to + OMK4_PORT_KEPT_BYTES_1998);
 }
-void omk4_port_recall(const uint8_t from[OMK4_PORT_KEPT_BYTES]) { memcpy(&what_is_kept, from, OMK4_PORT_KEPT_BYTES); }
+bool omk4_port_recall(const uint8_t *from, size_t bytes) {
+    if (bytes != OMK4_PORT_KEPT_BYTES && bytes != OMK4_PORT_KEPT_BYTES_1998) return false;
+    memcpy(&what_is_kept, from, OMK4_PORT_KEPT_BYTES_1998);
+    if (bytes == OMK4_PORT_KEPT_BYTES) golds_films_recall(from + OMK4_PORT_KEPT_BYTES_1998);
+    return true;
+}
 
 /* The arcade's switches: a bit that is 0 for each that is pressed. */
 #define switches_moves  GLOBAL(uint32_t, 0x004D30A4u)
@@ -310,6 +348,7 @@ void omk4_port_frame(const uint16_t held[2], bool enter, bool drawn) {
 }
 void omk4_port_wants_pause(void) { GLOBAL(uint32_t, 0x0054179Cu) = 1; }
 bool omk4_port_is_paused(void) { return is_paused; }
+bool omk4_port_roster(void) { return roster_on; }
 void omk4_port_go_on(Omk4PortGoOn with) {
     is_paused = 0;
     if (with == OMK4_PORT_MOVES_LIST) GLOBAL(uint32_t, 0x00541798u) = 1;
@@ -331,10 +370,16 @@ Omk4PortPicture omk4_port_picture(void) {
     int32_t count = triangle_count;
     for (int32_t i = 0; i < count; i++) first[the_triangles[i].depth % DEPTHS]++;
     for (int depth = DEPTHS - 1; depth >= 0; depth--) first[depth] += first[depth + 1];   /* so many are at least as far away */
+    /* Of equal ones the last comes first. That goes for a piece among triangles, too. */
+    uint16_t equal[DEPTHS] = {};
     const Omk4PortPiece *piece;
     const int32_t pieces = gold_pieces(&piece);
-    for (int32_t i = 0; i < pieces; i++) const_cast<Omk4PortPiece *>(piece)[i].after = (int32_t)first[piece[i].depth % DEPTHS];
-    for (int32_t i = 0; i < count; i++) order[--first[the_triangles[i].depth % DEPTHS]] = (uint16_t)i;       /* of equal ones the last comes first */
+    for (int32_t i = pieces - 1, last = count; i >= 0; i--) {
+        while (last > gold_made_after(i)) equal[the_triangles[--last].depth % DEPTHS]++;
+        const int depth = piece[i].depth % DEPTHS;
+        const_cast<Omk4PortPiece *>(piece)[i].after = (int32_t)first[depth + 1] + equal[depth];
+    }
+    for (int32_t i = 0; i < count; i++) order[--first[the_triangles[i].depth % DEPTHS]] = (uint16_t)i;
     const uint32_t flash = GLOBAL(uint32_t, 0x004D3814u), light = GLOBAL(uint32_t, 0x004D37C8u);          /* effects_moves.cpp sets them */
     Omk4PortPicture p = {count, (const Omk4PortTriangle *)the_triangles, (const Omk4PortCorner(*)[3])fine_corners, order, {}, 0,
                          (uint16_t)(flash >> 16), (uint8_t)light, pieces, piece};

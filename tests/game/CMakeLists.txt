@@ -39,8 +39,9 @@ if(TARGET omk4_game)
 
     find_program(OMK4_XVFB_RUN xvfb-run)
     if(OMK4_XVFB_RUN AND NOT WIN32)
+        # The test opens one window after another. Without -noreset the server starts afresh when the last one closes, and may miss the next.
         add_test(NAME game_headless_smoke
-                 COMMAND ${OMK4_XVFB_RUN} -a $<TARGET_FILE:test_game_smoke>)
+                 COMMAND ${OMK4_XVFB_RUN} -a -s "-screen 0 1280x1024x24 -noreset" $<TARGET_FILE:test_game_smoke>)
     else()
         add_test(NAME game_headless_smoke COMMAND test_game_smoke)
     endif()

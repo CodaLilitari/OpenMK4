@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "effects.h"
+#include "roster.h"
 
 /* ---- models and costumes ------------------------------------------------------------------------------------- */
 
@@ -21,6 +22,7 @@ static_assert(sizeof(struct looks) == 32, "looks are eight words");
 
 /* The textures come in several colours. */
 static uint32_t colours_of(uint32_t character, uint32_t costume) {
+    if (from_gold(character)) return 0;
     return (uint32_t)GLOBAL(int8_t, 0x004D3718u + 4 * character + costume);
 }
 static uint32_t colours_for(uint32_t place) {      /* 0 and 1 are the fighters, 2 and 3 their partners */
@@ -31,6 +33,13 @@ static uint32_t colours_for(uint32_t place) {      /* 0 and 1 are the fighters, 
     case 3: return colours_of(alternate_2, costume_2);
     default: return 0;
     }
+}
+/* The first of a character's two models is the first player's and his partner's, so that the two can wear different colours. */
+static unsigned model_for([[maybe_unused]] uint32_t character, [[maybe_unused]] uint32_t place, unsigned second) {
+#ifdef OMK4_APART
+    if (from_gold(character)) return costume_now(place);
+#endif
+    return second;
 }
 static void textures_read(unsigned model) {        /* of AR0, for place R1 */
     AR0 = REF(VIEW(uint32_t, LOOKS->models[model])[1]);
@@ -51,7 +60,7 @@ void body_read(void) {
     ref ar0 = AR0;
     looks_of();
     if (R1 < 4) MODELS_OF[R1] = AR0;
-    textures_read(R1 & 1);
+    textures_read(model_for(R0, R1, R1 & 1));
     AR0 = ar0;
 }
 PORT(0048bce0) { body_read(); }
@@ -59,7 +68,7 @@ void textures_read(void) {                         /* only his textures, for cos
     uint32_t place = R1;
     ref ar0 = AR0;
     looks_of();
-    textures_read(R2 != 0);
+    textures_read(model_for(R0, R1, R2 != 0));
     AR0 = ar0;
     R1 = place;
 }
@@ -75,7 +84,7 @@ static void body_from_model(void) {
     ref looks = AR0;
     R0 = *VIEW(uint32_t, MEAT + R1);
     if (R0) AR1 = REF(0x0050F434u);
-    else R0 = R2, AR1 = LOOKS->models[R2 != 0];
+    else R0 = R2, AR1 = LOOKS->models[model_for(character, R1, R2 != 0)];
     port_call(0x0048C470u);
     if (LEAVE) return;
     if (!(FLAGS & ZERO)) {
@@ -169,6 +178,14 @@ PORT(004ac0b0) { process_of(); }
 /* May he do it now? Not in the air, not in the middle of something, and not after the round. */
 static void may_turn(void) {
     R0 = round_winner;
+#ifdef OMK4_APART
+    enum { TO_PIECES = 134 };                      /* MK4.EXE takes the new body to pieces then, looks for what has flown off, and stops */
+    if (has_process(TO_PIECES)) R0 = 1;
+    if (R0) {
+        set_flag(ZERO, !(R0 = 0));
+        return;
+    }
+#endif
     if (!round_winner) {
         he_in_air();
         if (!(FLAGS & CARRY)) TESTED = OBJECT(AR6)->state & 1;
@@ -231,6 +248,10 @@ static void turns_into(void) {
         *EDIT(uint32_t, AR5) = R0 = R4;
         R2 = *VIEW(uint32_t, AR4);
         R1 = self->local[3];
+#ifdef OMK4_APART
+        textures_read();                           /* again, if he has had to leave for somebody else (memory.cpp) */
+        R0 = R4;
+#endif
         body_from_model();
         if (LEAVE) return;
         if (FLAGS & ZERO) *EDIT(uint32_t, AR5) = R0 = self->local[2];
@@ -392,8 +413,9 @@ PORT(0048d1c0) {
 
 /* Character R0's, mirrored if R1 is set, on the side F2: a model, a mesh in front of it, and the place. */
 PORT(00491f00) {
+    const uint32_t character = R0;
     R0 = 4 * R0;
-    AR2 = REF(0x004EF300u) + R0;
+    AR2 = by_character(0x004EF300u, character) - character + R0;
     AR1 = *VIEW(ref, AR2++);
     object_from_model();
     if (LEAVE || FLAGS & ZERO) return;

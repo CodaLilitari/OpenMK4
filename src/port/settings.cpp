@@ -3,6 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
+#include "roster.h"
 #include "settings.h"
 
 #define is_read     GLOBAL(uint32_t, 0x00541EE4u)  /* it has been fetched */
@@ -42,5 +43,8 @@ void settings_take(void) {
     GLOBAL(uint32_t, 0x004F1404u) = what_is_kept.set.versus;
     GLOBAL(uint32_t, 0x00538170u) = what_is_kept.set.level;
     GLOBAL(uint32_t, 0x004F161Cu) = what_is_kept.set.continues;
+#ifdef OMK4_APART
+    roster_take();
+#endif
 }
 PORT(004aca80) { settings_take(); }

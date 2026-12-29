@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 /* ---- first or second ------------------------------------------------------------------------------------- */
 
@@ -692,7 +693,7 @@ PORT(004947f0) { own_table(R0); }
 ref own_animations(void) {
     if (SELF->weapon) return R0 = own_table(4);
     R0 = moves_like(AR7 == fighter_1_process ? character_1 : character_2);
-    AR0 = R0 + REF(0x00540FC8u);
+    AR0 = by_character(0x00540FC8u, R0);
     return R0 = *VIEW(ref, AR0);
 }
 PORT(00490fb0) { own_animations(); }
@@ -721,9 +722,9 @@ void walks(void) {
         AR3 = nearer ? VIEW(ref, R1)[5] : VIEW(ref, R1)[6];
     } else {
         if (!nearer) R1 = 16;
-        AR3 = R1 + REF(0x00540F48u);
+        const uint32_t table = 0x00540F48u + 4 * R1;
         R1 = moves_like(SELF->character);
-        AR3 += R1;
+        AR3 = by_character(table, R1);
         AR3 = *VIEW(ref, AR3);
     }
     OBJECT(AR6)->animation = AR3;
@@ -768,15 +769,23 @@ PORT(004908e0) {
 PORT(0048f6c0) { set_moves(); }
 PORT(0048f710) { no_moves(); }
 
+/* Two words for each thing that happens to fighters, one for either of them. */
+static ref when_it_was(uint32_t what) {
+#ifdef OMK4_APART
+    enum { SO_MANY = 20 };
+    if (what >= SO_MANY) return REF(GOLDS_TIMES) + 2 * (what - SO_MANY);                 /* Gold's moves have two more (roster.h) */
+#endif
+    return REF(0x0053FE68u) + 2 * what;
+}
 /* How long ago something happened to him, by number: R0. */
 uint32_t frames_since(uint32_t what) {
-    AR0 = REF(0x0053FE68u) + 2 * what + (AR6 != fighter_1);
+    AR0 = when_it_was(what) + (AR6 != fighter_1);
     R1 = *VIEW(uint32_t, AR0);
     return R0 = frames_passed - R1;
 }
 PORT(0048e440) { frames_since(R0); }
 void happens_now(uint32_t what) {
-    AR0 = REF(0x0053FE68u) + 2 * what;
+    AR0 = when_it_was(what);
     R0 = AR6 != fighter_1;
     AR0 += R0;
     *EDIT(uint32_t, AR0) = R0 = frames_passed;

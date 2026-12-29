@@ -6,7 +6,8 @@ OpenMK4 is developed by Andrei Kiralv with AI collaborators, credited by name:
   Red (Claude, by Anthropic): game plan, prior-art survey, repository setup and
   documentation; the port of the game's own code (src/port/), the lab that
   compares it with MK4.EXE (tools/port/), and its place in the engine; the
-  arcade effects, The Skull and the Dreamcast graphics as options
+  arcade effects, The Skull, the Dreamcast graphics and Gold's fighters as
+  options
   Muse Code (muse-wonder-full-1.0, by Meta): Phase 0 survey (CD and GOG
   hashes, data/known-files.json, docs/binary-notes.md, tools/mk4_inspect.py);
   Phase 1-2 M1-M3 & M5 scaffold: CD-build disassembly, symbols/mk4_cd.csv via
@@ -54,8 +55,10 @@ Research that guides this project:
   Attribution Addendum
   https://github.com/CodaLilitari/OpenMKGold
   Most of src/port/ was carried over from its port of Mortal Kombat Gold's own
-  code (Red and Coda), and the reader of disc images in src/core/omk4_gold.c
-  comes from its toolkit (katana-recomp/runtime/src/kr_disc.c).
+  code (Red and Coda), the moves of Gold's fighters included. The reader of
+  disc images in src/core/omk4_gold.c comes from its toolkit
+  (katana-recomp/runtime/src/kr_disc.c), and the decoders for Gold's films in
+  src/core/omk4_gold_film.c are Coda's (engine/movie.c).
 
 Third-party code in this repository, with its licences beside it:
 

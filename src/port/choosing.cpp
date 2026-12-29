@@ -60,18 +60,18 @@ void camera_comes(void) {
         break;
     case 2:
         F0 = camera->position.z;
-        if (F0 < -18.0_f) break;
+        if (F0 < -8.0_f - board_distance()) break;
         camera->velocity.z = F0 = 1.0_f;
         process_sleep(1, CAMERA_COMES, 3);
         return;
     default:
         F0 = camera->position.z;
-        if (F0 < -11.0_f) {
+        if (F0 < -1.0_f - board_distance()) {
             process_sleep(1, CAMERA_COMES, 3);
             return;
         }
         camera->velocity.z = 0.0_f;
-        camera->position.z = F0 = -10.0_f;
+        camera->position.z = F0 = -board_distance();
         AR1 = REF(0x0050D104u);
         if (flat_from_mesh()) {
             OBJECT(AR0)->position.x = 0.0_f;
@@ -122,8 +122,9 @@ void put_at_place(void) {
     ref ar1 = AR1, ar6 = AR6;
     object_find_kind(BOARD);
     AR6 = AR0;
-    int box = R0 > CHARACTERS;
+    int box = is_box(R0);
     if (box) R0 = R1 = R0 + 16;
+    if (is_on_wing(R0)) R0 = wing_tile(R0);
     F2 = box ? -0.2_f : 0.0_f;
     AR0 = part_with(AR6, R0);
     const struct part *there = VIEW(struct part, AR0);
@@ -142,7 +143,7 @@ void frame_of(void) {
     enum { ON_PORTRAIT = 0, ON_BOX = 4, OF_SECOND = 2 };
     ref ar0 = AR0;
     const struct chooser *his = chooser_of(R0);
-    int box = *VIEW(uint32_t, his->place) > CHARACTERS;
+    int box = is_box(*VIEW(uint32_t, his->place));
     R0 = *VIEW(uint32_t, his->is_second);
     AR1 = his->frames[(box ? ON_BOX : ON_PORTRAIT) + (R0 ? OF_SECOND : 0) + R1];
     AR0 = ar0;
@@ -211,8 +212,11 @@ void board_makes(void) {
     object_from_model();
     if (LEAVE) return;
     if (!(FLAGS & ZERO)) {
+        wings_add();
         object_number_parts(AR0);
         object_add_motions(AR0);
+        wings_ready();
+        if (LEAVE) return;
         AR1 = REF(0x00508070u);
         object_set_scripts();
         struct object *board = OBJECT(AR0);
@@ -273,6 +277,10 @@ PORT(0049f860) {                                   /* all in turn: only for two 
 
 /* R0 becomes the place next to it. 0 at the edge of the board. */
 static int above(void) {
+    if (is_on_wing(R0)) {
+        R0 = R0 == LEFT_WING || R0 == RIGHT_WING ? (uint32_t)RANDOM_ONE : R0 - 1;
+        return 1;
+    }
     if (R0 == 1 || R0 == ROW) R0 = RANDOM_ONE;
     else if (R0 >= 2 && R0 < ROW) R0 += 14;
     else if (R0 > ROW && R0 <= CHARACTERS) R0 -= ROW;
@@ -281,16 +289,39 @@ static int above(void) {
     return 1;
 }
 static int below(void) {
+    if (is_on_wing(R0)) {
+        if (R0 == RIGHT_WING - 1 || R0 == WINGS_END - 1) return 0;
+        R0++;
+        return 1;
+    }
     if (R0 == 11 || R0 >= CHARACTERS) return 0;
     R0 += R0 <= 10 ? ROW : 4;
     return 1;
 }
 static int to_the_left(void) {
+    if (is_on_wing(R0)) {
+        if (R0 < RIGHT_WING) return 0;
+        R0 = ROW * (R0 - RIGHT_WING + 1);
+        return 1;
+    }
+    if (is_on_wing(LEFT_WING) && R0 < CHARACTERS && R0 % ROW == 1) {
+        R0 = LEFT_WING + R0 / ROW;
+        return 1;
+    }
     if (R0 <= RANDOM_ONE && R0 % ROW == 1) return 0;
     R0--;
     return 1;
 }
 static int to_the_right(void) {
+    if (is_on_wing(R0)) {
+        if (R0 >= RIGHT_WING) return 0;
+        R0 = ROW * (R0 - LEFT_WING) + 1;
+        return 1;
+    }
+    if (is_on_wing(RIGHT_WING) && R0 && R0 <= CHARACTERS && R0 % ROW == 0) {
+        R0 = RIGHT_WING + R0 / ROW - 1;
+        return 1;
+    }
     if (R0 == HIDDEN_ONE || (R0 && R0 <= CHARACTERS && R0 % ROW == 0)) return 0;
     R0++;
     return 1;
@@ -487,6 +518,11 @@ static void name_is_said(void) {
         return;
     }
     somebody_speaks = 1;
+    if (is_on_wing(AR4 + 1)) {
+        play_sound((int32_t)wing_name(AR4 + 1));
+        if (!LEAVE) process_sleep(50, NAME_IS_SAID, 1);
+        return;
+    }
     AR4 = 5 * AR4;
     AR0 = AR4 + the_portraits;
     R0 = VIEW(struct portrait, AR0)->name;
@@ -504,6 +540,10 @@ PORT(004a0670) {
     else name_is_said();
 }
 static void character_at(void) {                   /* R3: who is at the place R3 */
+    if (is_on_wing(R3)) {
+        R3 = wing_character(R3);
+        return;
+    }
     R3 = 5 * R3 - 5;
     R3 = VIEW(struct portrait, R3 + the_portraits)->character;
 }
@@ -625,8 +665,11 @@ PORT(004a0db0) {                                   /* for player AR4 */
         SELF->local[0] = AR4;
         IR0 = SELF->local[0];
         for (;;) {
-            random_below(R0 = CHARACTERS);
-            R0++;
+            random_below(R0 = CHARACTERS + places_on_wings());
+            const uint32_t wing = R0 < CHARACTERS ? 0 : LEFT_WING + R0 - CHARACTERS;
+            if (places_on_wings()) SELF->local[3] = wing;
+            if (!wing) R0++;
+            else R0 = wing < RIGHT_WING ? ROW * (wing - LEFT_WING) + 1 : ROW * (wing - RIGHT_WING + 1);        /* on the way there */
             is_closed();
             if (LEAVE) return;
             if (FLAGS & CARRY) continue;
@@ -645,6 +688,11 @@ PORT(004a0db0) {                                   /* for player AR4 */
         }
     }
     R0 = VIEW(uint32_t, AR6)[(int32_t)IR1];
+    if (!R0 && places_on_wings() && SELF->local[3]) {                                   /* and one step more */
+        R0 = SELF->local[3];
+        SELF->local[3] = 0;
+        IR1--;
+    }
     if (!R0) {
         is_drawn();
         return;

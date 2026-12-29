@@ -24,6 +24,23 @@ class PortSources(unittest.TestCase):
         for address, where in ported.items():
             self.assertTrue(0x401000 <= address < 0x4CFEB4 and address % 16 == 0, f"{where}: 0x{address:08X}")
 
+    def test_golds_routines_are_only_in_the_engine(self):
+        golds = {address: where for address, where in check.routines().items() if address < 0x400000}
+        self.assertGreater(len(golds), 200)
+        for address, where in golds.items():
+            self.assertTrue(0x5D000 <= address < 0x170000 and address % 4 == 0, f"{where}: 0x{address:08X}")
+        for path in check.PORT.glob("*.cpp"):
+            only_there = []                         # for each #if around the line: is it only for the engine?
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if line.startswith("#if"):
+                    only_there.append(line.split()[:2] == ["#ifdef", "OMK4_APART"])
+                elif line.startswith("#else"):
+                    only_there[-1] = False
+                elif line.startswith("#endif"):
+                    only_there.pop()
+                elif f"{path.name}:{n}" in golds.values():
+                    self.assertTrue(any(only_there), f"{path.name}:{n}")
+
     def test_a_variable_has_one_address(self):
         addresses = collections.defaultdict(set)
         for path in [*check.PORT.glob("*.h"), *check.PORT.glob("*.cpp")]:

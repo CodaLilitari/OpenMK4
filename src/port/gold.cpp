@@ -8,8 +8,10 @@
  */
 #ifdef OMK4_APART
 #include "gold.h"
+#include "drawing.h"
 #include "extras.h"
 #include "memory.h"
+#include "roster.h"
 #include "start.h"
 #include <math.h>
 
@@ -83,9 +85,35 @@ static const struct twin {
 #undef ALL_THE_SAME
 #undef NO_MORE
 };
-enum { TWINS = sizeof twins / sizeof *twins, FILES = FIRST_TWIN + TWINS };
+/* The six who are only in Gold (roster.h). */
+static constexpr const char *roster_names[] = {
+    "KI_GEO", "KI_A_GEO", "BA_GEO", "BA_A_GEO", "MI_GEO", "MI_A_GEO", "CY_GEO", "CY_A_GEO", "KL_GEO", "KL_A_GEO", "SE_GEO", "SE_A_GEO",
+    "CY_FAT_G", "MI_FAT_G", "SE_FAT_G",
+    /* names, portraits for the ladder and for choosing, and what is between them before a match */
+    "MK4FONTN", "LADDER_G", "SELECT_G", "VS_KI_GE", "VS_BA_GE", "VS_MI_GE", "VS_CY_GE", "VS_KL_GE", "VS_SE_GE",
+    /* faces for the theatre, and pages with the moves of five of them */
+    "THEATRE_", "KI_M_GEO", "BA_M_GEO", "MI_M_GEO", "CY_M_GEO", "KL_M_GEO"};
+enum { TWINS = sizeof twins / sizeof *twins, FIRST_OF_ROSTER = FIRST_TWIN + TWINS, FILES = FIRST_OF_ROSTER + sizeof roster_names / sizeof *roster_names };
 
-const char *omk4_port_gold_file(uint32_t file) { return file < FIRST_TWIN ? own_names[file] : file < FILES ? twins[file - FIRST_TWIN].name : nullptr; }
+/* On the ladder a portrait lies on stone. The PC version puts it there by the order in which it draws. On the Dreamcast it is a little nearer,
+ * but not enough for corners that are as coarse as the PC version's. */
+enum { PORTRAITS = 16 };
+static_assert(roster_names[PORTRAITS][0] == 'L' && roster_names[PORTRAITS][7] == 'G');
+float gold_nearer(uint32_t file) { return file == (uint32_t)FIRST_OF_ROSTER + PORTRAITS ? 4 : 0; }
+
+const char *omk4_port_gold_file(uint32_t file) {
+    return file < FIRST_TWIN ? own_names[file] : file < FIRST_OF_ROSTER ? twins[file - FIRST_TWIN].name : file < FILES ? roster_names[file - FIRST_OF_ROSTER] : nullptr;
+}
+static bool same_name(const char *a, const char *b) {                                    /* up to where b ends, and there a has a point */
+    size_t n = 0;
+    while (b[n] && (a[n] & ~('a' - 'A')) == (b[n] & ~('a' - 'A'))) n++;
+    return !b[n] && a[n] == '.';
+}
+uint32_t gold_file_named(const char *name) {
+    uint32_t file = 0;
+    while (file < FILES && !same_name(name, omk4_port_gold_file(file))) file++;
+    return file;
+}
 
 static const uint8_t *program;                     /* 1ST_READ.BIN, or null */
 static size_t program_bytes;
@@ -100,6 +128,7 @@ void omk4_port_gold(const uint8_t *bytes, size_t count) {
     program = bytes;
     program_bytes = bytes ? count : 0;
     memset(there, 0, sizeof there);
+    roster_program(program, program_bytes);
 }
 
 static const struct twin *twin_of(uint32_t record) {
@@ -110,11 +139,7 @@ static const struct twin *twin_of(uint32_t record) {
     if (!twin) {
         const char *name = &GLOBAL(char, GLOBAL(struct file_entry, files + sizeof(struct file_entry) * which).name);
         twin = NO_TWIN;
-        for (uint32_t i = 0; i < TWINS; i++) {
-            size_t n = 0;
-            while (twins[i].name[n] && (name[n] & ~('a' - 'A')) == (twins[i].name[n] & ~('a' - 'A'))) n++;
-            if (!twins[i].name[n] && name[n] == '.') twin = (uint8_t)(i + 1);
-        }
+        for (uint32_t i = 0; i < TWINS; i++) if (same_name(name, twins[i].name)) twin = (uint8_t)(i + 1);
     }
     return twin == NO_TWIN ? nullptr : &twins[twin - 1];
 }
@@ -141,8 +166,18 @@ int gold_twins(uint32_t record, uint32_t number, struct gold_mesh found[GOLD_AT_
     if (one <= 0) return one;
     return run_look(t, t->more, t->more_count, number, found + 1) > 0 ? 2 : 1;
 }
+/* A model that the PC version does not have. Its record says which of Gold's files it is. */
+int gold_only(uint32_t record, uint32_t number, struct gold_mesh *found) {
+    *found = {(uint16_t)GLOBAL(struct model_record, record).files, (uint16_t)number};
+    return found->file < FILES && is_there(found->file) ? host_gold_mesh(found->file, number) : -1;
+}
 /* Reading takes a moment, so it is done when the PC version reads its own model. */
 void gold_file_comes(uint32_t record) {
+    if (is_golds(record)) {
+        const uint32_t file = GLOBAL(struct model_record, record).files;
+        if (file < FILES) is_there(file);
+        return;
+    }
     if (!extras.gold || !program) return;
     const struct twin *t = twin_of(record);
     if (!t) return;
@@ -156,8 +191,11 @@ enum { MOST_PIECES = 600 };
 static Omk4PortPiece pieces[MOST_PIECES];
 static int32_t piece_count;
 static uint32_t ticks;                             /* since the arena is there */
+static int32_t made_after[MOST_PIECES];
+int32_t gold_made_after(int32_t piece) { return made_after[piece]; }
 Omk4PortPiece *gold_piece(struct gold_mesh mesh) {
     if (piece_count >= MOST_PIECES) return nullptr;
+    made_after[piece_count] = triangle_count;
     Omk4PortPiece *p = &pieces[piece_count++];
     *p = {};
     p->file = mesh.file;

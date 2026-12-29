@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 /* ---- what they share ---------------------------------------------------------------------------------------------- */
 
@@ -1618,3 +1619,933 @@ PORT(0049a6f0) {
     R4 = frames;
     process_call(spear_flies, SPEAR, step + 1);
 }
+
+#ifdef OMK4_APART
+/* ---- those who are only in Gold (roster.h) ----------------------------------------------------------------------------- */
+
+/* Sektor's: one pulse (20024, 20025, 20026), or three (20027). They all fly straight on. */
+static void pulse_sound(void) { play_from_list(SOUNDS_2, R0 = 41); }
+PORT(0014ed00) { pulse_sound(); }
+static void pulse(fixed speed) {
+    missile_begins();
+    missile_from(golds(0x8C32FF34));
+    if (LEAVE) return;
+    at_speed(speed);
+    glow_add(0x23FB23);
+    glow_from(AR6);
+    flies(golds(0x8C32FF24));
+}
+PORT(0014f4a0) { missile_begins(); missile_from(golds(0x8C32FF34)); }
+PORT(0014f220) { pulse(0.2_f); }
+PORT(0014f2c0) { pulse(0.1_f); }
+PORT(0014f360) { pulse(0.3_f); }
+PORT(0014f4e0) { glows_and_flies(); }
+PORT(0014f400) {
+    play_from_list(SOUNDS_2, R0 = 67);
+    if (LEAVE) return;
+    orange_flash();
+    if (!LEAVE) missile_ends();
+}
+PORT(0014f460) { missile_ends(); }
+static void after_pulse(void) { move_goes_over(0x0014F140u); }
+PORT(0014f140) { after_pulse(); }
+#define PULSES 0x0014ED80u
+static void pulses(uint32_t missile) {
+    if (!step_now()) {
+        R5 = 4;
+        process_call(play_from_first_until, PULSES, 1);
+        return;
+    }
+    process_start(missile, 71);
+    doing(0x1016);
+    after_pulse();
+}
+PORT(0014ed80) { pulses(0x0014F220u); }
+PORT(0014ee80) { pulses(0x0014F2C0u); }
+PORT(0014ef80) { pulses(0x0014F2C0u); }
+static void one_pulse(void) {
+    aims();
+    pulse_sound();
+    if (LEAVE) return;
+    animation_waits(REF(0x004FE750u));
+    pulses(0x0014F220u);
+}
+PORT(0014ed20) { one_pulse(); }
+PORT(0014f080) { one_pulse(); }
+PORT(0014f0e0) { one_pulse(); }
+static void quick_pulse(void) {               /* for process_call */
+    if (step_now()) {
+        process_start(0x0014F220u, 71);
+        do_script(golds(0x8C32FF1C));
+        return;
+    }
+    pulse_sound();
+    if (LEAVE) return;
+    animation_waits(REF(0x004FE750u));
+    R5 = 4;
+    process_call(play_from_first_until, 0x0014EBE0u, 1);
+}
+PORT(0014ebe0) { quick_pulse(); }
+PORT(0014ea80) {
+    uint32_t step = step_now();
+    if (step > 1) {
+        after_shot();
+        return;
+    }
+    if (!step) aims();
+    process_call(quick_pulse, 0x0014EA80u, step + 1);
+}
+
+/* Baraka: a spark from his blades (2001b), slow or fast */
+PORT(0014a640) {
+    aims();
+    doing(791);
+    blades_out();
+    do_script(golds(0x8C32FD4C));
+}
+static void double_speed(void) { at_speed(0.4_f); }
+PORT(0014aa20) { double_speed(); }
+PORT(0014a9c0) { fifth_speed(); }
+static int spark(void (*speed)(void)) {
+    enum { SPARK = golds_ref(0x8C33AA50), IN_FRONT = golds_ref(0x8C32FD90) };
+    ref thrower = AR6;
+    object_from_script(SPARK);
+    if (LEAVE) return 0;
+    AR0 = AR6;
+    AR6 = thrower;
+    if (FLAGS & ZERO) {
+        process_end();
+        return 0;
+    }
+    AR3 = IN_FRONT;
+    set_off();
+    speed();
+    F0 = OBJECT(AR0)->angles.y = 0.0_f;
+    AR0 = AR2;
+    return 1;
+}
+PORT(0014a780) { spark(fifth_speed); }
+PORT(0014a8a0) { spark(double_speed); }
+PORT(0014a6c0) { missile_begins(); if (spark(fifth_speed)) flies(golds(0x8C32FD80)); }
+PORT(0014a720) { missile_begins(); if (spark(double_speed)) flies(golds(0x8C32FD80)); }
+PORT(0014aa80) { only_flies(); }
+static void one_of_two_sounds(uint32_t hit, uint32_t blocked) {
+    R2 = R7 == 1 ? blocked : hit;
+    play_numbered();
+}
+PORT(0014aac0) {
+    one_of_two_sounds(0x1C52, 0x1C57);
+    slow_flash();
+    if (!LEAVE) missile_ends();
+}
+PORT(0014ab20) { missile_ends(); }
+
+/* What some hold in their hands while they do it: a copy of the missile. */
+enum { IN_HAND = -30, ON_HEAD = -20, RIGHT_HAND = 10, LEFT_HAND = 9 };
+static int has_none(int32_t number) {
+    R0 = (uint32_t)number;
+    return !object_find_part(AR6, R0);
+}
+static void into_hand(uint32_t hand, int shown) {  /* the model AR1 */
+    ref ar0 = AR0, ar1 = AR1, ar2 = AR2, ar3 = AR3;
+    AR0 = part_with(AR6, R0 = hand);
+    AR2 = AR0;
+    parts_from_model();
+    if (!(FLAGS & ZERO)) {
+        PART(AR0)->number = (uint32_t)IN_HAND;
+        AR1 = AR2;
+        if (shown) {
+            list_prepend(AR1, AR0);
+        }
+    }
+    AR3 = ar3;
+    AR2 = ar2;
+    AR1 = ar1;
+    AR0 = ar0;
+}
+PORT(0014ab60) { /* (these are made, but nothing shows them) */
+    if (!has_none(IN_HAND)) return;
+    AR1 = golds_ref(0x8C570B2C);
+    AR2 = golds_ref(0x8C571500);
+    into_hand(RIGHT_HAND, 0);
+    into_hand(LEFT_HAND, 0);
+}
+PORT(0014bd40) {
+    if (!has_none(IN_HAND)) return;
+    AR1 = golds_ref(0x8C57058C);
+    AR2 = golds_ref(0x8C5713BC);
+    into_hand(RIGHT_HAND, 1);
+    into_hand(LEFT_HAND, 1);
+}
+static void holds_copy(ref model, ref poses) {
+    AR1 = model;
+    AR2 = poses;
+    if (has_none(IN_HAND)) into_hand(RIGHT_HAND, 1);
+}
+void into_right_hand(void) { if (has_none(IN_HAND)) into_hand(RIGHT_HAND, 1); }
+PORT(0014bf40) { into_right_hand(); }
+void lets_copies_go(void) {
+    for (int i = 0; i < 2; i++)
+        if (!has_none(IN_HAND)) part_free(AR0, AR6);
+}
+PORT(0014c080) { lets_copies_go(); }
+PORT(0014b0e0) { }
+PORT(0014b100) { }
+
+/* Mileena: a sai (2001c), from the air as well */
+PORT(0014ad40) {
+    aims();
+    doing(792);
+    he_in_air();
+    do_script(FLAGS & CARRY ? golds(0x8C32FD9C) : golds(0x8C32FDD4));
+}
+PORT(0014af80) { fifth_speed(); }
+enum { SHINES = 0x600 };
+static void shines(void) {                         /* the whole of it, whose first part is AR1 */
+    PART(AR1)->number = R0 = 1;
+    PART(AR1)->flags = R0 = PART(AR1)->flags | SHINES;
+}
+static int sai(void) {
+    enum { IN_FRONT = golds_ref(0x8C32FE34) };
+    ref thrower = AR6;
+    R2 = 0x1DFB;
+    play_numbered();
+    AR1 = golds_ref(0x8C570B4C);
+    object_from_model();
+    if (LEAVE) return 0;
+    AR6 = thrower;
+    if (FLAGS & ZERO) {
+        process_end();
+        return 0;
+    }
+    AR3 = IN_FRONT;
+    set_off();
+    fifth_speed();
+    F0 = OBJECT(AR0)->angles.y = 0.0_f;
+    AR1 = OBJECT(AR0)->parts;
+    shines();
+    AR0 = AR2;
+    return 1;
+}
+PORT(0014ae40) { sai(); }
+PORT(0014ade0) { missile_begins(); if (sai()) flies(golds(0x8C32FE24)); }
+PORT(0014afe0) { R0 = frames_passed; flown_if_out(); }
+PORT(0014b040) {
+    one_of_two_sounds(0x1E00, 0x1E05);
+    purple_blast();
+    missile_ends();
+}
+PORT(0014b0a0) { missile_ends(); }
+
+/* A missile from a whole model that spins: Kung Lao's hat and Kitana's fans. */
+static void looks_as_he_does(void) {               /* a quarter turn on, because it was made that way */
+    F0 = quarter_turn + VIEW(struct object, AR6)->angles.y;
+    OBJECT(AR0)->angles.y = angle_wrap_r0(F0);
+}
+static int spinning(uint32_t sound, ref model, fixed spin, uint32_t frames) {
+    R2 = sound;
+    play_numbered();
+    missile_begins();
+    AR1 = model;
+    object_from_model();
+    if (LEAVE) return 0;
+    object_show_world(AR0);
+    if (LEAVE) return 0;
+    at_his_place();
+    looks_as_he_does();
+    F0 = OBJECT(AR0)->spin.z = spin;
+    ref thrower = AR6;
+    at_speed(0.15_f);
+    ref it = AR6;
+    AR6 = thrower;
+    if (model == golds_ref(0x8C570ACC)) {
+        F0 = OBJECT(AR0)->velocity.y = -0.025_f;
+        F0 = OBJECT(AR0)->fall = 0.002_f;
+    }
+    same_side();
+    AR6 = it;
+    lives_for(frames);
+    R0 = SELF->local[EVERY_THIRD] = 1;
+    return 1;
+}
+static void sticks(uint32_t routine, uint32_t hit, uint32_t blocked, unsigned turn) {   /* in the opponent */
+    struct object *it = OBJECT(AR6);
+    switch (step_now()) {
+    case 0: {
+        if (turn == 52) F0 = it->fall = it->velocity.y = 0.0_f;
+        if (R7 == 1) {
+            R2 = blocked;
+            play_numbered();
+            leap(-0.25_f, -0.25_f, 0.0_f);
+            process_sleep(20, routine, 2);
+            return;
+        }
+        R2 = hit;
+        play_numbered();
+        ref own = AR6;
+        AR6 = SELF->opponent;
+        R0 = 5;
+        bleed();
+        if (LEAVE) return;
+        AR6 = own;
+        AR5 = SELF->opponent;
+        AR4 = 20;
+        it->velocity.x = 0.0_f;
+        it->velocity.z = 0.0_f;
+        break;
+    }
+    case 1:
+        AR4--;
+        if ((int32_t)AR4 < 0) {
+            leap(-0.25_f, -0.25_f, 0.0_f);
+            process_sleep(20, routine, 2);
+            return;
+        }
+        break;
+    default:
+        missile_ends();
+        return;
+    }
+    F0 = it->position.x = OBJECT(AR5)->position.x;
+    F0 = it->position.z = OBJECT(AR5)->position.z;
+    process_sleep(3, routine, 1);
+}
+
+/* Kung Lao: his hat (2001d). Without it he has a bare head. */
+PORT(0014b360) {
+    happens_now(18);
+    aims();
+    doing(794);
+    do_script(golds(0x8C32FE40));
+}
+void bare_head(void) {
+    enum { HEAD = 2 };
+    is_meat();
+    if (!(FLAGS & ZERO)) return;
+    test_character(SHINNOK);
+    if (FLAGS & ZERO) return;
+    test_character(QUAN_CHI);
+    if (FLAGS & ZERO) return;
+    if (!has_none(ON_HEAD)) return;
+    AR0 = part_with(AR6, R0 = HEAD);
+    AR2 = AR0;
+    own_costume();
+    if (R0 < 4) AR1 = R0 & 1 ? golds_ref(0x8C567F78) : golds_ref(0x8C567B18);
+    parts_from_model();
+    if (FLAGS & ZERO) return;
+    PART(AR0)->number = R0 = (uint32_t)ON_HEAD;
+    F0 = PART(AR0)->angles.y = 5.9_f;
+    R0 = PART(AR2)->flags |= UNSEEN;
+    AR1 = AR2;
+    list_prepend(AR1, AR0);
+}
+PORT(0014b120) { bare_head(); }
+void hat_again(void) {
+    test_character(SHINNOK);
+    if (FLAGS & ZERO) return;
+    test_character(QUAN_CHI);
+    if (FLAGS & ZERO) return;
+    AR0 = part_with(AR6, R0 = 2);
+    if (!AR0) return;
+    PART(AR0)->flags &= ~4u;
+    if (!has_none(ON_HEAD)) part_free(AR0, AR6);
+}
+PORT(0014b2a0) { hat_again(); }
+enum { HAT = golds_ref(0x8C570A8C), HAT_POSES = golds_ref(0x8C5714D0) };
+static void hat_flies(void) {
+    process_start(0x0014B8A0u, 163);
+    EDIT(struct process, AR0)->ar5 = AR6;
+}
+PORT(0014b3e0) {
+    uint32_t next = 1;
+    switch (step_now()) {
+    case 0:
+        animation_waits(golds_ref(0x8C558D8C));
+        R5 = 0;
+        break;
+    case 1:
+        if (!((int32_t)R5 > 11)) {
+            break;
+        }
+        holds_copy(HAT, HAT_POSES);
+        bare_head();
+        next = 2;
+        break;
+    case 2:
+        if (!((int32_t)R5 > 39)) {
+            next = 2;
+            break;
+        }
+        lets_copies_go();
+        hat_flies();
+        process_call(play_from_here_fast, 0x0014B3E0u, 3);
+        return;
+    default:
+        hat_again();
+        move_over();
+        return;
+    }
+    R5 += 4;
+    OBJECT(AR6)->frame = (int32_t)R5;
+    pose();
+    if (!LEAVE) process_sleep(1, 0x0014B3E0u, next);
+}
+PORT(0014b640) {
+    switch (step_now()) {
+    case 0:
+        animation_waits(golds_ref(0x8C558D8C));
+        R5 = 10;
+        process_call(play_until_fast, 0x0014B640u, 1);
+        break;
+    case 1:
+        holds_copy(HAT, HAT_POSES);
+        bare_head();
+        R5 = 40;
+        process_call(play_until_fast, 0x0014B640u, 2);
+        break;
+    case 2:
+        lets_copies_go();
+        hat_flies();
+        process_call(play_from_next, 0x0014B640u, 3);
+        break;
+    default:
+        hat_again();
+        move_over();
+    }
+}
+PORT(0014b8a0) { if (spinning(0x1D92, golds_ref(0x8C570ACC), -0.4_f, 48)) flies_low(golds(0x8C32FE58)); }
+PORT(0014ba60) {
+    other_light();
+    if (LEAVE) return;
+    falls_faster();
+    flown_if_out();
+}
+PORT(0014bb00) { sticks(0x0014BB00u, 0x1D97, 0x1D9C, 52); }
+PORT(0014bd00) { missile_ends(); }
+
+/* Kitana: a fan (2001e), from the air as well */
+PORT(0014c100) {
+    switch (step_now()) {
+    case 0:
+        happens_now(18);
+        aims();
+        doing(793);
+        R2 = 0x1D3D;
+        play_numbered();
+        he_in_air();
+        animation_waits(FLAGS & CARRY ? golds_ref(0x8C558D74) : golds_ref(0x8C558D80));
+        R5 = 10;
+        process_call(play_until_fast, 0x0014C100u, 1);
+        break;
+    case 1:
+        holds_copy(golds_ref(0x8C57058C), golds_ref(0x8C5713BC));
+        R5 = 20;
+        process_call(play_until_fast, 0x0014C100u, 2);
+        break;
+    case 2:
+        lets_copies_go();
+        process_start(0x0014C420u, 162);
+        EDIT(struct process, AR0)->ar5 = AR6;
+        process_call(play_from_here_fast, 0x0014C100u, 3);
+        break;
+    default:
+        he_in_air();
+        if (FLAGS & CARRY) lands_after();
+        else move_over();
+    }
+}
+PORT(0014c420) { if (spinning(0x1D06, golds_ref(0x8C5705AC), 0.3_f, 16)) flies(golds(0x8C32FE78)); }
+PORT(0014c5c0) {
+    R0 = --SELF->local[LEFT];
+    if ((int32_t)R0 <= 0) {
+        R2 = 0x1D06;
+        play_numbered();
+        SELF->local[LEFT] = 16;
+    }
+    flown_if_out();
+}
+PORT(0014c660) { sticks(0x0014C660u, 0x1D0B, 0x1D10, 47); }
+PORT(0014c840) { missile_ends(); }
+
+/* What comes out of the cyborgs' chests: the door opens, something flies out, and it closes. */
+void door_opens(void) { animation_waits(golds_ref(0x8C558E1C)); }
+PORT(0014c880) { door_opens(); }
+static void door_closes(void) { do_script(golds(0x8C32FE88)); }
+PORT(0014c8c0) { door_closes(); }
+static void from_chest(uint32_t what, uint32_t frames, uint32_t routine) {
+    doing(what);
+    aims();
+    door_opens();
+    R5 = frames;
+    process_call(play_until_fast, routine, 1);
+}
+static void one_out(uint32_t what, uint32_t frames, uint32_t missile, uint32_t id, uint32_t routine) {
+    switch (step_now()) {
+    case 0:
+        from_chest(what, frames, routine);
+        break;
+    case 1:
+        if (id == 164) AR5 = AR7;
+        process_start(missile, id);
+        process_sleep(10, routine, 2);
+        break;
+    default:
+        door_closes();
+    }
+}
+
+/* Sektor: a rocket (2001f), one that turns after him (20020), or two (20028) */
+#define ROCKET 0x0014CCC0u
+PORT(0014c8e0) { one_out(798, 19, ROCKET, 165, 0x0014C8E0u); }
+PORT(0014cb80) { one_out(798, 19, 0x0014CE60u, 165, 0x0014CB80u); }
+PORT(0014ca20) {
+    switch (step_now()) {
+    case 0:
+        from_chest(798, 19, 0x0014CA20u);
+        break;
+    case 1:
+        process_start(ROCKET, 165);
+        process_sleep(10, 0x0014CA20u, 2);
+        break;
+    case 2:
+        process_start(ROCKET, 165);
+        process_sleep(20, 0x0014CA20u, 3);
+        break;
+    default:
+        door_closes();
+    }
+}
+static int rocket(void) {
+    missile_begins();
+    AR1 = golds_ref(0x8C570A2C);
+    object_from_model();
+    if (LEAVE) return 0;
+    object_show_world(AR0);
+    if (LEAVE) return 0;
+    struct object *it = OBJECT(AR0);
+    const struct object *he = VIEW(struct object, AR6);
+    R0 = it->kind = MISSILE;
+    F0 = he->position.x;
+    F1 = he->position.y + -0.25_f;
+    F2 = he->position.z;
+    it->position = vector{F0, F1, F2};
+    looks_as_he_does();
+    ref thrower = AR6;
+    at_speed(0.15_f);
+    ref own = AR6;
+    AR6 = thrower;
+    same_side();
+    AR6 = own;
+    return 1;
+}
+PORT(0014ccc0) {
+    if (!rocket()) return;
+    lives_for(48);
+    R0 = SELF->local[EVERY_THIRD] = 1;
+    R2 = 0x1E78;
+    play_numbered();
+    flies(golds(0x8C32FE98));
+}
+enum { MARK = 15, CLIMB_X = 12, CLIMB_Y = 13, CLIMB_Z = 14 };              /* of the homing one's numbers */
+PORT(0014ce60) { /* a mark on the opponent shows whom it is after */
+    if (!rocket()) return;
+    R0 = SELF->local[EVERY_THIRD] = 1;
+    AR1 = golds_ref(0x8C570A0C);
+    object_from_model();
+    if (LEAVE) return;
+    object_show_world(AR0);
+    if (LEAVE) return;
+    SELF->local[MARK] = AR0;
+    AR1 = SELF->local[MARK];
+    OBJECT(AR1)->position.y = OBJECT(AR6)->position.y;
+    opponent_place();
+    OBJECT(AR1)->position.x = F0;
+    OBJECT(AR1)->position.z = F1;
+    AR1 = OBJECT(AR0)->parts;                      /* (the opponent's by now) */
+    shines();
+    R2 = 0x1E78;
+    play_numbered();
+    R2 = 0x1E96;
+    play_numbered();
+    SELF->local[LEFT] = 0;
+    for_opponent(0x004901C0u);
+    if (!LEAVE) flies_low(golds(0x8C32FEA8));
+}
+PORT(0014d0c0) {
+    if (is_out()) {
+        flown();
+        return;
+    }
+    TESTED = SELF->local[EVERY_THIRD] - 1;
+    if (third_frame()) fire_trail();
+    if (!LEAVE) R0 = --SELF->local[LEFT];
+}
+static void straight_at_him(void) {                /* F0, F1 and F2: the direction, of length 1 */
+    AR0 = SELF->opponent;
+    const struct vector *his = &VIEW(struct object, AR0)->position, *my = &VIEW(struct object, AR6)->position;
+    F0 = his->x - my->x;
+    F1 = his->y - my->y;
+    F2 = his->z - my->z;
+    AR0 = scratch_a;
+    *VECTOR(AR0) = vector{F0, F1, F2};
+    vector_normalize();
+    F0 = VECTOR(AR0)->x;
+    F1 = VECTOR(AR0)->y;
+    F2 = VECTOR(AR0)->z;
+}
+PORT(0014d1a0) { straight_at_him(); }
+static void turns_after_him(void) {
+    struct process *self = SELF;
+    struct object *it = OBJECT(AR6);
+    R6 = ++self->local[LEFT];
+    for_opponent((int32_t)R6 > 15 ? 0x00490320u : 0x004901C0u);
+    R6 = self->local[LEFT];
+    if ((int32_t)R6 > 65) {
+        F0 = 0.0_f;
+        it->velocity = vector{0, 0, 0};
+        straight_at_him();
+        F0 = F0 + (self->number[CLIMB_X] - self->number[CLIMB_X] * 0.0625_f);
+        F1 = F1 + (self->number[CLIMB_Y] - self->number[CLIMB_Y] * 0.0625_f);
+        F2 = F2 + (self->number[CLIMB_Z] - self->number[CLIMB_Z] * 0.0625_f);
+        AR0 = scratch_a;
+        *VECTOR(AR0) = vector{F0, F1, F2};
+        vector_normalize();
+        F0 = VECTOR(AR0)->x * 0.075_f;
+        F1 = VECTOR(AR0)->y * 0.075_f;
+        F2 = VECTOR(AR0)->z * 0.075_f;
+        self->number[CLIMB_X] = F0;
+        self->number[CLIMB_Y] = F1;
+        self->number[CLIMB_Z] = F2;
+        it->position.x = F0 + it->position.x;
+        it->position.y = F1 + it->position.y;
+        it->position.z = F2 + it->position.z;
+        F0 = 0.0_f;
+        it->angles = vector{0, 0, 0};
+        F2 = self->number[CLIMB_X];
+        F3 = self->number[CLIMB_Z];
+        F2 = direction_of(F2, F3);
+        cosine_of(F2);
+        F0 = self->number[CLIMB_X] * F0;
+        F3 = F0;
+        sine_of(F2);
+        F0 = self->number[CLIMB_Z] * F0;
+        F3 = F3 + F0;
+        F2 = F3;
+        F3 = self->number[CLIMB_Y];
+        F0 = direction_of(F2, F3) + HALF_TURN;
+        it->angles.z = F0;
+    } else {
+        if (R6 == 1) {
+            F0 = self->number[CLIMB_X] = 0.0_f;
+            it->velocity.x = it->velocity.x * 0.7_f;
+            it->velocity.y = it->velocity.y * 0.7_f;
+            it->velocity.z = it->velocity.z * 0.7_f;
+        }
+        F0 = self->number[CLIMB_X] - 0.0025_f;
+        self->number[CLIMB_X] = F0;
+        it->position.y = F0 + it->position.y;
+        if (R6 == 65) {
+            straight_at_him();
+            F0 = F0 * 0.075_f;
+            F1 = F1 * 0.075_f;
+            F2 = F2 * 0.075_f;
+            self->number[CLIMB_X] = F0;
+            F1 = self->number[CLIMB_Y] = 0.0_f;
+            self->number[CLIMB_Z] = F2;
+        }
+        it->angles.z = it->angles.z + 0.02_f;
+    }
+    is_out();
+    if ((int32_t)R6 > 249) flown();
+}
+PORT(0014d280) { turns_after_him(); }
+PORT(0014d600) {
+    TESTED = SELF->local[EVERY_THIRD] - 1;
+    if (third_frame()) fire_trail();
+    if (LEAVE) return;
+    AR1 = SELF->local[MARK];
+    AR0 = SELF->opponent;
+    F0 = OBJECT(AR0)->position.x;
+    F1 = OBJECT(AR0)->position.z;
+    F2 = OBJECT(AR0)->position.y;
+    OBJECT(AR1)->position.x = F0;
+    OBJECT(AR1)->position.z = F1;
+    OBJECT(AR1)->position.y = F2;
+    notes_direction();
+    turns_after_him();
+}
+static int rocket_bursts(void) {
+    one_of_two_sounds(0x1E82, 0x1E87);
+    orange_flash();
+    if (LEAVE) return 0;
+    pieces_bounce();
+    return !LEAVE;
+}
+PORT(0014d700) { if (rocket_bursts()) missile_ends(); }
+static void both_end(void) {
+    object_free_quietly(AR6);
+    AR6 = SELF->local[MARK];
+    object_free_quietly(AR6);
+    process_end();
+}
+PORT(0014d780) { if (rocket_bursts()) both_end(); }
+PORT(0014d800) { missile_ends(); }
+PORT(0014d840) { both_end(); }
+
+/* Cyrax: a net (20021) */
+enum { NET = 167, NETTED = 0x1018 };               /* its process, and what he is doing who is in it */
+PORT(0014d8c0) {
+    switch (step_now()) {
+    case 0:
+        SELF->local[LEFT] = 26;
+        from_chest(797, 19, 0x0014D8C0u);
+        return;
+    case 1:
+        doing(0x1007);
+        process_look_for(NET);
+        if (!(FLAGS & CARRY)) process_start(0x0014DA80u, NET);
+        break;
+    default:
+        R0 = --SELF->local[LEFT];
+        if ((int32_t)R0 <= 0) {
+            door_closes();
+            return;
+        }
+    }
+    pose();
+    if (!LEAVE) process_sleep(1, 0x0014D8C0u, 2);
+}
+PORT(0014da80) {
+    missile_begins();
+    missile_from(golds(0x8C32FEC8));
+    if (LEAVE) return;
+    ref it = AR0;
+    F6 = F6 * 0.125_f;
+    F7 = F7 * 0.125_f;
+    OBJECT(AR0)->velocity.x = F6;
+    OBJECT(AR0)->velocity.z = F7;
+    AR1 = OBJECT(AR0)->parts;
+    shines();
+    AR6 = it;
+    R2 = 0x1C98;
+    play_numbered();
+    flies(golds(0x8C32FEB8));
+}
+PORT(0014db60) { only_flies(); }
+static void net_over_him(void) {
+    OBJECT(AR4)->position.x = OBJECT(AR6)->position.x;
+    OBJECT(AR4)->position.z = OBJECT(AR6)->position.z;
+}
+PORT(0014dba0) { /* the net round him, as long as he hangs in it */
+    if (!step_now()) {
+        missile_from(golds(0x8C32FED8));
+        if (LEAVE) return;
+        OBJECT(AR0)->position = OBJECT(AR6)->position;
+        AR1 = OBJECT(AR0)->parts;
+        shines();
+        AR4 = AR0;
+    } else {
+        net_over_him();
+        if (VIEW(struct process, AR5)->doing != NETTED) {
+            AR6 = AR4;
+            object_free_quietly(AR6);
+            process_end();
+            return;
+        }
+    }
+    process_sleep(1, 0x0014DBA0u, 1);
+}
+#define HANGS_ON GLOBAL(int32_t, golds(0x8C32FEE8))       /* for so many frames */
+#define SLIDES   GLOBAL(fixed, golds(0x8C32FEEC))         /* and so fast at first */
+static void swings_net(int32_t *at) {   /* he struggles: the pictures 9 to 18, up and down */
+    if (*at > 18) AR4 = (uint32_t)-1;
+    if (*at <= 9) AR4 = 1;
+}
+PORT(0014dd00) { /* what happens to him: a reaction (reactions.c) */
+    uint32_t next = 1;
+    uint32_t step = step_now();
+    if (step > 2) {
+        SELF->doing = R0 = 0;
+        he_in_air();
+        if (FLAGS & CARRY) {
+            do_script(golds(0x8C32B318));
+            return;
+        }
+        face_opponent();
+        next_move();
+        return;
+    }
+    if (step == 0) {
+        HANGS_ON = 32;
+        drop_weapon();
+        if (LEAVE) return;
+        R0 = 5;
+        play_voice();
+        if (LEAVE) return;
+        doing(NETTED);
+        state_set(0x80);
+        AR5 = AR7;
+        process_start(0x0014DBA0u, NET);
+        animation_waits(REF(0x004FE5F4u));
+        AR5 = SELF->opponent;
+        F0 = OBJECT(AR5)->position.x;
+        F1 = OBJECT(AR5)->position.z;
+        F2 = OBJECT(AR6)->position.x - F0;
+        F3 = OBJECT(AR6)->position.z - F1;
+        F0 = direction_of(F2, F3);
+        F7 = F0;
+        F6 = 0.5_f;
+        HANGS_ON = 8;
+        go_towards(F0 = -0.1_f);
+        SLIDES = F0;
+        HANGS_ON = 32;
+        AR4 = 1;
+    }
+    if (step == 0 || (step == 1 && !(1.0_f > apart))) {
+        SLIDES = SLIDES + 0.01_f;
+        go_towards(F0 = SLIDES);
+        pose();
+        if (LEAVE) return;
+        int32_t at = OBJECT(AR6)->frame + (int32_t)AR4;
+        R0 = (uint32_t)at;
+        swings_net(&at);
+        state_set(8);
+        OBJECT(AR6)->frame = at;
+        process_sleep(1, 0x0014DD00u, next);
+        return;
+    }
+    if (step == 1) {
+        fighter_stop(AR6);
+    } else {
+        state_set(8);
+        if (--HANGS_ON <= 0) {
+            state_clear(0x80);
+            process_sleep(1, 0x0014DD00u, 3);
+            return;
+        }
+    }
+    pose();
+    if (LEAVE) return;
+    int32_t at = OBJECT(AR6)->frame + (int32_t)AR4;
+    R0 = (uint32_t)at;
+    swings_net(&at);
+    OBJECT(AR6)->frame = at;
+    process_sleep(1, 0x0014DD00u, 2);
+}
+PORT(0014e0e0) {
+    R0 = 1;
+    if (R7 == 1) {
+        R2 = 0x1CCA;
+        play_numbered();
+    }
+    object_free_quietly(AR6);
+    process_end();
+}
+PORT(0014e140) { missile_ends(); }
+
+/* His bombs roll near (20022) or far (20023), and go off after a while. There are never more than two. */
+#define BOMBS GLOBAL(int32_t, golds(0x8C32FF18))
+PORT(0014e8e0) { one_out(795, 12, 0x0014E180u, 164, 0x0014E8E0u); }
+PORT(0014e720) { one_out(796, 12, 0x0014E180u, 164, 0x0014E720u); }
+#define BOMB 0x0014E180u
+enum { WHOSE = 11, BOUNCES = 12, NOISES = 13, WHICH = 14 };
+static void bomb(void) {
+    enum { FAR = 796, NEAR_BOUNCES = golds_ref(0x8C32FF04), FAR_BOUNCES = golds_ref(0x8C32FEF0), TICKS = 24 };
+    struct process *self = SELF;
+    switch (step_now()) {
+    case 0: {
+        process_look_for(NET);
+        if (FLAGS & CARRY || BOMBS > 1) {
+            process_end();
+            return;
+        }
+        missile_begins();
+        R5 = VIEW(struct process, AR5)->doing;
+        self->local[BOUNCES] = R5 == FAR ? FAR_BOUNCES : NEAR_BOUNCES;
+        self->local[WHOSE] = AR6;
+        self->local[WHICH] = R5;
+        AR1 = golds_ref(0x8C570A4C);
+        port_call(0x00407030u);
+        if (LEAVE) return;
+        BOMBS++;
+        object_show_world(AR0);
+        if (LEAVE) return;
+        at_his_place();
+        AR6 = AR0;
+        process_sleep(10, BOMB, 1);
+        return;
+    }
+    case 1:
+        F0 = 0.0_f;
+        OBJECT(AR6)->angles = vector{0, 0, 0};
+        AR4 = self->local[BOUNCES];
+        F6 = *VIEW(fixed, AR4++);
+        self->local[NOISES] = 0;
+        break;
+    case 2: {
+        struct object *it = OBJECT(AR6);
+        F0 = it->velocity.y += 0.01_f;
+        if (0.0_f > F0) {
+            process_sleep(1, BOMB, 2);
+            return;
+        }
+        F0 = it->position.y;
+        if (-0.1_f > F0) {
+            process_sleep(1, BOMB, 2);
+            return;
+        }
+        it->position.y = -0.1_f;
+        F0 = it->spin.z = 0.0_f;
+        fighter_stop(AR6);
+        R2 = self->local[NOISES];
+        R0 = R2 ? 113 : 114;
+        self->local[NOISES] = ++R2;
+        play_from_list(SOUNDS_2, R0);
+        if (LEAVE) return;
+        break;
+    }
+    default:
+        if (time_is_up()) {
+            notes_direction();
+            R0 = TICKS;
+            port_call(0x0049C860u);
+            if (LEAVE) return;
+            R2 = 0x1CBB;
+            play_numbered();
+            orange_flash();
+            if (LEAVE) return;
+            pieces_bounce();
+            if (LEAVE) return;
+            BOMBS--;
+            object_free_quietly(AR6);
+            process_end();
+            return;
+        }
+        process_sleep(1, BOMB, 3);
+        return;
+    }
+    F3 = *VIEW(fixed, AR4++);
+    if (F3 == -1.0_f) {
+        F0 = OBJECT(AR6)->spin.y = -0.2_f;
+        self->local[LEFT] = 64;
+        process_sleep(1, BOMB, 3);
+        return;
+    }
+    OBJECT(AR6)->spin.z = 0.0_f;
+    OBJECT(AR6)->velocity.y = F3;
+    F0 = 0.1_f;
+    R5 = self->local[WHICH];
+    if (R5 == FAR) F0 = 0.04_f;
+    ref own = AR6, list = AR4;
+    AR6 = self->local[WHOSE];
+    missile_begins();
+    AR4 = list;
+    AR6 = own;
+    F6 = F6 * F0;
+    F7 = F0 * F7;
+    OBJECT(AR6)->velocity.x = F6;
+    OBJECT(AR6)->velocity.z = F7;
+    process_sleep(1, BOMB, 2);
+}
+PORT(0014e180) { bomb(); }
+#endif

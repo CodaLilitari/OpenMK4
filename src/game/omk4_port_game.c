@@ -7,6 +7,7 @@
 
 #include "omk4_ecm.h"
 #include "omk4_gold.h"
+#include "omk4_gold_film.h"
 #include "port/engine.h"
 #include "port/extras.h"
 
@@ -17,6 +18,9 @@
 enum { TICKS = 60, SOUND_FILES = 2200, VOICES = 32, MOST_CORNERS = 3000 * 6, MENU_CORNERS = 400 * 6, MOST_LINES = 24, LINE_LENGTH = 48 };
 enum { GOLD_FILES = 100, MOST_PIECES = 1400 };
 enum { SCREEN_W = 640, SCREEN_H = 480 };
+enum { FILM_W = 320, FILM_H = 240 };
+_Static_assert(FILM_W == OMK4_ECM_VIDEO_WIDTH && FILM_H == OMK4_ECM_VIDEO_HEIGHT, "a film of the 1998 game");
+_Static_assert((int)FILM_W == OMK4_GOLD_FILM_WIDTH && (int)FILM_H == OMK4_GOLD_FILM_HEIGHT, "one of Mortal Kombat Gold's");
 
 typedef enum Menu {
     MENU_NONE, MENU_PAUSED, MENU_OPTIONS, MENU_CONTROLS_1, MENU_CONTROLS_2, MENU_GRAPHICS, MENU_SOUND, MENU_PLAY, MENU_ADDED
@@ -66,7 +70,9 @@ struct Omk4PortGame {
     Omk4GoldDisc    *gold_disc;
     char             gold_path[OMK4_MAX_PATH]; /* where that is, or where there is none */
     const char      *gold_why;                 /* a sentence, if there is none */
+    bool             gold_for_fighters;        /* it was asked for because of them, and not of the graphics */
     GoldModel        gold[GOLD_FILES];
+    bool             gold_bank_tried[OMK4_GOLD_BANKS];
     Omk4ScreenPiece  piece[MOST_PIECES];
     uint32_t         pieces;
 };
@@ -148,9 +154,16 @@ static void gold_forget(Omk4PortGame *g)
         free(g->gold[i].run);
     }
     memset(g->gold, 0, sizeof g->gold);
+    memset(g->gold_bank_tried, 0, sizeof g->gold_bank_tried);
     omk4_port_gold(NULL, 0);
     omk4_gold_close(g->gold_disc);
     g->gold_disc = NULL;
+}
+static int on_gold_mesh(void *user, uint32_t file, uint32_t mesh)
+{
+    const Omk4PortGame *g = user;
+    const GoldModel *model = file < GOLD_FILES ? &g->gold[file] : NULL;
+    return model && model->shown && mesh < model->meshes ? model->mesh[mesh].kind : -1;
 }
 static bool on_gold(void *user, uint32_t file)
 {
@@ -176,11 +189,27 @@ static bool on_gold(void *user, uint32_t file)
     omk4_gold_model_free(&m);
     return to->shown != NULL;
 }
+/* What FILESYS.DAT has is played from there. */
+static void gold_sound(void *user, uint32_t number, const Omk4PcmBuffer *sound)
+{
+    enum { ONLY_THERE = 1420 };
+    Omk4PortGame *g = user;
+    if (number < ONLY_THERE || number >= SOUND_FILES || g->sound[number]) return;
+    g->sound_tried[number] = true;
+    g->sound[number] = omk4_audio_register_pcm_buffer(g->parts.audio, sound);
+}
+static void on_gold_bank(void *user, uint32_t bank)
+{
+    Omk4PortGame *g = user;
+    if (!g->parts.audio || !g->gold_disc || bank >= OMK4_GOLD_BANKS || g->gold_bank_tried[bank]) return;
+    g->gold_bank_tried[bank] = true;
+    (void)omk4_gold_bank_read(g->gold_disc, bank, gold_sound, g);
+}
 /* The disc that the settings name is opened as soon as its graphics are wanted. */
 static void gold_open(Omk4PortGame *g)
 {
     const char *path = g->parts.cfg->play.gold_disc;
-    if (!g->parts.cfg->play.gold_graphics || !strcmp(path, g->gold_path)) return;
+    if (!(g->parts.cfg->play.gold_graphics || g->parts.cfg->play.gold_fighters) || !strcmp(path, g->gold_path)) return;
     gold_forget(g);
     snprintf(g->gold_path, sizeof g->gold_path, "%s", path);
     g->gold_disc = omk4_gold_open(path, &g->gold_why);
@@ -200,15 +229,33 @@ bool omk4_port_game_gold(Omk4PortGame *g, const char *path)
     if (!g || !path) return false;
     Omk4PlayConfig *play = &g->parts.cfg->play;
     snprintf(play->gold_disc, sizeof play->gold_disc, "%s", path);
-    play->gold_graphics = true;
+    bool *wanted = g->gold_for_fighters ? &play->gold_fighters : &play->gold_graphics;
+    g->gold_for_fighters = false;
+    *wanted = true;
     g->gold_path[0] = 0;
     gold_open(g);
-    play->gold_graphics = g->gold_disc != NULL;
+    if (!g->gold_disc) *wanted = false;
     omk4_port_game_settings(g);
     g->parts.wishes(g->parts.user, OMK4_WISH_SETTINGS);
-    return play->gold_graphics;
+    return g->gold_disc != NULL;
 }
 
+/* A picture of a film, for so many frames. False: it is over now, because somebody has ended it or leaves. */
+static bool film_shows(Omk4PortGame *g, int frames, bool may_end)
+{
+    (void)omk4_renderer_update_texture_rgba(g->parts.renderer, g->film_picture, g->film_pixels, FILM_W, FILM_H);
+    while (frames--) {
+        omk4_renderer_begin_frame(g->parts.renderer, 0.0f, 0.0f, 0.0f, 1.0f);
+        omk4_renderer_begin_2d(g->parts.renderer, SCREEN_W, SCREEN_H, true);
+        omk4_renderer_draw_sprite_2d(g->parts.renderer, g->film_picture, NULL, (Omk4Rect){0.0f, 0.0f, SCREEN_W, SCREEN_H},
+                                     OMK4_RGBA(255, 255, 255, 255), false, false, OMK4_BLEND_OPAQUE);
+        omk4_renderer_end_2d(g->parts.renderer);
+        omk4_renderer_end_frame(g->parts.renderer);
+        g->parts.show(g->parts.user);
+        if (!g->parts.tick(g->parts.user) || (may_end && somebody_presses(g))) return false;
+    }
+    return true;
+}
 /* 15 pictures a second, and the sound comes in seconds. */
 static bool on_film(void *user, const char *name, uint32_t first, uint32_t last, bool may_end)
 {
@@ -216,10 +263,10 @@ static bool on_film(void *user, const char *name, uint32_t first, uint32_t last,
     if (!g->parts.films || !g->film_pixels || omk4_ecm_open_in_dir(&g->film, g->parts.data_dir, name) != OMK4_OK) return false;
     static int16_t heard[OMK4_ECM_AUDIO_SAMPLES_PER_GROUP];
     uint32_t count = omk4_ecm_frame_count(&g->film);
-    bool ended = false, leaves = false;
+    bool goes_on = true;
     if (g->parts.audio) omk4_audio_movie_begin(g->parts.audio, (int)OMK4_ECM_AUDIO_RATE, 1);
     if (last > count) last = count;
-    for (uint32_t i = first ? first - 1 : 0, begun = i; i < last && !ended && !leaves; i++) {
+    for (uint32_t i = first ? first - 1 : 0, begun = i; i < last && goes_on; i++) {
         uint32_t in_group = i % OMK4_ECM_FRAMES_PER_GROUP;
         if (g->parts.audio && (!in_group || i == begun) &&
             omk4_ecm_decode_group_audio(&g->film, i / OMK4_ECM_FRAMES_PER_GROUP, heard) == OMK4_OK) {
@@ -227,22 +274,33 @@ static bool on_film(void *user, const char *name, uint32_t first, uint32_t last,
             (void)omk4_audio_movie_push_s16(g->parts.audio, heard + from, OMK4_ECM_AUDIO_SAMPLES_PER_GROUP - from);
         }
         if (omk4_ecm_get_frame_rgba(&g->film, i, g->film_pixels) != OMK4_OK) break;
-        (void)omk4_renderer_update_texture_rgba(g->parts.renderer, g->film_picture, g->film_pixels, OMK4_ECM_VIDEO_WIDTH, OMK4_ECM_VIDEO_HEIGHT);
-        for (uint32_t tick = 0; tick < TICKS / OMK4_ECM_FPS && !ended && !leaves; tick++) {
-            omk4_renderer_begin_frame(g->parts.renderer, 0.0f, 0.0f, 0.0f, 1.0f);
-            omk4_renderer_begin_2d(g->parts.renderer, SCREEN_W, SCREEN_H, true);
-            omk4_renderer_draw_sprite_2d(g->parts.renderer, g->film_picture, NULL, (Omk4Rect){0.0f, 0.0f, SCREEN_W, SCREEN_H},
-                                         OMK4_RGBA(255, 255, 255, 255), false, false, OMK4_BLEND_OPAQUE);
-            omk4_renderer_end_2d(g->parts.renderer);
-            omk4_renderer_end_frame(g->parts.renderer);
-            g->parts.show(g->parts.user);
-            leaves = !g->parts.tick(g->parts.user);
-            ended = may_end && somebody_presses(g);
-        }
+        goes_on = film_shows(g, TICKS / OMK4_ECM_FPS, may_end);
     }
     if (g->parts.audio) omk4_audio_movie_stop(g->parts.audio);
     omk4_ecm_close(&g->film);
-    return ended || leaves;
+    return !goes_on;
+}
+/* Mortal Kombat Gold's have 30. The sound for the next AHEAD of them is always given out already, so that it never stops. */
+static int on_gold_film(void *user, const char *name, bool may_end)
+{
+    enum { AHEAD = 8 };
+    Omk4PortGame *g = user;
+    if (!g->parts.films) return 0;
+    Omk4GoldFilm *film = g->film_pixels ? omk4_gold_film_open(g->gold_disc, name) : NULL;
+    if (!film) return -1;
+    static int16_t heard[OMK4_GOLD_FILM_SAMPLES * 2];
+    bool goes_on = true;
+    if (g->parts.audio) omk4_audio_movie_begin(g->parts.audio, OMK4_GOLD_FILM_RATE, 2);
+    for (int due = AHEAD; goes_on && omk4_gold_film_picture(film, g->film_pixels); due = 1) {
+        for (; g->parts.audio && due; due--) {
+            omk4_gold_film_sound(film, heard);
+            (void)omk4_audio_movie_push_s16(g->parts.audio, heard, OMK4_GOLD_FILM_SAMPLES);
+        }
+        goes_on = film_shows(g, TICKS / OMK4_GOLD_FILM_FPS, may_end);
+    }
+    if (g->parts.audio) omk4_audio_movie_stop(g->parts.audio);
+    omk4_gold_film_close(film);
+    return !goes_on;
 }
 
 /* ---- the menu ----------------------------------------------------------------------------------------------------------------- */
@@ -263,7 +321,7 @@ static void on_pause(void *user) { menu_opens(user, MENU_PAUSED); }
 enum { /* items */
     TEXT, GO_ON, MOVES, AGAIN, QUIT, OPTIONS, CONTROLS_1, CONTROLS_2, GRAPHICS, SOUND, PLAY, ADDED, FILES, LEAVE, BACK,
     LOOK, LIGHTING, WIDE_SCREEN, FULL_SCREEN, MORE_GRAPHICS, SOUND_VOLUME, MUSIC_VOLUME, SOUND_ON, CONTINUES, DIFFICULTY, ROUNDS, VERSUS, BLOOD, FATALITIES,
-    ARCADE, SKULL, GOLD, GOLD_DISC, DEFAULT_KEYS, FIRST_KEY
+    ARCADE, SKULL, GOLD, FIGHTERS, GOLD_DISC, DEFAULT_KEYS, FIRST_KEY
 };
 static const char *on_off(bool on) { return on ? "ON" : "OFF"; }
 
@@ -332,9 +390,11 @@ static void controls_lines(Omk4PortGame *g, int player)
 /* What there is to say about the Dreamcast disc, in lines that fit. */
 static void gold_lines(Omk4PortGame *g)
 {
-    const char *words = g->gold_disc ? "THE DREAMCAST GRAPHICS COME FROM YOUR DISC OF MORTAL KOMBAT GOLD."
+    const bool later = omk4_port_is_paused() && g->parts.cfg->play.gold_fighters != omk4_port_roster();
+    const char *words = g->gold_disc ? later ? "GOLD'S FIGHTERS COME AND GO IN THE MAIN MENU, NOT IN A MATCH."
+                                             : "GRAPHICS AND FIGHTERS COME FROM YOUR DISC OF MORTAL KOMBAT GOLD."
                         : g->gold_path[0] && g->gold_why ? g->gold_why
-                        : "FOR THE DREAMCAST GRAPHICS CHOOSE YOUR OWN COPY OF MORTAL KOMBAT GOLD (US), A .CHD OR .GDI IMAGE.";
+                        : "FOR THE LAST TWO CHOOSE YOUR OWN COPY OF MORTAL KOMBAT GOLD (US), A .CHD OR .GDI IMAGE.";
     enum { WIDEST = 34 };
     while (*words) {
         char line[WIDEST + 1];
@@ -422,6 +482,7 @@ static void menu_lines(Omk4PortGame *g)
         add(g, ARCADE, "ARCADE EFFECTS     : %-3s", on_off(cfg->play.arcade_effects));
         add(g, SKULL, "THE SKULL          : %-3s", on_off(cfg->play.skull));
         add(g, GOLD, "DREAMCAST GRAPHICS : %-3s", on_off(cfg->play.gold_graphics && g->gold_disc));
+        add(g, FIGHTERS, "GOLD'S FIGHTERS    : %-3s", on_off(cfg->play.gold_fighters && g->gold_disc));
         add(g, GOLD_DISC, "DREAMCAST DISC...");
         add(g, TEXT, "%s", "");
         add(g, TEXT, "THE ARCADE MACHINE SHOWED MORE.");
@@ -475,6 +536,15 @@ static void item_does(Omk4PortGame *g, int item, int by)
         gold_open(g);
         if (!cfg->play.gold_graphics || g->gold_disc) break;
         cfg->play.gold_graphics = false;
+        g->gold_for_fighters = false;
+        g->parts.wishes(g->parts.user, OMK4_WISH_GOLD);
+        return;
+    case FIGHTERS:
+        cfg->play.gold_fighters = !(cfg->play.gold_fighters && g->gold_disc);
+        gold_open(g);
+        if (!cfg->play.gold_fighters || g->gold_disc) break;
+        cfg->play.gold_fighters = false;
+        g->gold_for_fighters = true;
         g->parts.wishes(g->parts.user, OMK4_WISH_GOLD);
         return;
     case SOUND_ON: cfg->audio.muted = !cfg->audio.muted; break;
@@ -507,7 +577,10 @@ static void item_does(Omk4PortGame *g, int item, int by)
         case ADDED: menu_opens(g, MENU_ADDED); return;
         case MORE_GRAPHICS: g->parts.wishes(g->parts.user, OMK4_WISH_GRAPHICS); return;
         case FILES: g->parts.wishes(g->parts.user, OMK4_WISH_FILES); return;
-        case GOLD_DISC: g->parts.wishes(g->parts.user, OMK4_WISH_GOLD); return;
+        case GOLD_DISC:
+            g->gold_for_fighters = false;
+            g->parts.wishes(g->parts.user, OMK4_WISH_GOLD);
+            return;
         case LEAVE: g->parts.wishes(g->parts.user, OMK4_WISH_LEAVE); return;
         case DEFAULT_KEYS: omk4_input_reset_defaults(g->parts.input); break;
         default: return;
@@ -618,7 +691,8 @@ static void piece_add(Omk4PortGame *g, const Omk4PortPicture *p, const Omk4PortP
     if (!model || !model->shown || from->mesh >= model->meshes) return;
     const Omk4GoldMesh *mesh = &model->mesh[from->mesh];
     Omk4ScreenPiece all = {.model = model->shown, .lit = (from->how & OMK4_PORT_SHADED) && (mesh->kind == 1 || mesh->kind == 2),
-                           .fronts = from->how & OMK4_PORT_FRONTS, .backdrop = from->how & OMK4_PORT_BACKDROP, .after = after};
+                           .fronts = from->how & OMK4_PORT_FRONTS, .backdrop = from->how & OMK4_PORT_BACKDROP,
+                           .framed = from->how & OMK4_PORT_IN_ORDER, .after = after};             /* pictures end where that game's screen does */
     uint8_t color[4];
     color_at(p, from->how, 0x7FFF, color);
     memcpy(all.turn, from->turn, sizeof all.turn);
@@ -635,13 +709,17 @@ static void piece_add(Omk4PortGame *g, const Omk4PortPicture *p, const Omk4PortP
         to->first = run->first;
         to->count = run->count;
         to->page = run->page;
-        to->mode = run->mode;
+        static const uint8_t in_order[] = {OMK4_PIECE_SOLID_PICTURE, OMK4_PIECE_PICTURE, OMK4_PIECE_ADDED, OMK4_PIECE_SHADOW};
+        to->mode = from->how & OMK4_PORT_IN_ORDER ? in_order[run->mode & 3] : run->mode;
+        to->number = g->pieces;
     }
 }
+/* Of those at the same place the last one comes first, as it is with the triangles. */
 static int piece_order(const void *a, const void *b)
 {
-    uint32_t x = ((const Omk4ScreenPiece *)a)->after, y = ((const Omk4ScreenPiece *)b)->after;
-    return x < y ? -1 : x > y;
+    const Omk4ScreenPiece *x = a, *y = b;
+    if (x->after != y->after) return x->after < y->after ? -1 : 1;
+    return x->number > y->number ? -1 : x->number < y->number;
 }
 
 static void scene_add(Omk4PortGame *g)
@@ -775,9 +853,7 @@ static void kept_read(Omk4PortGame *g)
 {
     size_t bytes = 0;
     uint8_t *data = g->parts.kept_path ? read_all(g->parts.kept_path, &bytes) : NULL;
-    if (data && bytes == MARK_BYTES + sizeof g->kept && !memcmp(data, kept_mark, MARK_BYTES)) {
-        omk4_port_recall(data + MARK_BYTES);
-    }
+    if (data && bytes > MARK_BYTES && !memcmp(data, kept_mark, MARK_BYTES)) (void)omk4_port_recall(data + MARK_BYTES, bytes - MARK_BYTES);
     free(data);
     omk4_port_keep(g->kept);
 }
@@ -806,6 +882,7 @@ void omk4_port_game_settings(Omk4PortGame *g)
     extras.skull = cfg->play.skull;
     gold_open(g);
     extras.gold = cfg->play.gold_graphics && g->gold_disc;
+    extras.roster = cfg->play.gold_fighters && g->gold_disc;
 }
 
 Omk4PortGame *omk4_port_game_create(const Omk4PortGameParts *parts)
@@ -814,11 +891,12 @@ Omk4PortGame *omk4_port_game_create(const Omk4PortGameParts *parts)
     Omk4PortGame *g = calloc(1, sizeof *g);
     if (!g) return NULL;
     g->parts = *parts;
-    g->film_picture = omk4_renderer_create_dynamic_texture(parts->renderer, OMK4_ECM_VIDEO_WIDTH, OMK4_ECM_VIDEO_HEIGHT, OMK4_TEX_FILTER_LINEAR);
-    g->film_pixels = malloc((size_t)OMK4_ECM_VIDEO_WIDTH * OMK4_ECM_VIDEO_HEIGHT * 4u);
+    g->film_picture = omk4_renderer_create_dynamic_texture(parts->renderer, FILM_W, FILM_H, OMK4_TEX_FILTER_LINEAR);
+    g->film_pixels = malloc((size_t)FILM_W * FILM_H * 4u);
     omk4_port_start(&(Omk4PortHost){.user = g, .file = on_file, .sound = on_sound, .sound_ends = on_sound_ends, .voice_ends = on_voice_ends,
                                     .sounds_end = on_sounds_end, .music = on_music, .film = on_film, .pause = on_pause, .leave = on_leave,
-                                    .fails = on_failure, .gold = on_gold});
+                                    .fails = on_failure, .gold = on_gold, .gold_mesh = on_gold_mesh,
+                                    .gold_bank = on_gold_bank, .gold_film = on_gold_film});
     kept_read(g);
     omk4_port_game_settings(g);
     return g;

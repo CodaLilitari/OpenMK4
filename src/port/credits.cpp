@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 enum {                                             /* processes, and routines they go on in */
     CREDITS = 0x00423C10u, NAMES_PASS = 0x004238D0u, NAME_RISES = 0x00423A80u,
@@ -49,6 +50,39 @@ void screen_gets_dark(void) {
     process_return();
 }
 PORT(00425ff0) { screen_gets_dark(); }
+#ifdef OMK4_APART
+/* And light again: Cyrax's end needs it (roster.h). */
+enum { GETS_LIGHT = 0x00092880, CURTAIN_RISES = 0x00092B20 };
+void screen_gets_light(void) {
+    if (!step_now()) {
+        all_light = 0;
+        dark_step = R1;
+        curtain();
+        if (LEAVE) return;
+        if (!(FLAGS & ZERO)) {
+            MOTION(AR1)->draw = R0 = CURTAIN_RISES;
+            MOTION(AR1)->shade = R0 = 0;
+            R1 = dark_step;
+            R0 = (R1 ? (uint32_t)(HALF / (int32_t)R1) : 0) + 4;
+            process_sleep(R0, GETS_LIGHT, 1);
+            return;
+        }
+    } else {
+        object_free_kind(CURTAIN);
+    }
+    all_light = 256;
+    process_return();
+}
+PORT(00092880) { screen_gets_light(); }
+PORT(00092b20) {
+    struct motion *m = MOTION(AR1);
+    R0 = dark_step + m->shade;
+    if ((int32_t)R0 > (int32_t)HALF) R0 = HALF;
+    all_light = 2 * R0;
+    m->shade = R0;
+    part_shade(AR1);
+}
+#endif
 
 /* ---- the buttons ------------------------------------------------------------------------------------------------------ */
 
@@ -227,7 +261,7 @@ void film_of_end(void) {
     struct process *self = SELF;
     switch (step_now()) {
     case 0:
-        if (R4 != GORO && R4 != NOOB_SAIBOT) {
+        if ((R4 != GORO && R4 != NOOB_SAIBOT) || from_gold(R4)) {
             all_light = 256;
             process_push(R4);
             patience_over();
@@ -238,6 +272,12 @@ void film_of_end(void) {
     case 1:
         AR0 = --self->stack;
         R4 = *VIEW(uint32_t, AR0);
+#ifdef OMK4_APART
+        if (from_gold(R4)) {
+            film_plays(GOLDS_ENDS + R4, 1);
+            break;
+        }
+#endif
         film_plays(R4 + 19, 1);
         break;
     default:

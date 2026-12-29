@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 /* ---- motions ----------------------------------------------------------------------------------- */
 
@@ -74,6 +75,9 @@ void part_free(ref part, ref object) {
     if (motion) {
         p->motion = 0;
         motion_free(motion);
+#ifdef OMK4_APART
+        spark_gone(part);
+#endif
     }
     AR0 = part;
     store_put(part_store, part);
@@ -188,6 +192,11 @@ ref part_from_mesh(ref mesh) {
 /* The parts of a whole model, which lists its pieces depth first in AR1. */
 struct piece { uint32_t head, unknown4[2]; struct vector position; uint32_t unknown18; };
 enum { NOTHING_BELOW = 8, LAST_ONE = 16 };
+#ifdef OMK4_APART
+static uint32_t piece_words(ref piece) { return is_golds(ADDRESS(piece)) ? 8 : 7; }      /* Gold's have one more */
+#else
+static uint32_t piece_words(ref) { return sizeof(struct piece) / 4; }
+#endif
 ref parts_from_model(void) {
     ref part = part_create();
     if (part) {
@@ -197,7 +206,7 @@ ref parts_from_model(void) {
         p->position = piece->position;
         p->number = (uint32_t)((int32_t)piece->head >> 20);
         p->flags = R0 = (piece->head & 0xFFFFF) | 0x8000000;
-        AR1 += sizeof(struct piece) / 4;
+        AR1 += piece_words(AR1);
         while (!(p->flags & NOTHING_BELOW)) {
             ref child = parts_from_model();
             if (!child) {
@@ -223,7 +232,7 @@ void object_change_meshes(void) {
         R0 = AR1;
         part_set_mesh(AR0, AR1);
     }
-    AR1 += sizeof(struct piece) / 4;
+    AR1 += piece_words(AR1);
     if (head & NOTHING_BELOW) return;
     for (;;) {
         object_change_meshes();
@@ -803,7 +812,11 @@ PORT(004062f0) { show_in_world(); }
 
 /* The first part is drawn in a shade, R0, from now on. */
 void object_plain(void) {
-    struct motion *m = MOTION(PART(OBJECT(AR0)->parts)->motion);
+    const ref motion = PART(OBJECT(AR0)->parts)->motion;
+#ifdef OMK4_APART
+    if (!motion) return;                           /* Mileena's sai has none, and on a Dreamcast nothing comes of that */
+#endif
+    struct motion *m = MOTION(motion);
     m->shade = R0;
     m->draw = R0 = 0x004B94C0u;
 }
