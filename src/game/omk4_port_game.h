@@ -25,6 +25,7 @@ typedef enum Omk4PortWish {
     OMK4_WISH_SETTINGS, /* they have changed: to be applied and kept */
     OMK4_WISH_GRAPHICS, /* the engine's own menu for these */
     OMK4_WISH_FILES,    /* and the one for the game's files */
+    OMK4_WISH_GOLD,     /* the disc of Mortal Kombat Gold has to be chosen: then omk4_port_game_gold() */
     OMK4_WISH_LEAVE
 } Omk4PortWish;
 
@@ -60,6 +61,11 @@ void omk4_port_game_draw(Omk4PortGame *game);
 
 /* The settings have changed somewhere else. */
 void omk4_port_game_settings(Omk4PortGame *game);
+
+/* The player has chosen this as the disc of Mortal Kombat Gold, and wants its graphics. False if it isn't: the menu says why. */
+bool omk4_port_game_gold(Omk4PortGame *game, const char *path);
+/* Does it look like one? */
+bool omk4_port_game_is_gold(const char *path);
 
 #ifdef __cplusplus
 }

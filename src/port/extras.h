@@ -15,6 +15,7 @@ extern "C" {
 struct extras {
     uint32_t skull;                                /* The Skull comes after the ten arenas: it is in the game's files, but can't be reached */
     uint32_t arcade;                               /* what the arcade's board showed, and the PC version does not */
+    uint32_t gold;                                 /* the graphics of the Dreamcast game, if its disc is there (gold.h) */
 };
 extern struct extras extras;
 

@@ -33,6 +33,8 @@ void page_put(uint32_t slot, int32_t x, int32_t y, int32_t width, int32_t height
  * original's are full. Their bookkeeping is behind the game's data, with engine.cpp's. */
 enum : uint32_t { MORE_SLOTS = 16, MORE_PAGES = 0x01200000, MORE_TAKEN = 0x00FA0C00, MORE_CHANGED = 0x00FA0C40 };
 #endif
+enum { MODEL_NUMBERS = 111 };                      /* each model has one, whatever its colours are */
+enum : uint32_t { MODEL_COLOURS = 0x00FA0B00 };    /* a byte for each number, also behind the game's data: which of the model's files it was read from */
 enum : uint32_t { MORE_PARTICLES = 0x00FA1000 };   /* also of the engine's own: for 800, when effects take as many as on the arcade */
 void frames_forget(void);                          /* unpacking.cpp */
 ref animation_frame(ref animation, int32_t frame, int only_pose);

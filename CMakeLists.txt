@@ -129,6 +129,21 @@ if(OMK4_BUILD_PLATFORM)
 endif()
 
 # ---------------------------------------------------------------------------
+# libchdr (third_party/libchdr): reads .chd images of the player's copy of Mortal Kombat Gold
+# ---------------------------------------------------------------------------
+add_library(omk4_chdr STATIC third_party/libchdr/unity.c)
+target_include_directories(omk4_chdr
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libchdr/include"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libchdr"
+)
+set_target_properties(omk4_chdr PROPERTIES C_EXTENSIONS ON)
+if(MSVC)
+    target_compile_options(omk4_chdr PRIVATE /w)
+else()
+    target_compile_options(omk4_chdr PRIVATE -w)
+endif()
+
+# ---------------------------------------------------------------------------
 # Core static library: omk4_core (portable 64-bit C11, zero SDL/GL deps)
 # ---------------------------------------------------------------------------
 add_library(omk4_core STATIC
@@ -139,6 +154,7 @@ add_library(omk4_core STATIC
     src/core/omk4_config.c
     src/core/omk4_cdmusic.c
     src/core/omk4_importer.c
+    src/core/omk4_gold.c
 )
 
 target_include_directories(omk4_core PUBLIC
@@ -146,6 +162,7 @@ target_include_directories(omk4_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core"
 )
 
+target_link_libraries(omk4_core PRIVATE omk4_chdr)
 if(NOT WIN32)
     target_link_libraries(omk4_core PUBLIC m)
 endif()

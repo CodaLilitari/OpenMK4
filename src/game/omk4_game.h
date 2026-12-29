@@ -79,6 +79,7 @@ typedef struct Omk4GameLaunchOpts {
     bool        no_port;          /* the engine's own fight, even if there is an MK4.EXE to play */
     int         films;            /* -1 = unless headless, 0 = none, 1 = all */
     const char *port_keys;        /* "350-360:31": holds the key 0x31 from frame 350 to 360, for tests */
+    const char *gold_disc;        /* Mortal Kombat Gold's disc, for its graphics in the 1998 game */
     const char *port_pokes;       /* "200-350:53849C=9": writes that word of the game's memory in these frames */
 } Omk4GameLaunchOpts;
 

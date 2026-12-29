@@ -102,6 +102,7 @@ struct Omk4Game {
     char               setup_status_msg[256];
     bool               setup_status_is_error;
     bool               setup_dialog_pending;
+    bool               gold_dialog_pending;
 
     Omk4Thread        *import_thread;
     Omk4Mutex         *import_mutex;
@@ -5002,6 +5003,8 @@ int omk4_game_parse_cli(Omk4GameLaunchOpts *opts, int argc, char **argv)
             opts->films = 0;
         } else if (strcmp(arg, "--port-keys") == 0 && i + 1 < argc) {
             opts->port_keys = argv[++i];
+        } else if (strcmp(arg, "--gold") == 0 && i + 1 < argc) {
+            opts->gold_disc = argv[++i];
         } else if (strcmp(arg, "--port-pokes") == 0 && i + 1 < argc) {
             opts->port_pokes = argv[++i];
         } else if (strcmp(arg, "--graphics-menu") == 0) {
@@ -5430,6 +5433,9 @@ static void port_on_wish(void *user, Omk4PortWish wish)
         game->setup_status_msg[0] = '\0';
         game->setup_status_is_error = false;
         break;
+    case OMK4_WISH_GOLD:
+        game->gold_dialog_pending = omk4_platform_show_gold_dialog(game->platform, game->cfg.play.gold_disc);
+        break;
     case OMK4_WISH_LEAVE:
         omk4_platform_request_quit(game->platform);
         break;
@@ -5477,6 +5483,10 @@ static void port_begin(Omk4Game *game)
         .show = port_on_show,
         .wishes = port_on_wish,
     };
+    if (o->gold_disc) {
+        copy_str_safe(game->cfg.play.gold_disc, sizeof(game->cfg.play.gold_disc), o->gold_disc);
+        game->cfg.play.gold_graphics = true;
+    }
     game->port_frames = 0;
     game->port = omk4_port_game_create(&parts);
 }
@@ -5516,6 +5526,17 @@ static void port_pokes_do(const char *script, uint32_t frame)
     }
 }
 
+/* The window where the disc of Mortal Kombat Gold is chosen may have an answer. */
+static void port_gold_chosen(Omk4Game *game)
+{
+    char path[OMK4_MAX_PATH];
+    if (!game->gold_dialog_pending) return;
+    Omk4DialogResult result = omk4_platform_poll_dialog(game->platform, path, sizeof(path), NULL, 0u);
+    if (result == OMK4_DIALOG_PENDING) return;
+    game->gold_dialog_pending = false;
+    if (result == OMK4_DIALOG_SELECTED) (void)omk4_port_game_gold(game->port, path);
+}
+
 static void port_step_and_render(Omk4Game *game)
 {
     port_pokes_do(game->opts.port_pokes, (uint32_t)game->port_frames);
@@ -5540,7 +5561,8 @@ bool omk4_game_step_and_render(Omk4Game *game)
     /* Handle Drag & Drop onto the window even from normal menu/options screens. */
     if (!game->asset_setup_open && !game->net && !game->has_replay) {
         char drop_path[OMK4_MAX_PATH] = {0};
-        if (omk4_platform_pop_dropped_path(game->platform, drop_path, sizeof(drop_path))) {
+        if (omk4_platform_pop_dropped_path(game->platform, drop_path, sizeof(drop_path)) &&
+            !(game->port && omk4_port_game_is_gold(drop_path) && omk4_port_game_gold(game->port, drop_path))) {
             game->asset_setup_open = true;
             copy_str_safe(game->setup_manual_buf, sizeof(game->setup_manual_buf), drop_path);
             start_asset_source_selection(game, drop_path);
@@ -5583,6 +5605,7 @@ bool omk4_game_step_and_render(Omk4Game *game)
     }
 
     if (game->port) {
+        port_gold_chosen(game);
         port_step_and_render(game);
         return !omk4_platform_should_quit(game->platform);
     }

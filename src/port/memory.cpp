@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "memory.h"
+#include "gold.h"
 #include "outside.h"
 
 /* ---- blocks ---------------------------------------------------------------------------------------------------- */
@@ -173,7 +174,7 @@ PORT(004bc730) { page_unpack(c->argument[0] > 14 ? 14 : c->argument[0], (int32_t
 
 /* ---- models ------------------------------------------------------------------------------------------------------------- */
 
-enum { MODELS = 111, WANTED = 0x80000000 };
+enum { MODELS = MODEL_NUMBERS, WANTED = 0x80000000 };
 #define model_here(i)  GLOBAL(uint32_t, 0x00AB2D38u + 4 * (uint32_t)(i))             /* its record, or 0. WANTED: it has to be read */
 #define pages_of(i)    GLOBAL(int32_t, 0x00AB2EF8u + 4 * (uint32_t)(i))
 #define file_name (&GLOBAL(char, 0x00AB22B8u))
@@ -238,6 +239,10 @@ static uint32_t file_for(uint32_t which) {
         }
         at += (uint32_t)((int32_t)packed >> 1) * 2;
     }
+#ifdef OMK4_APART
+    GLOBAL(uint8_t, MODEL_COLOURS + entry.number) = (uint8_t)which;
+    gold_file_comes(ADDRESS(AR0));
+#endif
     return data;
 }
 PORT(004bc810) { c->result = file_for(c->argument[0]); }

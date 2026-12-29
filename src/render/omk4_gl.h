@@ -96,6 +96,7 @@ typedef struct Omk4GLSyncObj *OMK4_GLsync;
 #define OMK4_GL_TEXTURE_MIN_FILTER         0x2801u
 #define OMK4_GL_TEXTURE_WRAP_S             0x2802u
 #define OMK4_GL_TEXTURE_WRAP_T             0x2803u
+#define OMK4_GL_TEXTURE_MAX_LEVEL          0x813Du
 #define OMK4_GL_REPEAT                     0x2901u
 #define OMK4_GL_CLAMP_TO_EDGE              0x812Fu
 #define OMK4_GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FEu

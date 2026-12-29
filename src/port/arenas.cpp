@@ -4,6 +4,7 @@
  */
 #include "extras.h"
 #include "game.h"
+#include "gold.h"
 
 enum {                                             /* processes */
     LIGHT_FLASHES = 0x00429FC0u, LIGHTNING = 0x0042A050u, LEAVES_BLOW = 0x0042A2B0u,
@@ -37,6 +38,9 @@ void lights_plain(void) { light_numbers(2.0_f, 2.0_f, 1.0_f, 1.0_f); }
 PORT(0042ae00) { lights_plain(); }
 /* Arena R0: AR6 is the object. */
 static void arena_begins(void) {
+#ifdef OMK4_APART
+    gold_arena_begins(R0);
+#endif
     struct pointers kept = POINTERS;
     arena_words();
     const struct arena *arena = VIEW(struct arena, AR5);

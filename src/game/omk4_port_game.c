@@ -6,6 +6,7 @@
 #include "omk4_port_game.h"
 
 #include "omk4_ecm.h"
+#include "omk4_gold.h"
 #include "port/engine.h"
 #include "port/extras.h"
 
@@ -14,6 +15,7 @@
 #include <string.h>
 
 enum { TICKS = 60, SOUND_FILES = 2200, VOICES = 32, MOST_CORNERS = 3000 * 6, MENU_CORNERS = 400 * 6, MOST_LINES = 24, LINE_LENGTH = 48 };
+enum { GOLD_FILES = 100, MOST_PIECES = 1400 };
 enum { SCREEN_W = 640, SCREEN_H = 480 };
 
 typedef enum Menu {
@@ -24,6 +26,15 @@ typedef struct MenuLine {
     char words[LINE_LENGTH];
     int  item; /* 0: only to be read */
 } MenuLine;
+
+/* One of Mortal Kombat Gold's models: its corners and textures are the renderer's, and this says what is where. */
+typedef struct GoldModel {
+    bool             tried;
+    Omk4ScreenModel *shown;
+    uint32_t         meshes;
+    Omk4GoldMesh    *mesh;
+    Omk4GoldRun     *run;
+} GoldModel;
 
 struct Omk4PortGame {
     Omk4PortGameParts parts;
@@ -51,6 +62,13 @@ struct Omk4PortGame {
 
     Omk4ScreenVertex corner[MOST_CORNERS + MENU_CORNERS];
     uint32_t         corners;
+
+    Omk4GoldDisc    *gold_disc;
+    char             gold_path[OMK4_MAX_PATH]; /* where that is, or where there is none */
+    const char      *gold_why;                 /* a sentence, if there is none */
+    GoldModel        gold[GOLD_FILES];
+    Omk4ScreenPiece  piece[MOST_PIECES];
+    uint32_t         pieces;
 };
 
 /* ---- sounds and music ---------------------------------------------------------------------------------------------------- */
@@ -120,6 +138,77 @@ static bool somebody_presses(const Omk4PortGame *g)
     return (pressed & ~moves) || (omk4_input_get_menu_pressed(g->parts.input) & (OMK4_MENU_CONFIRM | OMK4_MENU_CANCEL));
 }
 
+/* ---- the Dreamcast game's models --------------------------------------------------------------------------------------------- */
+
+static void gold_forget(Omk4PortGame *g)
+{
+    for (int i = 0; i < GOLD_FILES; i++) {
+        omk4_renderer_screen_model_free(g->parts.renderer, g->gold[i].shown);
+        free(g->gold[i].mesh);
+        free(g->gold[i].run);
+    }
+    memset(g->gold, 0, sizeof g->gold);
+    omk4_port_gold(NULL, 0);
+    omk4_gold_close(g->gold_disc);
+    g->gold_disc = NULL;
+}
+static bool on_gold(void *user, uint32_t file)
+{
+    Omk4PortGame *g = user;
+    const char *name = omk4_port_gold_file(file);
+    if (!g->gold_disc || !name || file >= GOLD_FILES) return false;
+    GoldModel *to = &g->gold[file];
+    if (to->tried) return to->shown != NULL;
+    to->tried = true;
+    Omk4GoldModel m;
+    if (!omk4_gold_model_read(g->gold_disc, name, &m)) return false;
+    _Static_assert(sizeof(Omk4GoldCorner) == sizeof(Omk4ScreenCorner), "the disc's corners are the renderer's");
+    to->shown = omk4_renderer_screen_model(g->parts.renderer, (const Omk4ScreenCorner *)m.corner, m.corners, m.index, m.indices);
+    if (to->shown) {
+        for (uint32_t i = 0; i < m.pages; i++)
+            omk4_renderer_screen_model_page(g->parts.renderer, to->shown, (int)i, m.page[i].width, m.page[i].height, m.page[i].rgba);
+        to->meshes = m.meshes;
+        to->mesh = m.mesh;
+        to->run = m.run;
+        m.mesh = NULL;
+        m.run = NULL;
+    }
+    omk4_gold_model_free(&m);
+    return to->shown != NULL;
+}
+/* The disc that the settings name is opened as soon as its graphics are wanted. */
+static void gold_open(Omk4PortGame *g)
+{
+    const char *path = g->parts.cfg->play.gold_disc;
+    if (!g->parts.cfg->play.gold_graphics || !strcmp(path, g->gold_path)) return;
+    gold_forget(g);
+    snprintf(g->gold_path, sizeof g->gold_path, "%s", path);
+    g->gold_disc = omk4_gold_open(path, &g->gold_why);
+    if (!g->gold_disc) return;
+    size_t bytes;
+    const uint8_t *program = omk4_gold_program(g->gold_disc, &bytes);
+    omk4_port_gold(program, bytes);
+}
+bool omk4_port_game_is_gold(const char *path)
+{
+    Omk4GoldDisc *disc = omk4_gold_open(path, NULL);
+    omk4_gold_close(disc);
+    return disc != NULL;
+}
+bool omk4_port_game_gold(Omk4PortGame *g, const char *path)
+{
+    if (!g || !path) return false;
+    Omk4PlayConfig *play = &g->parts.cfg->play;
+    snprintf(play->gold_disc, sizeof play->gold_disc, "%s", path);
+    play->gold_graphics = true;
+    g->gold_path[0] = 0;
+    gold_open(g);
+    play->gold_graphics = g->gold_disc != NULL;
+    omk4_port_game_settings(g);
+    g->parts.wishes(g->parts.user, OMK4_WISH_SETTINGS);
+    return play->gold_graphics;
+}
+
 /* 15 pictures a second, and the sound comes in seconds. */
 static bool on_film(void *user, const char *name, uint32_t first, uint32_t last, bool may_end)
 {
@@ -174,7 +263,7 @@ static void on_pause(void *user) { menu_opens(user, MENU_PAUSED); }
 enum { /* items */
     TEXT, GO_ON, MOVES, AGAIN, QUIT, OPTIONS, CONTROLS_1, CONTROLS_2, GRAPHICS, SOUND, PLAY, ADDED, FILES, LEAVE, BACK,
     LOOK, LIGHTING, WIDE_SCREEN, FULL_SCREEN, MORE_GRAPHICS, SOUND_VOLUME, MUSIC_VOLUME, SOUND_ON, CONTINUES, DIFFICULTY, ROUNDS, VERSUS, BLOOD, FATALITIES,
-    ARCADE, SKULL, DEFAULT_KEYS, FIRST_KEY
+    ARCADE, SKULL, GOLD, GOLD_DISC, DEFAULT_KEYS, FIRST_KEY
 };
 static const char *on_off(bool on) { return on ? "ON" : "OFF"; }
 
@@ -238,6 +327,25 @@ static void controls_lines(Omk4PortGame *g, int player)
     add(g, TEXT, "%s", "");
     add(g, DEFAULT_KEYS, "RESET DEFAULTS");
     add(g, BACK, "GO BACK");
+}
+
+/* What there is to say about the Dreamcast disc, in lines that fit. */
+static void gold_lines(Omk4PortGame *g)
+{
+    const char *words = g->gold_disc ? "THE DREAMCAST GRAPHICS COME FROM YOUR DISC OF MORTAL KOMBAT GOLD."
+                        : g->gold_path[0] && g->gold_why ? g->gold_why
+                        : "FOR THE DREAMCAST GRAPHICS CHOOSE YOUR OWN COPY OF MORTAL KOMBAT GOLD (US), A .CHD OR .GDI IMAGE.";
+    enum { WIDEST = 34 };
+    while (*words) {
+        char line[WIDEST + 1];
+        int length = (int)strlen(words);
+        if (length > WIDEST) for (length = WIDEST; length > 1 && words[length] != ' '; length--) {}
+        for (int i = 0; i < length; i++) line[i] = (char)(words[i] >= 'a' && words[i] <= 'z' ? words[i] - 32 : words[i]);
+        line[length] = 0;
+        add(g, TEXT, "%s", line);
+        words += length;
+        while (*words == ' ') words++;
+    }
 }
 
 static void menu_lines(Omk4PortGame *g)
@@ -311,14 +419,18 @@ static void menu_lines(Omk4PortGame *g)
     case MENU_ADDED:
         add(g, TEXT, "NEW IN OPENMK4");
         add(g, TEXT, "%s", "");
-        add(g, ARCADE, "ARCADE EFFECTS : %-3s", on_off(cfg->play.arcade_effects));
-        add(g, SKULL, "THE SKULL      : %-3s", on_off(cfg->play.skull));
+        add(g, ARCADE, "ARCADE EFFECTS     : %-3s", on_off(cfg->play.arcade_effects));
+        add(g, SKULL, "THE SKULL          : %-3s", on_off(cfg->play.skull));
+        add(g, GOLD, "DREAMCAST GRAPHICS : %-3s", on_off(cfg->play.gold_graphics && g->gold_disc));
+        add(g, GOLD_DISC, "DREAMCAST DISC...");
         add(g, TEXT, "%s", "");
         add(g, TEXT, "THE ARCADE MACHINE SHOWED MORE.");
         add(g, TEXT, "SOME OF IT FLASHES BRIGHTLY.");
         add(g, TEXT, "%s", "");
         add(g, TEXT, "THE SKULL IS AN ARENA THAT");
         add(g, TEXT, "WAS LEFT OUT IN 1998.");
+        add(g, TEXT, "%s", "");
+        gold_lines(g);
         add(g, TEXT, "%s", "");
         add(g, BACK, "GO BACK");
         break;
@@ -358,6 +470,13 @@ static void item_does(Omk4PortGame *g, int item, int by)
     case WIDE_SCREEN: cfg->play.wide_screen = !cfg->play.wide_screen; break;
     case ARCADE: cfg->play.arcade_effects = !cfg->play.arcade_effects; break;
     case SKULL: cfg->play.skull = !cfg->play.skull; break;
+    case GOLD:
+        cfg->play.gold_graphics = !(cfg->play.gold_graphics && g->gold_disc);
+        gold_open(g);
+        if (!cfg->play.gold_graphics || g->gold_disc) break;
+        cfg->play.gold_graphics = false;
+        g->parts.wishes(g->parts.user, OMK4_WISH_GOLD);
+        return;
     case SOUND_ON: cfg->audio.muted = !cfg->audio.muted; break;
     case SOUND_VOLUME: cfg->audio.sfx_volume = volume(cfg->audio.sfx_volume, by); break;
     case MUSIC_VOLUME: cfg->audio.music_volume = volume(cfg->audio.music_volume, by); break;
@@ -388,6 +507,7 @@ static void item_does(Omk4PortGame *g, int item, int by)
         case ADDED: menu_opens(g, MENU_ADDED); return;
         case MORE_GRAPHICS: g->parts.wishes(g->parts.user, OMK4_WISH_GRAPHICS); return;
         case FILES: g->parts.wishes(g->parts.user, OMK4_WISH_FILES); return;
+        case GOLD_DISC: g->parts.wishes(g->parts.user, OMK4_WISH_GOLD); return;
         case LEAVE: g->parts.wishes(g->parts.user, OMK4_WISH_LEAVE); return;
         case DEFAULT_KEYS: omk4_input_reset_defaults(g->parts.input); break;
         default: return;
@@ -436,7 +556,7 @@ static void menu_step(Omk4PortGame *g)
 
 /* ---- the picture ---------------------------------------------------------------------------------------------------------------- */
 
-static void corner_add(Omk4PortGame *g, float x, float y, float away, float u, float v, const uint8_t color[4], int page, int mixing)
+static void corner_add(Omk4PortGame *g, float x, float y, float away, float u, float v, float behind, const uint8_t color[4], int page, int mixing)
 {
     if (g->corners >= MOST_CORNERS + MENU_CORNERS) return;
     Omk4ScreenVertex *c = &g->corner[g->corners++];
@@ -445,15 +565,18 @@ static void corner_add(Omk4PortGame *g, float x, float y, float away, float u, f
     c->away = away;
     c->u = u;
     c->v = v;
+    c->behind = behind;
     memcpy(c->color, color, 4);
     c->page = (uint8_t)page;
     c->mixing = (uint8_t)mixing;
 }
-static void rectangle_add(Omk4PortGame *g, const float from[4], const float to[4], const uint8_t color[4], int page, int mixing) /* x, y, u, v */
+static void rectangle_add(Omk4PortGame *g, const float from[4], const float to[4], float behind, const uint8_t color[4], int page, int mixing) /* x, y, u, v */
 {
     static const uint8_t which[6][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
     const float *at[2] = {from, to};
-    for (int i = 0; i < 6; i++) corner_add(g, at[which[i][0]][0], at[which[i][1]][1], 1.0f, at[which[i][0]][2], at[which[i][1]][3], color, page, mixing);
+    for (int i = 0; i < 6; i++) {
+        corner_add(g, at[which[i][0]][0], at[which[i][1]][1], 1.0f, at[which[i][0]][2], at[which[i][1]][3], behind, color, page, mixing);
+    }
 }
 
 /* A colour has 5 bits for each part. The 3dfx version makes these brightnesses of them. */
@@ -488,6 +611,39 @@ static float beside(const Omk4PortGame *g)
     return room < MOST_BESIDE ? room : MOST_BESIDE;
 }
 
+/* A mesh of the Dreamcast game's. */
+static void piece_add(Omk4PortGame *g, const Omk4PortPicture *p, const Omk4PortPiece *from, uint32_t after)
+{
+    const GoldModel *model = from->file < GOLD_FILES ? &g->gold[from->file] : NULL;
+    if (!model || !model->shown || from->mesh >= model->meshes) return;
+    const Omk4GoldMesh *mesh = &model->mesh[from->mesh];
+    Omk4ScreenPiece all = {.model = model->shown, .lit = (from->how & OMK4_PORT_SHADED) && (mesh->kind == 1 || mesh->kind == 2),
+                           .fronts = from->how & OMK4_PORT_FRONTS, .backdrop = from->how & OMK4_PORT_BACKDROP, .after = after};
+    uint8_t color[4];
+    color_at(p, from->how, 0x7FFF, color);
+    memcpy(all.turn, from->turn, sizeof all.turn);
+    memcpy(all.place, from->place, sizeof all.place);
+    memcpy(all.dark, from->dark, sizeof all.dark);
+    memcpy(all.lamp, from->lamp, sizeof all.lamp);
+    memcpy(all.lamp_color, from->lamp_colour, sizeof all.lamp_color);
+    for (int i = 0; i < 3; i++) all.color[i] = from->light * (float)color[i] / 255.0f * (float)color[3] / ITS_OWN_LIGHT;
+    for (uint32_t i = 0; i < mesh->runs && g->pieces < MOST_PIECES; i++) {
+        const Omk4GoldRun *run = &model->run[mesh->first_run + i];
+        if (all.backdrop && run->mode == OMK4_GOLD_ADDED) continue;
+        Omk4ScreenPiece *to = &g->piece[g->pieces++];
+        *to = all;
+        to->first = run->first;
+        to->count = run->count;
+        to->page = run->page;
+        to->mode = run->mode;
+    }
+}
+static int piece_order(const void *a, const void *b)
+{
+    uint32_t x = ((const Omk4ScreenPiece *)a)->after, y = ((const Omk4ScreenPiece *)b)->after;
+    return x < y ? -1 : x > y;
+}
+
 static void scene_add(Omk4PortGame *g)
 {
     Omk4PortPicture p = omk4_port_picture();
@@ -497,7 +653,9 @@ static void scene_add(Omk4PortGame *g)
     Omk4RenderMode mode = omk4_renderer_get_mode(g->parts.renderer);
     bool exact = mode == OMK4_RENDER_ENHANCED;
     int off = mode == OMK4_RENDER_CLASSIC_SW ? ~1 : ~0; /* the software version has half as many points */
+    static uint32_t after[3000 + 1]; /* so many corners come before each triangle */
     for (int32_t n = 0; n < p.count; n++) {
+        after[n] = g->corners;
         const Omk4PortTriangle *t = &p.triangle[p.order[n]];
         const Omk4PortCorner *c = p.corner[p.order[n]];
         int page = (t->how & OMK4_PORT_PAGE) + (t->how & OMK4_PORT_MORE_PAGE ? 16 : 0), mixing = (t->how & OMK4_PORT_MIXING) >> 7;
@@ -511,16 +669,19 @@ static void scene_add(Omk4PortGame *g)
                 at[i][2] = (float)t->texture[2 * i][0];
                 at[i][3] = (float)t->texture[2 * i][1];
             }
-            rectangle_add(g, at[0], at[1], color, page, mixing);
+            rectangle_add(g, at[0], at[1], c[0].behind, color, page, mixing);
             continue;
         }
         for (int i = 0; i < 3; i++) {
             if (t->how & OMK4_PORT_SHADED) color_at(&p, t->how, t->colour[i], color);
-            if (exact) corner_add(g, c[i].x, c[i].y, c[i].away, c[i].u, c[i].v, color, page, mixing);
-            else corner_add(g, (float)(t->place[i][0] & off), (float)(t->place[i][1] & off), 1.0f, (float)t->texture[i][0], (float)t->texture[i][1], color,
-                            page, mixing);
+            if (exact) corner_add(g, c[i].x, c[i].y, c[i].away, c[i].u, c[i].v, c[i].behind, color, page, mixing);
+            else corner_add(g, (float)(t->place[i][0] & off), (float)(t->place[i][1] & off), 1.0f, (float)t->texture[i][0], (float)t->texture[i][1],
+                            c[i].behind, color, page, mixing);
         }
     }
+    after[p.count] = g->corners;
+    for (int32_t i = 0; i < p.pieces; i++) piece_add(g, &p, &p.piece[i], after[p.piece[i].after < p.count ? p.piece[i].after : p.count]);
+    if (g->pieces > 1) qsort(g->piece, g->pieces, sizeof *g->piece, piece_order);
 }
 
 /* The program's own page has the letters, 28 in a row, a ramp of colours for the line that is chosen, and the dragon behind it all.
@@ -536,11 +697,11 @@ static void menu_add(Omk4PortGame *g)
     float left = (SCREEN_W - wide) / 2, top = (SCREEN_H - high) / 2;
     top += (SCREEN_H - top) * (float)(100 - g->risen) / 100;
 
-    rectangle_add(g, (float[4]){left, top, 126, 126}, (float[4]){left + wide, top + high, 254, 254}, plain, PAGE, OMK4_SCREEN_OPAQUE);
+    rectangle_add(g, (float[4]){left, top, 126, 126}, (float[4]){left + wide, top + high, 254, 254}, 0, plain, PAGE, OMK4_SCREEN_OPAQUE);
     float line = top + (float)(2 + g->selected) * LETTER_H * SCALE;
     float ramp = (float)(3 * g->glow + 1);
     rectangle_add(g, (float[4]){left + LETTER_W * SCALE, line, ramp, 80}, (float[4]){left + wide - LETTER_W * SCALE, line + LETTER_H * SCALE, ramp + 1, 91},
-                  plain, PAGE, OMK4_SCREEN_HALF);
+                  0, plain, PAGE, OMK4_SCREEN_HALF);
     for (int i = 0; i < g->lines; i++) {
         const char *words = g->line[i].words;
         float x = (SCREEN_W - (float)strlen(words) * LETTER_W * SCALE) / 2, y = top + (float)(2 + i) * LETTER_H * SCALE;
@@ -549,7 +710,8 @@ static void menu_add(Omk4PortGame *g)
             /* Half a texel is left out all around, or else the letters beside it shine through. */
             float u = (float)((*words - 33) % IN_A_ROW * LETTER_W) + 0.5f, v = (float)((*words - 33) / IN_A_ROW * LETTER_H) + 0.5f;
             rectangle_add(g, (float[4]){x + 1, y + 1, u, v},
-                          (float[4]){x + LETTER_W * SCALE - 1, y + LETTER_H * SCALE - 1, u + LETTER_W - 1, v + LETTER_H - 1}, plain, PAGE, OMK4_SCREEN_OPAQUE);
+                          (float[4]){x + LETTER_W * SCALE - 1, y + LETTER_H * SCALE - 1, u + LETTER_W - 1, v + LETTER_H - 1}, 0, plain, PAGE,
+                          OMK4_SCREEN_OPAQUE);
         }
     }
 }
@@ -557,10 +719,10 @@ static void menu_add(Omk4PortGame *g)
 void omk4_port_game_draw(Omk4PortGame *g)
 {
     if (!g) return;
-    g->corners = 0;
+    g->corners = g->pieces = 0;
     scene_add(g);
     menu_add(g);
-    omk4_renderer_draw_screen(g->parts.renderer, g->corner, g->corners, beside(g));
+    omk4_renderer_draw_screen(g->parts.renderer, g->corner, g->corners, g->piece, g->pieces, beside(g));
 }
 
 /* ---- the game --------------------------------------------------------------------------------------------------------------------- */
@@ -642,6 +804,8 @@ void omk4_port_game_settings(Omk4PortGame *g)
     omk4_port_set(&s);
     extras.arcade = cfg->play.arcade_effects;
     extras.skull = cfg->play.skull;
+    gold_open(g);
+    extras.gold = cfg->play.gold_graphics && g->gold_disc;
 }
 
 Omk4PortGame *omk4_port_game_create(const Omk4PortGameParts *parts)
@@ -654,7 +818,7 @@ Omk4PortGame *omk4_port_game_create(const Omk4PortGameParts *parts)
     g->film_pixels = malloc((size_t)OMK4_ECM_VIDEO_WIDTH * OMK4_ECM_VIDEO_HEIGHT * 4u);
     omk4_port_start(&(Omk4PortHost){.user = g, .file = on_file, .sound = on_sound, .sound_ends = on_sound_ends, .voice_ends = on_voice_ends,
                                     .sounds_end = on_sounds_end, .music = on_music, .film = on_film, .pause = on_pause, .leave = on_leave,
-                                    .fails = on_failure});
+                                    .fails = on_failure, .gold = on_gold});
     kept_read(g);
     omk4_port_game_settings(g);
     return g;
@@ -667,6 +831,7 @@ void omk4_port_game_destroy(Omk4PortGame *g)
         voices_stop(g, true, 0, 0);
         omk4_audio_music_stop(g->parts.audio);
     }
+    gold_forget(g);
     free(g->film_pixels);
     free(g);
 }

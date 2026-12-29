@@ -140,6 +140,10 @@ struct Omk4Renderer {
     OMK4_GLint  uscreen_pages;
     OMK4_GLint  uscreen_like;
     uint32_t    screen_room; /* vertices */
+    OMK4_GLuint piece_prog;
+    struct {
+        OMK4_GLint scale, turn, place, dark, lamp, lamp_color, color, lit, page, mode, smooth;
+    } upiece;
     bool        drew_screen_this_frame;
 
     /* Low-latency 1-frame GPU fence */
@@ -2063,6 +2067,7 @@ void omk4_renderer_destroy(Omk4Renderer *r) {
     if (r->screen_vbo) r->gl.DeleteBuffers(1, &r->screen_vbo);
     if (r->screen_vao) r->gl.DeleteVertexArrays(1, &r->screen_vao);
     if (r->screen_prog) r->gl.DeleteProgram(r->screen_prog);
+    if (r->piece_prog) r->gl.DeleteProgram(r->piece_prog);
     if (r->prog_3d) r->gl.DeleteProgram(r->prog_3d);
     if (r->prog_2d) r->gl.DeleteProgram(r->prog_2d);
     if (r->prog_bloom_extract) r->gl.DeleteProgram(r->prog_bloom_extract);
@@ -3442,22 +3447,26 @@ static void draw_present_pass(Omk4Renderer *r,
 /* ---------------------------------------------------------------------------
  * The 1998 game's own picture
  * --------------------------------------------------------------------------- */
+/* What is `away` from the camera hides what is farther. Nothing nearer than a 32nd of the game's units is drawn. */
+#define SCREEN_NEAR "const float closest = 8.0;\n"
 static const char *k_vs_screen =
     "#version 330 core\n"
     "layout(location = 0) in vec3 aPlace;\n"
-    "layout(location = 1) in vec2 aTexel;\n"
+    "layout(location = 1) in vec3 aTexel;\n"
     "layout(location = 2) in vec4 aColor;\n"
     "layout(location = 3) in vec4 aKind;\n"
     "uniform vec2 uScale;\n"
     "out vec2 vTexel;\n"
     "out vec3 vColor;\n"
     "flat out vec2 vKind;\n"
+    SCREEN_NEAR
     "void main() {\n"
-    "    vTexel = aTexel;\n"
+    "    vTexel = aTexel.xy;\n"
     "    vColor = aColor.rgb * (aColor.a * 255.0 / 128.0);\n"
     "    vKind = aKind.xy;\n"
     "    vec2 at = vec2(aPlace.x - 320.0, 240.0 - aPlace.y) * uScale;\n"
-    "    gl_Position = vec4(at * aPlace.z, 0.0, aPlace.z);\n"
+    "    float behind = aTexel.z < 0.0 ? 1.0 : 1.0 - 2.0 * closest / max(aTexel.z, closest);\n"
+    "    gl_Position = vec4(at * aPlace.z, behind * aPlace.z, aPlace.z);\n"
     "}\n";
 
 /* All ways to mix use the same blending: what is there keeps 1 - alpha, and the colour is added. uLike is the renderer's mode:
@@ -3499,6 +3508,58 @@ static const char *k_fs_screen =
     "    FragColor = color;\n"
     "}\n";
 
+/* The camera's lens is that of the 1998 game. */
+static const char *k_vs_piece =
+    "#version 330 core\n"
+    "layout(location = 0) in vec3 aNormal;\n"
+    "layout(location = 1) in vec3 aPlace;\n"
+    "layout(location = 2) in vec2 aTexel;\n"
+    "uniform vec2 uScale;\n"
+    "uniform vec3 uTurn[3];\n"
+    "uniform vec3 uPlace;\n"
+    "uniform vec3 uDark;\n"
+    "uniform vec3 uLamp[2];\n"
+    "uniform vec3 uLampColor[2];\n"
+    "uniform vec3 uColor;\n"
+    "uniform int uLit;\n"
+    "out vec2 vTexel;\n"
+    "out vec3 vColor;\n"
+    SCREEN_NEAR
+    "vec3 turned(vec3 v) { return vec3(dot(uTurn[0], v), dot(uTurn[1], v), dot(uTurn[2], v)); }\n"
+    "void main() {\n"
+    "    vTexel = aTexel;\n"
+    "    vec3 light = vec3(1.0);\n"
+    "    if (uLit != 0) {\n"
+    "        vec3 n = normalize(turned(aNormal) + vec3(0.0, 0.0, 1e-6));\n"
+    "        light = uDark + uLampColor[0] * max(dot(uLamp[0], n), 0.0) + uLampColor[1] * max(dot(uLamp[1], n), 0.0);\n"
+    "    }\n"
+    "    vColor = min(light, vec3(1.0)) * uColor;\n"
+    "    vec3 at = turned(aPlace) + uPlace;\n"
+    "    gl_Position = vec4(at.x * 819.2 * uScale.x, -at.y * 960.0 * uScale.y, at.z - 2.0 * closest, at.z);\n"
+    "}\n";
+static const char *k_fs_piece =
+    "#version 330 core\n"
+    "in vec2 vTexel;\n"
+    "in vec3 vColor;\n"
+    "uniform sampler2D uPage;\n"
+    "uniform int uMode;\n"
+    "uniform int uSmooth;\n" /* the edge of what is cut out goes over several samples of a pixel */
+    "out vec4 FragColor;\n"
+    "void main() {\n"
+    "    vec4 color = texture(uPage, vTexel);\n"
+    "    if (uMode == 2) {\n"
+    "        FragColor = vec4(color.rgb * vColor * color.a, 0.0);\n"
+    "        return;\n"
+    "    }\n"
+    "    float there = 1.0;\n"
+    "    if (uMode == 1) {\n"
+    "        if (uSmooth != 0) there = clamp((color.a - 0.5) / max(fwidth(color.a), 0.001) + 0.5, 0.0, 1.0);\n"
+    "        else there = color.a < 0.5 ? 0.0 : 1.0;\n"
+    "        if (there <= 0.0) discard;\n"
+    "    }\n"
+    "    FragColor = vec4(color.rgb * vColor, there);\n"
+    "}\n";
+
 enum { SCREEN_PAGES_ACROSS = 4 };
 
 static bool screen_ready(Omk4Renderer *r) {
@@ -3528,7 +3589,7 @@ static bool screen_ready(Omk4Renderer *r) {
     OMK4_GLsizei stride = (OMK4_GLsizei)sizeof(Omk4ScreenVertex);
     static const struct { OMK4_GLint count; OMK4_GLenum type; OMK4_GLboolean normalized; size_t at; } parts[4] = {
         {3, OMK4_GL_FLOAT, OMK4_GL_FALSE, offsetof(Omk4ScreenVertex, x)},
-        {2, OMK4_GL_FLOAT, OMK4_GL_FALSE, offsetof(Omk4ScreenVertex, u)},
+        {3, OMK4_GL_FLOAT, OMK4_GL_FALSE, offsetof(Omk4ScreenVertex, u)},
         {4, OMK4_GL_UNSIGNED_BYTE, OMK4_GL_TRUE, offsetof(Omk4ScreenVertex, color)},
         {4, OMK4_GL_UNSIGNED_BYTE, OMK4_GL_FALSE, offsetof(Omk4ScreenVertex, page)}};
     for (OMK4_GLuint i = 0; i < 4; ++i) {
@@ -3569,35 +3630,215 @@ float omk4_renderer_screen_beside(const Omk4Renderer *r) {
     return (float)r->scene_fb.width / screen_pixels(r) / 2.0f - 320.0f;
 }
 
-void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices, uint32_t count, float beside) {
-    if (!r || !vertices || !count || !screen_ready(r)) return;
+struct Omk4ScreenModel {
+    OMK4_GLuint vao, corners, indices;
+    struct { OMK4_GLuint texture; int look; } page[OMK4_SCREEN_MODEL_PAGES]; /* look: the renderer's mode it is set up for, and 1 more */
+};
+static bool pieces_ready(Omk4Renderer *r) {
+    if (r->piece_prog) return true;
+    const Omk4GL *gl = &r->gl;
+    r->piece_prog = link_program(gl, k_vs_piece, k_fs_piece);
+    if (!r->piece_prog) return false;
+    const struct { OMK4_GLint *to; const char *name; } all[] = {
+        {&r->upiece.scale, "uScale"}, {&r->upiece.turn, "uTurn"}, {&r->upiece.place, "uPlace"}, {&r->upiece.dark, "uDark"},
+        {&r->upiece.lamp, "uLamp"}, {&r->upiece.lamp_color, "uLampColor"}, {&r->upiece.color, "uColor"}, {&r->upiece.lit, "uLit"},
+        {&r->upiece.page, "uPage"}, {&r->upiece.mode, "uMode"}, {&r->upiece.smooth, "uSmooth"}};
+    for (size_t i = 0; i < sizeof all / sizeof *all; ++i) *all[i].to = gl->GetUniformLocation(r->piece_prog, all[i].name);
+    return true;
+}
+
+Omk4ScreenModel *omk4_renderer_screen_model(Omk4Renderer *r, const Omk4ScreenCorner *corners, uint32_t corner_count,
+                                            const uint32_t *indices, uint32_t index_count) {
+    if (!r || !corners || !indices || !pieces_ready(r)) return NULL;
+    Omk4ScreenModel *m = (Omk4ScreenModel *)calloc(1, sizeof *m);
+    if (!m) return NULL;
+    const Omk4GL *gl = &r->gl;
+    gl->GenVertexArrays(1, &m->vao);
+    gl->GenBuffers(1, &m->corners);
+    gl->GenBuffers(1, &m->indices);
+    gl->BindVertexArray(m->vao);
+    gl->BindBuffer(OMK4_GL_ARRAY_BUFFER, m->corners);
+    gl->BufferData(OMK4_GL_ARRAY_BUFFER, (OMK4_GLsizeiptr)(corner_count * sizeof *corners), corners, OMK4_GL_STATIC_DRAW);
+    gl->BindBuffer(OMK4_GL_ELEMENT_ARRAY_BUFFER, m->indices);
+    gl->BufferData(OMK4_GL_ELEMENT_ARRAY_BUFFER, (OMK4_GLsizeiptr)(index_count * sizeof *indices), indices, OMK4_GL_STATIC_DRAW);
+    static const struct { OMK4_GLint count; size_t at; } parts[3] = {
+        {3, offsetof(Omk4ScreenCorner, normal)}, {3, offsetof(Omk4ScreenCorner, place)}, {2, offsetof(Omk4ScreenCorner, u)}};
+    for (OMK4_GLuint i = 0; i < 3; ++i) {
+        gl->EnableVertexAttribArray(i);
+        gl->VertexAttribPointer(i, parts[i].count, OMK4_GL_FLOAT, OMK4_GL_FALSE, (OMK4_GLsizei)sizeof *corners, (const void *)parts[i].at);
+    }
+    gl->BindVertexArray(0);
+    return m;
+}
+
+/* The next smaller picture. A colour counts as much as there is of it, so that what is transparent does not darken the rest. */
+static void page_halve(const uint8_t *from, uint32_t width, uint32_t height, uint8_t *to) {
+    for (uint32_t y = 0; y < height / 2; ++y) {
+        for (uint32_t x = 0; x < width / 2; ++x, to += 4) {
+            const uint8_t *four[4];
+            uint32_t there = 0;
+            for (uint32_t i = 0; i < 4; ++i) {
+                four[i] = from + 4 * ((size_t)(2 * y + (i >> 1)) * width + 2 * x + (i & 1));
+                there += four[i][3];
+            }
+            for (int c = 0; c < 3; ++c) {
+                uint32_t sum = 0;
+                for (int i = 0; i < 4; ++i) sum += four[i][c] * (there ? four[i][3] : 1u);
+                to[c] = (uint8_t)(sum / (there ? there : 4u));
+            }
+            to[3] = (uint8_t)(there / 4);
+        }
+    }
+}
+void omk4_renderer_screen_model_page(Omk4Renderer *r, Omk4ScreenModel *m, int page, uint32_t width, uint32_t height, const uint8_t *rgba) {
+    enum { SMALLER = 4 }; /* any smaller, and what lies side by side on the page flows together */
+    if (!r || !m || page < 0 || page >= OMK4_SCREEN_MODEL_PAGES || !rgba || !width || !height) return;
+    const Omk4GL *gl = &r->gl;
+    uint8_t *small = (uint8_t *)malloc((size_t)width * height * 2);
+    if (!small) return;
+    if (!m->page[page].texture) gl->GenTextures(1, &m->page[page].texture);
+    m->page[page].look = 0;
+    gl->BindTexture(OMK4_GL_TEXTURE_2D, m->page[page].texture);
+    gl->PixelStorei(OMK4_GL_UNPACK_ALIGNMENT, 4);
+    const uint8_t *now = rgba;
+    uint8_t *next = small;
+    OMK4_GLint level = 0;
+    for (;; ++level) {
+        gl->TexImage2D(OMK4_GL_TEXTURE_2D, level, (OMK4_GLint)OMK4_GL_RGBA8, (OMK4_GLsizei)width, (OMK4_GLsizei)height, 0,
+                       OMK4_GL_RGBA, OMK4_GL_UNSIGNED_BYTE, now);
+        if (level == SMALLER || width < 2 || height < 2 || (width | height) & 1u) break;
+        page_halve(now, width, height, next);
+        now = next;
+        width /= 2;
+        height /= 2;
+        next += (size_t)width * height * 4;
+    }
+    gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAX_LEVEL, level);
+    gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_WRAP_S, OMK4_GL_REPEAT);
+    gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_WRAP_T, OMK4_GL_REPEAT);
+    free(small);
+}
+void omk4_renderer_screen_model_free(Omk4Renderer *r, Omk4ScreenModel *m) {
+    if (!r || !m) return;
+    for (int i = 0; i < OMK4_SCREEN_MODEL_PAGES; ++i) if (m->page[i].texture) r->gl.DeleteTextures(1, &m->page[i].texture);
+    r->gl.DeleteBuffers(1, &m->corners);
+    r->gl.DeleteBuffers(1, &m->indices);
+    r->gl.DeleteVertexArrays(1, &m->vao);
+    free(m);
+}
+
+/* Points as they are, smoothed, or smoothed at any distance: as the renderer's mode is. */
+static void piece_page_use(Omk4Renderer *r, Omk4ScreenModel *m, int page) {
+    r->gl.BindTexture(OMK4_GL_TEXTURE_2D, m->page[page].texture);
+    int look = (int)r->mode + 1 + 16 * r->anisotropy;
+    if (m->page[page].look == look) return;
+    m->page[page].look = look;
+    bool sharp = r->mode == OMK4_RENDER_CLASSIC_SW, enhanced = r->mode == OMK4_RENDER_ENHANCED;
+    r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAG_FILTER, sharp ? OMK4_GL_NEAREST : OMK4_GL_LINEAR);
+    r->gl.TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MIN_FILTER,
+                        sharp ? OMK4_GL_NEAREST : enhanced ? OMK4_GL_LINEAR_MIPMAP_LINEAR : OMK4_GL_LINEAR);
+    if (r->gpu_info.max_anisotropy > 1) {
+        int most = enhanced ? r->anisotropy : 1;
+        if (most > r->gpu_info.max_anisotropy) most = r->gpu_info.max_anisotropy;
+        r->gl.TexParameterf(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAX_ANISOTROPY_EXT, most < 1 ? 1.0f : (float)most);
+    }
+}
+static void piece_draw(Omk4Renderer *r, const Omk4ScreenPiece *p) {
+    const Omk4GL *gl = &r->gl;
+    Omk4ScreenModel *m = (Omk4ScreenModel *)p->model;
+    if (!m || !p->count || p->page >= OMK4_SCREEN_MODEL_PAGES || !m->page[p->page].texture) return;
+    piece_page_use(r, m, p->page);
+    gl->BindVertexArray(m->vao);
+    gl->Uniform3fv(r->upiece.turn, 3, p->turn);
+    gl->Uniform3fv(r->upiece.place, 1, p->place);
+    gl->Uniform3fv(r->upiece.color, 1, p->color);
+    gl->Uniform1i(r->upiece.lit, p->lit);
+    gl->Uniform1i(r->upiece.mode, p->mode);
+    if (p->lit) {
+        gl->Uniform3fv(r->upiece.dark, 1, p->dark);
+        gl->Uniform3fv(r->upiece.lamp, 2, p->lamp[0]);
+        gl->Uniform3fv(r->upiece.lamp_color, 2, p->lamp_color[0]);
+    }
+    if (p->fronts) {
+        gl->Enable(OMK4_GL_CULL_FACE);
+        gl->CullFace(OMK4_GL_BACK);
+        gl->FrontFace(OMK4_GL_CCW);
+    }
+    gl->DrawElements(OMK4_GL_TRIANGLES, (OMK4_GLsizei)p->count, OMK4_GL_UNSIGNED_INT, (const void *)(p->first * sizeof(uint32_t)));
+    if (p->fronts) gl->Disable(OMK4_GL_CULL_FACE);
+}
+
+void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices, uint32_t count, const Omk4ScreenPiece *pieces,
+                               uint32_t piece_count, float beside) {
+    if (!r || (count && !vertices) || !screen_ready(r)) return;
+    if (!pieces || (piece_count && !pieces_ready(r))) piece_count = 0;
+    if (!count && !piece_count) return;
     const Omk4GL *gl = &r->gl;
     const float pixels = screen_pixels(r), wide = (float)r->scene_fb.width, high = (float)r->scene_fb.height;
     const int seen_w = (int)((640.0f + 2.0f * beside) * pixels + 0.5f), seen_h = (int)(480.0f * pixels + 0.5f);
+    const float scale[2] = {2.0f * pixels / wide, 2.0f * pixels / high};
     r->drew_screen_this_frame = true;
 
     gl->BindVertexArray(r->screen_vao);
     gl->BindBuffer(OMK4_GL_ARRAY_BUFFER, r->screen_vbo);
     if (count > r->screen_room) r->screen_room = count + count / 2;
-    gl->BufferData(OMK4_GL_ARRAY_BUFFER, (OMK4_GLsizeiptr)(r->screen_room * sizeof *vertices), NULL, OMK4_GL_STREAM_DRAW);
-    gl->BufferSubData(OMK4_GL_ARRAY_BUFFER, 0, (OMK4_GLsizeiptr)(count * sizeof *vertices), vertices);
+    if (r->screen_room) gl->BufferData(OMK4_GL_ARRAY_BUFFER, (OMK4_GLsizeiptr)(r->screen_room * sizeof *vertices), NULL, OMK4_GL_STREAM_DRAW);
+    if (count) gl->BufferSubData(OMK4_GL_ARRAY_BUFFER, 0, (OMK4_GLsizeiptr)(count * sizeof *vertices), vertices);
 
-    gl->UseProgram(r->screen_prog);
     gl->ActiveTexture(OMK4_GL_TEXTURE0);
-    gl->BindTexture(OMK4_GL_TEXTURE_2D, r->screen_pages);
-    gl->Uniform1i(r->uscreen_pages, 0);
-    gl->Uniform2f(r->uscreen_scale, 2.0f * pixels / wide, 2.0f * pixels / high);
-    gl->Uniform1i(r->uscreen_like, (int)r->mode);
-
-    gl->Disable(OMK4_GL_DEPTH_TEST);
-    gl->DepthMask(OMK4_GL_FALSE);
     gl->Disable(OMK4_GL_CULL_FACE);
     gl->Disable(OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE);
-    gl->Enable(OMK4_GL_BLEND);
-    gl->BlendFunc(OMK4_GL_ONE, OMK4_GL_ONE_MINUS_SRC_ALPHA);
     gl->Enable(OMK4_GL_SCISSOR_TEST);
     gl->Scissor((r->scene_fb.width - seen_w) / 2, (r->scene_fb.height - seen_h) / 2, seen_w, seen_h);
-    gl->DrawArrays(OMK4_GL_TRIANGLES, 0, (OMK4_GLsizei)count);
+    gl->BlendFunc(OMK4_GL_ONE, OMK4_GL_ONE_MINUS_SRC_ALPHA);
+    if (piece_count) {
+        const bool samples = r->scene_msaa_fb.fbo && r->mode == OMK4_RENDER_ENHANCED;
+        gl->Enable(OMK4_GL_DEPTH_TEST);
+        gl->DepthFunc(OMK4_GL_LEQUAL);
+        gl->DepthMask(OMK4_GL_TRUE);
+        gl->Disable(OMK4_GL_BLEND);
+        gl->UseProgram(r->piece_prog);
+        gl->Uniform1i(r->upiece.page, 0);
+        gl->Uniform1i(r->upiece.smooth, samples);
+        gl->Uniform2f(r->upiece.scale, scale[0], scale[1]);
+        for (int backdrop = 1; backdrop >= 0; --backdrop) {
+            for (int mode = OMK4_PIECE_SOLID; mode <= OMK4_PIECE_CUT_OUT; ++mode) {
+                if (samples && mode == OMK4_PIECE_CUT_OUT) gl->Enable(OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE);
+                for (uint32_t i = 0; i < piece_count; ++i) {
+                    if (pieces[i].mode == mode && pieces[i].backdrop == backdrop) piece_draw(r, &pieces[i]);
+                }
+            }
+            gl->Disable(OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE);
+            if (backdrop) gl->Clear(OMK4_GL_DEPTH_BUFFER_BIT);
+        }
+    } else {
+        gl->Disable(OMK4_GL_DEPTH_TEST);
+    }
+
+    /* The triangles are in their order, so none hides another by its distance, and only the solid pieces do. */
+    gl->DepthMask(OMK4_GL_FALSE);
+    gl->Enable(OMK4_GL_BLEND);
+    uint32_t done = 0;
+    for (uint32_t i = 0; done < count || i < piece_count;) {
+        uint32_t until = count;
+        while (i < piece_count && pieces[i].mode != OMK4_PIECE_ADDED) ++i;
+        if (i < piece_count && pieces[i].after < count) until = pieces[i].after;
+        if (until > done) {
+            gl->UseProgram(r->screen_prog);
+            gl->BindVertexArray(r->screen_vao);
+            gl->BindTexture(OMK4_GL_TEXTURE_2D, r->screen_pages);
+            gl->Uniform1i(r->uscreen_pages, 0);
+            gl->Uniform2f(r->uscreen_scale, scale[0], scale[1]);
+            gl->Uniform1i(r->uscreen_like, (int)r->mode);
+            gl->DrawArrays(OMK4_GL_TRIANGLES, (OMK4_GLint)done, (OMK4_GLsizei)(until - done));
+            done = until;
+        }
+        if (i >= piece_count) continue;
+        gl->UseProgram(r->piece_prog);
+        for (; i < piece_count && (pieces[i].mode != OMK4_PIECE_ADDED || pieces[i].after <= done || done == count); ++i)
+            if (pieces[i].mode == OMK4_PIECE_ADDED) piece_draw(r, &pieces[i]);
+    }
+    gl->Disable(OMK4_GL_DEPTH_TEST);
     gl->Disable(OMK4_GL_SCISSOR_TEST);
     gl->BindVertexArray(0);
     gl->BlendFunc(OMK4_GL_SRC_ALPHA, OMK4_GL_ONE_MINUS_SRC_ALPHA);

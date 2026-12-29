@@ -660,6 +660,11 @@ static const SDL_DialogFileFilter k_disk_image_filters[] = {
     { "All Files",                             "*"           }
 };
 
+static const SDL_DialogFileFilter k_gold_disc_filters[] = {
+    { "Mortal Kombat Gold (*.chd, *.gdi)", "chd;gdi" },
+    { "All Files",                         "*"       }
+};
+
 bool omk4_platform_show_folder_dialog(Omk4Platform *p,
                                       const char *default_location) {
     if (!p || !p->window) {
@@ -691,8 +696,10 @@ bool omk4_platform_show_folder_dialog(Omk4Platform *p,
     return true;
 }
 
-bool omk4_platform_show_disk_image_dialog(Omk4Platform *p,
-                                          const char *default_location) {
+static bool show_file_dialog(Omk4Platform *p,
+                             const SDL_DialogFileFilter *filters,
+                             int filter_count,
+                             const char *default_location) {
     if (!p || !p->window) {
         return false;
     }
@@ -717,11 +724,25 @@ bool omk4_platform_show_disk_image_dialog(Omk4Platform *p,
     SDL_ShowOpenFileDialog(omk4_sdl_dialog_cb,
                            p,
                            p->window,
-                           k_disk_image_filters,
-                           (int)(sizeof(k_disk_image_filters) / sizeof(k_disk_image_filters[0])),
+                           filters,
+                           filter_count,
                            (default_location && default_location[0]) ? default_location : NULL,
                            false);
     return true;
+}
+
+bool omk4_platform_show_disk_image_dialog(Omk4Platform *p,
+                                          const char *default_location) {
+    return show_file_dialog(p, k_disk_image_filters,
+                            (int)(sizeof(k_disk_image_filters) / sizeof(k_disk_image_filters[0])),
+                            default_location);
+}
+
+bool omk4_platform_show_gold_dialog(Omk4Platform *p,
+                                    const char *default_location) {
+    return show_file_dialog(p, k_gold_disc_filters,
+                            (int)(sizeof(k_gold_disc_filters) / sizeof(k_gold_disc_filters[0])),
+                            default_location);
 }
 
 Omk4DialogResult omk4_platform_poll_dialog(Omk4Platform *p,

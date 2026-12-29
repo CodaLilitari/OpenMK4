@@ -30,11 +30,19 @@ typedef struct Omk4PortHost {
     void (*pause)(void *user);                                 /* somebody has paused: until omk4_port_go_on() the fight stands still */
     void (*leave)(void *user);                                 /* somebody has chosen EXIT GAME */
     void (*fails)(void *user, const char *why);                /* must not come back */
+    /* One of Mortal Kombat Gold's models will be wanted: omk4_port_gold_file() has its name. False: it is not on the disc. May be NULL. */
+    bool (*gold)(void *user, uint32_t file);
 } Omk4PortHost;
 
 /* Reads the data of an MK4.EXE. False, and a reason, if it is not the one from the 1998 CD. */
 bool omk4_port_load(const uint8_t *exe, size_t bytes, const char **why);
 void omk4_port_start(const Omk4PortHost *host);
+
+/* For the Dreamcast game's graphics (extras.h): 1ST_READ.BIN from the disc of Mortal Kombat Gold, the US version 1.006. Its bytes have to
+ * stay where they are. NULL: there is no such disc (any more). */
+void omk4_port_gold(const uint8_t *program, size_t bytes);
+/* The names of the models from it, as on the disc but without .GEO or .IMG. NULL behind the last one. */
+const char *omk4_port_gold_file(uint32_t file);
 
 /* What the player sets. The game takes it over whenever the main menu comes. */
 typedef struct Omk4PortSettings {
@@ -83,6 +91,7 @@ enum {
     OMK4_PORT_PAGE = 15, OMK4_PORT_MORE_PAGE = 0x800,                             /* 16 farther on */
     OMK4_PORT_SHADED = 0x10, OMK4_PORT_UPRIGHT = 0x20,                            /* UPRIGHT: a rectangle from the first corner to the last */
     OMK4_PORT_MIXING = 0x180, OMK4_PORT_ADDED = 0x80, OMK4_PORT_CHECKED = 0x100, OMK4_PORT_HALF = 0x180,
+    OMK4_PORT_FRONTS = 0x200, OMK4_PORT_BACKDROP = 0x400,                         /* only of pieces (below) */
     OMK4_PORT_FLASHED = 0x3000                     /* so many times it gets the flash's colour (below): 0, or 0x1000 for once */
 };
 enum { OMK4_PORT_PAGES = 32, OMK4_PORT_OWN_PAGE = 15 };                                /* OWN: the program's letters and the dragon for its menus */
@@ -90,7 +99,20 @@ typedef struct Omk4PortCorner {                    /* the same, but not rounded 
     float x, y;
     float away;                                    /* how far. The textures of a triangle whose corners differ are in perspective */
     float u, v;                                    /* in the middle of a texel is so many and a half */
+    float behind;                                  /* how far, compared with pieces (below): 256 for each of the game's units. 0 is in front of
+                                                      all of them, and below 0 behind */
 } Omk4PortCorner;
+typedef struct Omk4PortPiece {                     /* a mesh of one of the Dreamcast game's models */
+    uint16_t file, mesh;
+    uint16_t how;                                  /* OMK4_PORT_FLASHED; OMK4_PORT_SHADED: the two lamps shine on it; OMK4_PORT_FRONTS: those of
+                                                      its triangles that look away from the camera are not there; OMK4_PORT_BACKDROP: it is seen
+                                                      only where nothing else is */
+    uint16_t depth;                                /* as a triangle's, */
+    int32_t after;                                 /* and it follows so many of them, if it does not hide what is behind it */
+    float turn[9], place[3];                       /* to how the camera sees it: x to the right, y down, z away, 256 for each of the game's units */
+    float light;                                   /* 0 to 1, for all of it */
+    float dark[3], lamp[2][3], lamp_colour[2][3];  /* how bright it is where no lamp shines; where the lamps are, and their light */
+} Omk4PortPiece;
 typedef struct Omk4PortPicture {
     int32_t count;
     const Omk4PortTriangle *triangle;
@@ -100,6 +122,8 @@ typedef struct Omk4PortPicture {
     uint32_t changed;                              /* a bit for each page that has got something else since the last call */
     uint16_t flash;                                /* a colour. What it falls on is multiplied by it, */
     uint8_t flash_light;                           /* and is as bright as before if this is 128, or twice as bright */
+    int32_t pieces;                                /* besides the triangles. What is nearer hides what is behind it */
+    const Omk4PortPiece *piece;
 } Omk4PortPicture;
 Omk4PortPicture omk4_port_picture(void);
 /* How many of these 640 points a wider screen has room for on each side. Only from the next frame on is something there. */

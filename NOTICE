@@ -4,8 +4,9 @@ Copyright 2026 Andrei Kiralv
 OpenMK4 is developed by Andrei Kiralv with AI collaborators, credited by name:
 
   Red (Claude, by Anthropic): game plan, prior-art survey, repository setup and
-  documentation; the port of the game's own fight code (src/port/) and the lab
-  that compares it with MK4.EXE (tools/port/)
+  documentation; the port of the game's own code (src/port/), the lab that
+  compares it with MK4.EXE (tools/port/), and its place in the engine; the
+  arcade effects, The Skull and the Dreamcast graphics as options
   Muse Code (muse-wonder-full-1.0, by Meta): Phase 0 survey (CD and GOG
   hashes, data/known-files.json, docs/binary-notes.md, tools/mk4_inspect.py);
   Phase 1-2 M1-M3 & M5 scaffold: CD-build disassembly, symbols/mk4_cd.csv via
@@ -47,6 +48,23 @@ Research that guides this project:
   Its controller-only deterministic UDP rollback netcode architecture (fixed
   input delay, bounded snapshot rollback + silent re-simulation, and periodic
   state checksum desync detection) informed the design of src/net/omk4_net.c.
+
+  OpenMKGold, Copyright (c) 2026 Andrei Kiralv and contributors (Red, Coda,
+  Vespera and others, see its NOTICE), Apache License 2.0 with the AI
+  Attribution Addendum
+  https://github.com/CodaLilitari/OpenMKGold
+  Most of src/port/ was carried over from its port of Mortal Kombat Gold's own
+  code (Red and Coda), and the reader of disc images in src/core/omk4_gold.c
+  comes from its toolkit (katana-recomp/runtime/src/kr_disc.c).
+
+Third-party code in this repository, with its licences beside it:
+
+  libchdr (third_party/libchdr/), Copyright Romain Tisserand, BSD-3-Clause,
+  from MAME's CHD code (Aaron Giles), with dr_flac (David Reid, public domain
+  or MIT-0), the LZMA SDK's decoder (Igor Pavlov, public domain), miniz (Rich
+  Geldreich, RAD Game Tools and Valve Software, MIT) and Zstandard's decoder
+  (Meta Platforms, BSD-3-Clause). It reads .chd images of the player's own
+  copy of Mortal Kombat Gold.
 
 Mortal Kombat 4 was developed by Midway; its PC version was developed by
 Eurocom and published by Midway in 1998. Mortal Kombat is a trademark of Warner

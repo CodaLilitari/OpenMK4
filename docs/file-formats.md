@@ -328,4 +328,27 @@ fighters invert `gl_FrontFacing` cleanly and match P1's smooth lighting.
 | Sub-Zero | `292` | `267` | `272` |
 | Goro (24-node 4-armed) | `587` | `590` | `589` |
 
+## Mortal Kombat Gold's models
 
+For the [Dreamcast graphics](dreamcast-graphics.md). The disc is the player's own, US V1.006. Its files are in the high-density area of the GD-ROM, which begins at sector 45,000, in the root of an ISO 9660 file system. [`omk4_gold.c`](../src/core/omk4_gold.c) reads them from a `.gdi` (a list of tracks, each in a file), from a `.chd` (through [libchdr](../third_party/libchdr/README.md)) or from a folder. It knows the right disc by `1ST_READ.BIN`: 6,326,337 bytes, SHA-256 `05185248…d1e37a`.
+
+There are 149 models, each in two files. All numbers are little-endian, and both files begin with `0.1v`, their size, how many meshes or pages there are, and 20 bytes of nothing. Checked with all 298 files.
+
+**`NAME.GEO`** has the meshes:
+
+```text
+0x20  32 bytes for each mesh:
+        u16  kind: 0x80 is a flat picture, on 1 and 2 the light falls
+        u16  how many strips of triangles
+        u32  from here to the first of them
+      A strip:
++0x00   u16  its page
++0x04   u16  which way round the first triangle is
++0x06   u16  how many corners
++0x0A   u16  0 solid, 1 cut out by the texture, 2 added to what is behind it
++0x20   32 bytes for each corner: normal (x, y, z), place (x, y, z), u, v, all of them floats
+```
+
+x goes to the right, y down and z away. One unit is one of the game's. With the way round taken into account, the triangles agree with their normals (97% and more).
+
+**`NAME.IMG`** has the textures: for each page a head of 32 bytes, which begins with its width and height as `u16`, and then its texels row by row, 16 bits each: one that says whether there is something, and 5 for red, green and blue. Fighters have a page of 512 by 256, arenas two of 512 by 512.

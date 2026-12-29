@@ -5,6 +5,7 @@
 #ifdef OMK4_APART
 #include "engine.h"
 #include "drawing.h"
+#include "gold.h"
 #include "memory.h"
 #include "outside.h"
 #include "settings.h"
@@ -26,7 +27,7 @@ struct ours {
     uint32_t room_taken, voices, enter, waits;
     uint8_t loud[SOUND_FILES];                     /* 1 more than its loudness for each sound that is loaded, or 0 */
 };
-static_assert(OURS + sizeof(struct ours) <= MORE_TAKEN && MORE_PARTICLES + 800 * sizeof(struct particle) <= ROOM);
+static_assert(OURS + sizeof(struct ours) <= MODEL_COLOURS && MODEL_COLOURS + (uint32_t)MODEL_NUMBERS <= MORE_TAKEN && MORE_PARTICLES + 800 * sizeof(struct particle) <= ROOM);
 #define ours GLOBAL(struct ours, OURS)
 
 uint32_t outside_memory(uint32_t bytes) {
@@ -77,6 +78,7 @@ static void entries_find(void) {
     }
 }
 static Omk4PortHost host;
+bool host_has_gold(uint32_t file) { return host.gold && host.gold(host.user, file); }
 [[noreturn]] static void fail_with(const char *why) {
     host.fails(host.user, why);
     abort();
@@ -303,6 +305,7 @@ void omk4_port_wait_for_release(void) { ours.waits = 1; }
 void omk4_port_frame(const uint16_t held[2], bool enter, bool drawn) {
     ours.enter = enter;
     switches_set(held);
+    gold_frame(drawn, is_paused);
     program_goes_on(drawn);
 }
 void omk4_port_wants_pause(void) { GLOBAL(uint32_t, 0x0054179Cu) = 1; }
@@ -328,10 +331,13 @@ Omk4PortPicture omk4_port_picture(void) {
     int32_t count = triangle_count;
     for (int32_t i = 0; i < count; i++) first[the_triangles[i].depth % DEPTHS]++;
     for (int depth = DEPTHS - 1; depth >= 0; depth--) first[depth] += first[depth + 1];   /* so many are at least as far away */
+    const Omk4PortPiece *piece;
+    const int32_t pieces = gold_pieces(&piece);
+    for (int32_t i = 0; i < pieces; i++) const_cast<Omk4PortPiece *>(piece)[i].after = (int32_t)first[piece[i].depth % DEPTHS];
     for (int32_t i = 0; i < count; i++) order[--first[the_triangles[i].depth % DEPTHS]] = (uint16_t)i;       /* of equal ones the last comes first */
     const uint32_t flash = GLOBAL(uint32_t, 0x004D3814u), light = GLOBAL(uint32_t, 0x004D37C8u);          /* effects_moves.cpp sets them */
     Omk4PortPicture p = {count, (const Omk4PortTriangle *)the_triangles, (const Omk4PortCorner(*)[3])fine_corners, order, {}, 0,
-                         (uint16_t)(flash >> 16), (uint8_t)light};
+                         (uint16_t)(flash >> 16), (uint8_t)light, pieces, piece};
     for (uint32_t i = 0; i < OMK4_PORT_PAGES; i++) {
         bool more = i >= 16;
         p.page[i] = &GLOBAL(uint16_t, more ? MORE_PAGES + 0x20000 * (i - 16) : the_pages + 0x20000 * i);

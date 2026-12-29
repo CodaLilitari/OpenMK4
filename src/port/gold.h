@@ -1,0 +1,37 @@
+/* The graphics of Mortal Kombat Gold in the PC version's fights, from the player's own Dreamcast disc: extras.gold.
+ *
+ * Both games came from the same arcade game. Their fighters have the same bones, and most of their models' files the same names, but
+ * Gold's have seven to ten times as many triangles. So the PC version's game goes on as ever, and where it draws a mesh that has a
+ * twin on the disc, that one is shown. The arenas are Gold's as a whole.
+ *
+ * This is only about what is seen. Nothing here writes into the game's memory, and a fight goes the same way with it and without.
+ *
+ * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
+ */
+#ifndef OMK4_PORT_GOLD_H
+#define OMK4_PORT_GOLD_H
+
+#ifdef OMK4_APART
+#include "engine.h"
+#include "game.h"
+
+struct gold_mesh { uint16_t file, number; };
+enum { GOLD_AT_ONCE = 2 };                         /* some of the PC version's meshes are two of Gold's */
+/* What stands for a mesh of the PC version's, and how many: 0 if there is nothing on the disc for it. */
+int gold_twins(uint32_t model_record, uint32_t number, struct gold_mesh found[GOLD_AT_ONCE]);
+enum { GOLD_HIDES = -1 };                          /* or this: Gold has nothing there, and the PC version's is not to be seen either */
+
+/* An empty place for one more in this picture, or NULL. */
+Omk4PortPiece *gold_piece(struct gold_mesh mesh);
+
+struct gold_place { float turn[9], place[3]; };    /* as the camera sees it, in the game's units */
+void gold_arena_begins(uint32_t arena);            /* the PC version has put this one up */
+bool gold_has_arena(void);
+void gold_arena(const struct gold_place *from, float light, float wheel);              /* where its first part hangs, and how far the Prison's wheel has turned */
+
+void gold_file_comes(uint32_t model_record);       /* the PC version has read a model */
+void gold_frame(bool drawn, bool paused);
+int32_t gold_pieces(const Omk4PortPiece **first);  /* so many are in this picture */
+bool host_has_gold(uint32_t file);                 /* engine.cpp */
+#endif
+#endif

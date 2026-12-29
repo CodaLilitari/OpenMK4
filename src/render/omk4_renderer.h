@@ -415,16 +415,56 @@ typedef struct Omk4ScreenVertex {
     float   x, y;     /* 0, 0 is the upper left corner */
     float   away;     /* how far away, for textures in perspective. The same for all three corners lays them flat */
     float   u, v;     /* texels on the page. The middle of the first one is at 0.5 */
+    float   behind;   /* how far away, for what hides it: pieces (below) that are nearer. 0 is before them all, and below 0 behind */
     uint8_t color[4]; /* red, green and blue, and the light on them: 128 leaves them as they are, 255 is almost twice as bright */
     uint8_t page, mixing, unused[2];
 } Omk4ScreenVertex;
 void omk4_renderer_screen_page(Omk4Renderer *renderer, int page, const uint16_t *texels);
+
+/* Models with more corners than the 1998 game's, and larger textures (core/omk4_gold.h). They are kept on the graphics card. */
+typedef struct Omk4ScreenCorner {
+    float normal[3];
+    float place[3]; /* x to the right, y down, z away */
+    float u, v;     /* 0 to 1 */
+} Omk4ScreenCorner;
+typedef struct Omk4ScreenModel Omk4ScreenModel;
+enum { OMK4_SCREEN_MODEL_PAGES = 2 };
+Omk4ScreenModel *omk4_renderer_screen_model(Omk4Renderer           *renderer,
+                                            const Omk4ScreenCorner *corners,
+                                            uint32_t                corner_count,
+                                            const uint32_t         *indices, /* three for each triangle */
+                                            uint32_t                index_count);
+/* `rgba` has alpha 0 where nothing is, and 255 elsewhere. */
+void omk4_renderer_screen_model_page(Omk4Renderer *renderer, Omk4ScreenModel *model, int page, uint32_t width, uint32_t height, const uint8_t *rgba);
+void omk4_renderer_screen_model_free(Omk4Renderer *renderer, Omk4ScreenModel *model);
+
+typedef enum Omk4ScreenPieceMode { OMK4_PIECE_SOLID = 0, OMK4_PIECE_CUT_OUT = 1, OMK4_PIECE_ADDED = 2 } Omk4ScreenPieceMode;
+/* A part of a model in the picture. Pieces hide one another and the triangles, and triangles hide pieces, all by how far away each
+ * point is. */
+typedef struct Omk4ScreenPiece {
+    const Omk4ScreenModel *model;
+    uint32_t first, count;  /* indices */
+    uint8_t  page, mode;
+    bool     lit;
+    bool     fronts;        /* without those of its triangles that look away from the camera */
+    bool     backdrop;      /* it hides nothing, however near it is */
+    float    turn[9];       /* to how the camera sees it, row by row, in the vertices' `away`: 256 for each of the game's units */
+    float    place[3];
+    float    dark[3];       /* 0 to 1, where no lamp shines */
+    float    lamp[2][3];    /* the way from there to it, 1 long */
+    float    lamp_color[2][3];
+    float    color[3];      /* all of it is multiplied by this */
+    uint32_t after;         /* one that is ADDED comes after so many vertices. The others come first */
+} Omk4ScreenPiece;
+
 /* On a wide screen there is room for so many points beside the 640, on each side. */
 float omk4_renderer_screen_beside(const Omk4Renderer *renderer);
 /* `beside`: so many of them are to be seen. */
 void omk4_renderer_draw_screen(Omk4Renderer *renderer,
                                const Omk4ScreenVertex *vertices,
                                uint32_t vertex_count,
+                               const Omk4ScreenPiece *pieces,
+                               uint32_t piece_count,
                                float beside);
 
 /* Composite scene target to output framebuffer (window & capture buffer). */

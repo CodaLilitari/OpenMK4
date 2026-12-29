@@ -46,6 +46,7 @@ Started 23 December 2026. [`src/port/`](../src/port) holds routines of `MK4.EXE`
 | `engine.cpp`, `engine.h` | The port as a part of the engine: a memory of its own, and answers to what it asks for | |
 | `install.cpp`, `install.h`, `outside_exe.cpp` | The port inside of MK4.EXE: it takes the place of the original's code, and the original answers | |
 | `extras.cpp`, `extras.h` | [What OpenMK4 adds](#what-openmk4-adds), each with a switch of its own | |
+| `gold.cpp`, `gold.h` | [The Dreamcast game's graphics](dreamcast-graphics.md): which of Gold's meshes stands for which of these, and its arenas. Only in the engine's build | |
 
 Not ported is what only Windows needs: the window, its menus, films, sound cards, three ways to get triangles onto a screen, and the C library.
 
@@ -154,6 +155,8 @@ Files, sounds, films, the window: [`outside.h`](../src/port/outside.h) is all of
 | 3dfx card | 640 by 480, the calls of the original's Glide renderer: smoothed textures, and what is mixed in halves is really mixed |
 | Enhanced | As many points as the window has. The port keeps each corner's place before it is rounded, and how far away it is. So nothing jitters, and textures lie in perspective. A window that is wider than 4:3 shows more of the arena on both sides. All of them go on far enough there, to 21:9 at least. The game itself does not notice. |
 
+With the [Dreamcast graphics](dreamcast-graphics.md) on there is a second list: meshes, each with its turn, its place and its light. The engine draws them with a depth buffer. The triangles go into the same picture by how far away they are.
+
 **The pause** and the options are menus of the 1998 window, so they had to be made again. They use the letters and the dragon from the original's own page. One line is new: the original has code to begin a match again (`0x004A4170`), but no line in its menu that leads there.
 
 **For tests**, `openmk4 --headless --headless-frames 1000 --port-keys "350-360:31,…" --screenshot picture.png` plays by a script, in the notation of [traces.md](traces.md). 1,000 frames take less than half a second. `alone --random SEED` ([`tools/port/alone`](../tools/port/alone/alone.c), with `--with arcade` and `--with skull` for the options) presses anything at all, for as long as you like: 4.8 million frames, 22 hours of play, ended without the game asking for something that is not there.
@@ -164,6 +167,7 @@ Nothing, unless somebody turns it on (Options, NEW IN OPENMK4). The comparison r
 
 - **[Arcade effects](arcade-effects.md)**: what the arcade machine showed and the PC version does not. Most of it hangs on a few numbers in routines that are there anyway. Steam and lanterns are processes of their own, and a process needs an address. They have free ones, `0x004CFEC0` and `0x004CFED0`, behind the original's last routine, and the comparison leaves these out. The flash is not drawn as the square it is: whatever it falls on carries a mark (`OMK4_PORT_FLASHED`), and the picture says what colour and light such things get. So they keep their places in front of and behind each other.
 - **The Skull**, the arena that 1998 left out, comes after the ten others wherever the game goes on to the next arena, and practice can choose it. It has no floor of its own. The game reads two models for an arena, but The Skull names its own twice. So the second one can be the Well's, whose ground becomes the floor. With that there are more pages of textures than the original has room for, and a fighter would lose his. The engine's build has sixteen more, which are only used when the original's fifteen are full.
+- **[The Dreamcast game's graphics](dreamcast-graphics.md)**, from the player's own disc. Where the port is about to turn a mesh into triangles, `gold.cpp` looks for its twin among Gold's models, and the engine gets that one instead. The game goes on reading its own models, and whatever it takes from them is what it was.
 
 ## Adding routines
 
@@ -238,7 +242,7 @@ The tests that need no game are `python3 -B tools/port test` and `tests/test_por
 
 ## Next
 
-- **The [options](game-plan.md#andreis-goals)** of 28 December: The Skull and the arcade effects are there. The Dreamcast game's graphics come next, and then its characters. All of them are off by default, and the comparison runs without them.
+- **The [options](game-plan.md#andreis-goals)** of 28 December: The Skull, the arcade effects and the Dreamcast game's graphics are there. Its other characters come next, the last on the list. All of them are off by default, and the comparison runs without them.
 - **Online.** Rollback needs the game's memory kept and put back several times in a frame. With the port that is one block, but a big one.
 - **GOG's `mk4.exe`**, with a table that says where each piece of its data belongs.
 - **Use it in the 1998 game on Windows.** The hook DLL ([replacements](replacements.md)) could call `port_install`. It is C and built with Microsoft's compiler, which has not seen this code yet. 16 of the hook's 66 replacements stand at addresses the port has as well.

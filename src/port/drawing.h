@@ -27,9 +27,10 @@ enum { PAGE = 15, SHADED = 0x10, UPRIGHT = 0x20, MIXING = 0x180, WINDING = 0x400
 #define nothing_drawn  GLOBAL(uint32_t, 0x007AD80Cu)       /* the game goes on, but this picture will not be seen */
 #define DEPTH_ORDER    0x00B0AED0u
 
-/* The corners once more, for screens with more points than 640 by 480: they are not rounded. `away` is how far that is, with 256 to
- * each of the game's units. A texel begins at `u` and `v`, and its middle is half of one farther on. */
-struct fine { float x, y, away, u, v; };
+/* The corners once more, for screens with more points than 640 by 480: they are not rounded. `away` is how far that is. A texel begins
+ * at `u` and `v`, and its middle is half of one farther on. `behind` is how far, too, but always with 256 to each of the game's units. 0 is
+ * in front of everything else, and less than that is behind it. */
+struct fine { float x, y, away, u, v, behind; };
 extern struct fine fine_corners[MOST_TRIANGLES][3];
 extern int32_t screen_wider;                       /* points to be seen on each side of the 640, on a wider screen */
 #endif

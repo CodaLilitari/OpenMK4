@@ -82,7 +82,8 @@ jobs:
           cp /tmp/openmk4-linux/src/game/openmk4 "$STAGE/openmk4"
           strip "$STAGE/openmk4"
           cp -L /tmp/sdl3-install/lib/libSDL3.so.0 "$STAGE/libSDL3.so.0"
-          cp LICENSE NOTICE README.md "$STAGE/"
+          cp LICENSE LICENSE-ADDENDUM.md NOTICE README.md "$STAGE/"
+          cat third_party/libchdr/LICENSE.txt third_party/libchdr/deps/*/LICENSE > "$STAGE/LICENSE-libchdr.txt"
           cat > "$STAGE/QUICKSTART.txt" <<'EOF'
           OpenMK4 (Linux x64)
           ===================
@@ -173,7 +174,8 @@ jobs:
           # Include Phase 2 32-bit CD proxy hook
           cp build/hook/dsound.dll "$STAGE/hook/dsound.dll"
           cp src/hook/README.md "$STAGE/hook/README.md"
-          cp LICENSE NOTICE README.md "$STAGE/"
+          cp LICENSE LICENSE-ADDENDUM.md NOTICE README.md "$STAGE/"
+          cat third_party/libchdr/LICENSE.txt third_party/libchdr/deps/*/LICENSE > "$STAGE/LICENSE-libchdr.txt"
           cat > "$STAGE/QUICKSTART.txt" <<'EOF'
           OpenMK4 (Windows x64)
           =====================
@@ -324,7 +326,8 @@ jobs:
           PY
 
           codesign --force --deep --sign - "$APP"
-          cp LICENSE NOTICE README.md "$STAGE/"
+          cp LICENSE LICENSE-ADDENDUM.md NOTICE README.md "$STAGE/"
+          cat third_party/libchdr/LICENSE.txt third_party/libchdr/deps/*/LICENSE > "$STAGE/LICENSE-libchdr.txt"
           cat > "$STAGE/QUICKSTART.txt" <<'EOF'
           OpenMK4 (macOS Apple Silicon arm64)
           ===================================
@@ -349,7 +352,7 @@ jobs:
           rm -rf "$DMG_STAGE"
           mkdir -p "$DMG_STAGE"
           cp -R "$APP" "$DMG_STAGE/OpenMK4.app"
-          cp "$STAGE/QUICKSTART.txt" "$STAGE/LICENSE" "$STAGE/NOTICE" "$DMG_STAGE/"
+          cp "$STAGE/QUICKSTART.txt" "$STAGE"/LICENSE* "$STAGE/NOTICE" "$DMG_STAGE/"
           ln -s /Applications "$DMG_STAGE/Applications"
           hdiutil create -volname "OpenMK4 ${TAG}" -srcfolder "$DMG_STAGE" -ov -format UDZO \
             "/tmp/release-artifacts/openmk4-${TAG}-macos-arm64.dmg"

@@ -5,6 +5,7 @@
  */
 #include "drawing.h"
 #include "extras.h"
+#include "gold.h"
 #include "memory.h"
 #include "turns.h"
 #include <math.h>
@@ -28,10 +29,12 @@ static_assert(offsetof(struct projector, lit) == 0xA0);
 #define P GLOBAL(struct projector, 0x007AD838u)
 static struct fine fine_shown[3];
 static struct { float x, y, z; } fine_at;
+static float fine_unit;                            /* 256 / how many there are to one of the game's units now, on the way to what is seen */
 
 static void projector_at(const struct vector *place, int flat, int deep) {             /* how many bits to give up */
     P.at = {place->x.bits >> flat, place->y.bits >> flat, place->z.bits >> deep};
     fine_at = {ldexpf((float)place->x.bits, -flat), ldexpf((float)place->y.bits, -flat), ldexpf((float)place->z.bits, -deep)};
+    fine_unit = ldexpf(1, deep - 8);
 }
 
 static int32_t times(int32_t a, int32_t b) { return (int32_t)((uint32_t)a * (uint32_t)b); }
@@ -53,7 +56,7 @@ static void project(int i) {
     P.shown[i].x = (int16_t)((times(times(by, seen[0]) >> 16, 0x1999A) >> 16) + SCREEN_WIDTH / 2);
     P.shown[i].y = (int16_t)((times(times(by, seen[1]) >> 16, 15 << 13) >> 16) + SCREEN_HEIGHT / 2);
     float away = exact[2] < 1 ? 1 : exact[2];
-    fine_shown[i] = {819.2f * exact[0] / away + SCREEN_WIDTH / 2, 960 * exact[1] / away + SCREEN_HEIGHT / 2, away, 0, 0};
+    fine_shown[i] = {819.2f * exact[0] / away + SCREEN_WIDTH / 2, 960 * exact[1] / away + SCREEN_HEIGHT / 2, away, 0, 0, away * fine_unit};
 }
 static void corner_set(int i, int32_t x, int32_t y, int32_t z) {
     P.x[i] = (int16_t)x;
@@ -176,6 +179,14 @@ struct fine fine_corners[MOST_TRIANGLES][3];
 
 int32_t screen_wider;
 static bool past_the_lens;                         /* what is added now is too near to be seen */
+/* What is added now may be hidden by one of Gold's meshes if that is nearer than so much of its distance. 0: by none. Less: by all of them. */
+static float hidden_from = 1;
+struct hidden_while {
+    float before;
+    explicit hidden_while(float from) : before(hidden_from) { hidden_from = from; }
+    ~hidden_while() { hidden_from = before; }
+};
+static constexpr float ON_THE_FLOOR = 0.99f, A_PICTURE = 0.996f, IN_FRONT = 0, FAR_BEHIND = -1;
 static uint32_t flashes;                           /* so many fall on what is added now */
 static bool outside(int32_t a, int32_t b, int32_t d, bool upright, int32_t size, int32_t more) {
     least = most = a;
@@ -203,6 +214,7 @@ static void triangle_add(const struct triangle *t, const struct fine *exact, flo
         for (int i = 0; i < 3; i++) {
             f[i].u = t->texture[i][0] + into;
             f[i].v = t->texture[i][1] + into;
+            f[i].behind = hidden_from > 0 ? hidden_from * f[i].behind : hidden_from;
         }
     }
     triangle_count++;
@@ -253,6 +265,11 @@ struct scene_way { uint8_t shadows, unused; uint16_t push; uint8_t by_distance, 
 #define phase_ways 0x004F4230u
 #define way_now GLOBAL(uint32_t, 0x00AB2CECu)
 #define WAY GLOBAL(struct scene_way, way_now)
+
+/* More of a part's flags. NOT_SEEN: it was not last time. ITS_OWN: its angles are the camera's, not its object's. */
+enum { PLAIN_ONLY = 0x40, TO_CAMERA = 0x600, ITS_OWN = 0x1000, NOT_SEEN = 0x2000, WAITS = 0xF00000 };
+/* And of an object's. LIT: by the lamps, if a light is with it. */
+enum { FIXED = 2, FLAT_ONES = 0x60, FALLS_APART = 0x4000, HAS_LETTERS = 0x20000, HAS_SHADOW = 0x40000, LIT = 0x80000, A_FIGHTERS = 0x180000 };
 
 static int32_t grey_level(void) { return light_used < 16 ? 0 : light_used / 8 - 1; }
 static uint16_t grey(int32_t level) { return (uint16_t)((level << 5 | level) << 5 | level); }
@@ -345,12 +362,52 @@ static uint16_t lens_depth(uint16_t depth, int32_t per_unit) {
     return on_the_lens ? (uint16_t)(P.at.z * LETTERS / per_unit) : depth;
 }
 
+#ifdef OMK4_APART
+/* The mesh that is drawn now may have twins on Gold's disc. They are drawn instead. */
+static struct gold_mesh gold_now[GOLD_AT_ONCE];
+static int gold_count;
+
+static uint16_t times_flashed(void) { return (uint16_t)((flashes < 3 ? flashes : 3) * FLASHED_ONCE); }
+static uint16_t order_of(float away) {
+    float by = away + (float)(pushed_back * 32);
+    return depth_order(by < 0 ? 0 : by > 0xFFFF ? 0xFFFF : (uint32_t)by);
+}
+static float brightness_of(uint32_t five) { return (float)(five * 8 + (five & 1 ? 7 : 0)) / 255; }                   /* as the 3dfx version has it */
+static float light_now(void) { return (float)(light_used < 0 ? 0 : light_used > 256 ? 256 : light_used) / 256; }
+static void gold_twins_add(void) {
+    for (int i = 0; i < gold_count; i++) {
+        Omk4PortPiece *p = gold_piece(gold_now[i]);
+        if (!p) return;
+        for (int k = 0; k < 9; k++) p->turn[k] = (float)P.turn.m[k] / 16;
+        memcpy(p->place, &fine_at, sizeof p->place);
+        p->depth = order_of(fine_at.z);
+        p->how = times_flashed();
+        p->light = light_now();
+        if (!(AR6 & LIT) || !light_sourcing) continue;
+        p->how |= SHADED;
+        for (int c = 0; c < 3; c++) {
+            p->dark[c] = brightness_of(P.dark >> (10 - 5 * c) & 31);
+            for (int lamp = 0; lamp < 2; lamp++) {
+                p->lamp[lamp][c] = (float)(&P.lamp[lamp].x)[c] / 4096;
+                p->lamp_colour[lamp][c] = brightness_of((c == 0 ? P.red : c == 1 ? P.green : P.blue)[lamp]);
+            }
+        }
+    }
+}
+#endif
+
 /* A mesh's triangles come in strips: each has a corner of its own and two from the one before it. */
 enum shading { EVEN, IN_FRONT_OF_NOTHING, BY_LAMPS, BY_DEPTH };
 static void strips_add(uint32_t mesh, bool mirrored, bool by_farthest, enum shading shading) {
     const struct mesh_head *m = &GLOBAL(struct mesh_head, mesh);
     if (nothing_drawn || !m->corners) return;
     if ((shading == EVEN || shading == BY_LAMPS) && stops_at_floor && which_fighter < 0) floor_find(&part_place, true);
+#ifdef OMK4_APART
+    if (gold_count) {
+        gold_twins_add();
+        return;
+    }
+#endif
     int32_t level = grey_level();
     if (shading == BY_LAMPS) lamps_turn();
     const struct corner *corner = &GLOBAL(struct corner, mesh + 4 + (uint32_t)m->corners);
@@ -481,6 +538,7 @@ static void picture_add(uint32_t picture, ref above) {
 
     corners_of(m->x, m->y, m);
     const uint16_t depth = list_depth ? list_depth : (uint16_t)((int16_t)farthest() / 2 + pushed_back * 32);
+    const hidden_while from(!list_depth ? A_PICTURE : list_depth < 0x8000 ? IN_FRONT : FAR_BEHIND);
     a.depth = b.depth = lens_depth(depth, 512);
     if (!(R6 & 0x40)) {
         corners_take(&a);
@@ -522,6 +580,7 @@ struct letter { ref next; fixed x, y; ref mesh; };
 static void letters_add(void) {
     if (nothing_drawn) return;
     projector_at(&part_place, 16, 7);
+    const hidden_while from(IN_FRONT);
     struct triangle t = {};
     t.depth = 64;
     t.colour[0] = grey(grey_level());
@@ -564,6 +623,7 @@ static void frame_add(void) {
     }
     if (nothing_drawn) return;
     projector_at(&part_place, 16, 7);
+    const hidden_while from(IN_FRONT);
     struct point at[4];
     struct fine exact[4];
     for (int i = 0; i < 4; i++) {
@@ -572,7 +632,7 @@ static void frame_add(void) {
         corner_set(2, p.x, p.y, 0);
         project(2);
         at[i] = {P.shown[2].x, (int16_t)(P.shown[2].y - 1)};
-        exact[i] = {fine_shown[2].x, fine_shown[2].y - 1, fine_shown[2].away, 0, 0};
+        exact[i] = {fine_shown[2].x, fine_shown[2].y - 1, fine_shown[2].away, 0, 0, 0};
     }
     if (!in_front()) return;
     int32_t level = (int32_t)all_light;
@@ -611,6 +671,7 @@ static void bar_add(void) {
     uint32_t mesh = ADDRESS(AR3);
     if (nothing_drawn || (mesh != BARS && mesh != BARS + BAR_BYTES && mesh != BARS + 2 * BAR_BYTES && mesh != BARS + 3 * BAR_BYTES)) return;
     const struct quad *q = VIEW(struct quad, AR1);
+    const hidden_while from(IN_FRONT);
     bool is_full = q->kind == FULL;
     int32_t level = (int32_t)all_light;
     struct triangle t = {};
@@ -700,6 +761,8 @@ static void shadows_add(void) {
     turn_use(&camera_turn_drawn);
     P.at = {0, 0, 0};
     fine_at = {0, 0, 0};
+    fine_unit = 1;
+    const hidden_while from(ON_THE_FLOOR);
     AR0 = the_camera;
     int32_t height = (int32_t)((uint32_t)OBJECT(the_camera)->position.y.bits << 8) >> 16;
     struct triangle t = {};
@@ -742,11 +805,6 @@ static void shadows_add(void) {
 PORT(004bbbb0) { shadows_add(); }
 
 /* ---- parts ------------------------------------------------------------------------------------------------------------------------------------- */
-
-/* More of a part's flags. NOT_SEEN: it was not last time. ITS_OWN: its angles are the camera's, not its object's. */
-enum { PLAIN_ONLY = 0x40, TO_CAMERA = 0x600, ITS_OWN = 0x1000, NOT_SEEN = 0x2000, WAITS = 0xF00000 };
-/* And of an object's. LIT: by the lamps, if a light is with it. */
-enum { FIXED = 2, FLAT_ONES = 0x60, FALLS_APART = 0x4000, HAS_LETTERS = 0x20000, HAS_SHADOW = 0x40000, LIT = 0x80000, A_FIGHTERS = 0x180000 };
 
 static void turn_plain(struct turn *t, int16_t x) {
     for (int i = 0; i < 9; i++) t->m[i] = i % 4 ? 0 : 4096;
@@ -880,6 +938,11 @@ static void part_mesh_draw(ref part, ref above) {
         R0 = AR2 != 0;
         if (!faces_ready(part, mesh->model, mesh->number, R0)) return;
     }
+#ifdef OMK4_APART
+    gold_count = gold_twins(mesh->model, mesh->number, gold_now);
+    if (gold_count == GOLD_HIDES) return;
+    struct gold_until_then { ~gold_until_then() { gold_count = 0; } } only_this;
+#endif
     AR7 = 0x1FFF;
     AR2 += 4;
     R0 = AR6 & MIRRORED;
@@ -1104,6 +1167,39 @@ static void lamps_set(ref object, ref light) {
 }
 PORT(004b8d90) { lamps_set(AR0, AR1); }
 
+#ifdef OMK4_APART
+/* Gold's arena stands where the PC version's does. This one is gone through all the same, because its parts do things on the way, but
+ * nothing of it is seen. */
+struct gold_arena_instead {
+    enum { STAGE = 11 };
+    const struct object *stage;
+    const uint32_t before;
+    struct gold_place from;
+    explicit gold_arena_instead(const struct object *o) : stage(o->kind == STAGE && !nothing_drawn && gold_has_arena() ? o : nullptr), before(nothing_drawn) {
+        if (!stage) return;
+        for (int i = 0; i < 9; i++) from.turn[i] = (float)the_turns[0].m[i] / 4096;
+        from.place[0] = (float)object_seen.x.bits / 65536;
+        from.place[1] = (float)object_seen.y.bits / 65536;
+        from.place[2] = (float)object_seen.z.bits / 65536;
+        nothing_drawn = 1;
+    }
+    ~gold_arena_instead() {
+        if (!stage) return;
+        nothing_drawn = before;
+        ref wheel = stage->numbered ? *VIEW(ref, stage->numbered + 1) : 0;
+        light_used = (int32_t)(flash_frames ? object_light : all_light);
+        const Omk4PortPiece *all;
+        const int32_t first = gold_pieces(&all);
+        gold_arena(&from, light_now(), (int32_t)wheel > 0 ? (float)PART(wheel)->angles.z.bits / 65536 : 0);
+        for (int32_t i = first, end = gold_pieces(&all); i < end; i++) {
+            Omk4PortPiece *p = const_cast<Omk4PortPiece *>(all + i);
+            p->depth = order_of(p->place[2]);
+            p->how |= times_flashed();
+        }
+    }
+};
+#endif
+
 static void object_draw(ref object) {
     struct object *o = OBJECT(object);
     AR0 = object;
@@ -1174,6 +1270,9 @@ static void object_draw(ref object) {
     drawn_object = AR5;
     AR0 = o->parts;
     AR4 = TURN_STACK;
+#ifdef OMK4_APART
+    const gold_arena_instead arena(o);
+#endif
     if (part_draw(o->parts, REF(TURN_STACK), &object_seen, TURN_STACK)) AR2 = REF(0x00AB2C80u);
     if (LEAVE) return;
     FLAGS &= ~(uint32_t)CARRY;

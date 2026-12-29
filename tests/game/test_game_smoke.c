@@ -35,6 +35,21 @@ static void drive_frame(Omk4Game *game, uint32_t p1, uint32_t p2)
     (void)omk4_game_step_and_render(game);
 }
 
+/* A sum over the ported game's memory, but not over the models, which also keep where each of their corners was seen last, and not over the
+ * list of triangles. */
+static uint64_t port_memory(void)
+{
+    enum { FROM = 0x004D3000, MODELS = 0x007AD838, MODELS_END = 0x00AB2278, DRAWN = 0x00F6EE40, DRAWN_END = 0x00F83A10, END = 0x00F9F000 };
+    uint64_t sum = OMK4_FNV1A_64_OFFSET_BASIS;
+    for (uint32_t a = FROM; a < END; a += 4) {
+        if (a == MODELS) a = MODELS_END;
+        if (a == DRAWN) a = DRAWN_END;
+        uint32_t word = omk4_port_word(a);
+        sum = omk4_fnv1a64_update(sum, &word, sizeof word);
+    }
+    return sum;
+}
+
 int main(void)
 {
     Omk4GameLaunchOpts opts;
@@ -164,12 +179,20 @@ int main(void)
             popts.config_path = "/nonexistent_openmk4.cfg";
             popts.headless_frames = 1000;
             popts.port_keys = "190-200:0D,245-260:0D,290-305:0D,350-360:31,420-430:54,500-510:54,580-590:54,660-670:54,760-810:53,820-840:54";
-            Omk4Game *pg = omk4_game_create(&popts);
-            CHECK(pg != NULL && omk4_game_plays_port(pg), "the ported game plays");
-            if (pg) {
+            uint64_t memory[2] = {0, 0};
+            /* And once more with the Dreamcast game's graphics, if its disc is there. That is only about what is seen. */
+            const char *gold_disc = getenv("OPENMK4_GOLD_DISC");
+            for (int gold = 0; gold < (gold_disc && *gold_disc ? 2 : 1); gold++) {
+                popts.gold_disc = gold ? gold_disc : NULL;
+                Omk4Game *pg = omk4_game_create(&popts);
+                CHECK(pg != NULL && omk4_game_plays_port(pg), "the ported game plays");
+                if (!pg) continue;
                 CHECK(omk4_game_run(pg) == 0, "1,000 frames of it");
                 CHECK(omk4_port_word(0x53865C) == 0x10000u && omk4_port_word(0x535EAC) == 0x10000u, "both fighters are there, in good health");
                 CHECK(omk4_port_word(0x538418) == 981u, "and it is the frame of the recorded fight");
+                CHECK((omk4_port_picture().pieces > 20) == (gold == 1), "models from the Dreamcast disc, only with the switch on");
+                memory[gold] = port_memory();
+                CHECK(memory[gold] == memory[0], "the game itself is the same with them and without");
                 omk4_game_destroy(pg);
             }
         }
