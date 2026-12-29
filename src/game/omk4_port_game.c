@@ -323,7 +323,7 @@ static void on_pause(void *user) { menu_opens(user, MENU_PAUSED); }
 enum { /* items */
     TEXT, GO_ON, MOVES, AGAIN, QUIT, OPTIONS, CONTROLS_1, CONTROLS_2, GRAPHICS, SOUND, PLAY, ADDED, FILES, LEAVE, BACK,
     LOOK, LIGHTING, WIDE_SCREEN, FULL_SCREEN, MORE_GRAPHICS, SOUND_VOLUME, MUSIC_VOLUME, SOUND_ON, CONTINUES, DIFFICULTY, ROUNDS, VERSUS, BLOOD, FATALITIES,
-    ARCADE, SKULL, GOLD, FIGHTERS, GOLD_DISC, DEFAULT_KEYS, FIRST_KEY
+    ARCADE, SKULL, GOLD, FIGHTERS, CYBORGS, GOLD_DISC, DEFAULT_KEYS, FIRST_KEY
 };
 static const char *on_off(bool on) { return on ? "ON" : "OFF"; }
 
@@ -486,6 +486,7 @@ static void menu_lines(Omk4PortGame *g)
         add(g, SKULL, "THE SKULL          : %-3s", on_off(cfg->play.skull));
         add(g, GOLD, "DREAMCAST GRAPHICS : %-3s", on_off(cfg->play.gold_graphics && g->gold_disc));
         add(g, FIGHTERS, "GOLD'S FIGHTERS    : %-3s", on_off(cfg->play.gold_fighters && g->gold_disc));
+        if (cfg->play.gold_fighters && g->gold_disc) add(g, CYBORGS, "CYBORG BLOOD       : %-3s", cfg->play.cyborg_oil ? "OIL" : "RED");
         add(g, GOLD_DISC, "DREAMCAST DISC...");
         add(g, TEXT, "%s", "");
         add(g, TEXT, "THE ARCADE MACHINE SHOWED MORE.");
@@ -534,6 +535,7 @@ static void item_does(Omk4PortGame *g, int item, int by)
     case WIDE_SCREEN: cfg->play.wide_screen = !cfg->play.wide_screen; break;
     case ARCADE: cfg->play.arcade_effects = !cfg->play.arcade_effects; break;
     case SKULL: cfg->play.skull = !cfg->play.skull; break;
+    case CYBORGS: cfg->play.cyborg_oil = !cfg->play.cyborg_oil; break;
     case GOLD:
         cfg->play.gold_graphics = !(cfg->play.gold_graphics && g->gold_disc);
         gold_open(g);
@@ -695,7 +697,8 @@ static void piece_add(Omk4PortGame *g, const Omk4PortPicture *p, const Omk4PortP
     const Omk4GoldMesh *mesh = &model->mesh[from->mesh];
     Omk4ScreenPiece all = {.model = model->shown, .lit = (from->how & OMK4_PORT_SHADED) && (mesh->kind == 1 || mesh->kind == 2),
                            .fronts = from->how & OMK4_PORT_FRONTS, .backdrop = from->how & OMK4_PORT_BACKDROP,
-                           .framed = from->how & OMK4_PORT_IN_ORDER, .after = after};             /* pictures end where that game's screen does */
+                           .framed = from->how & OMK4_PORT_IN_ORDER,                              /* pictures end where that game's screen does */
+                           .oily = from->how & OMK4_PORT_OILY, .after = after};
     uint8_t color[4];
     color_at(p, from->how, 0x7FFF, color);
     memcpy(all.turn, from->turn, sizeof all.turn);
@@ -740,6 +743,7 @@ static void scene_add(Omk4PortGame *g)
         const Omk4PortTriangle *t = &p.triangle[p.order[n]];
         const Omk4PortCorner *c = p.corner[p.order[n]];
         int page = (t->how & OMK4_PORT_PAGE) + (t->how & OMK4_PORT_MORE_PAGE ? 16 : 0), mixing = (t->how & OMK4_PORT_MIXING) >> 7;
+        if (t->how & OMK4_PORT_OILY) mixing |= OMK4_SCREEN_OILY;
         uint8_t color[4];
         color_at(&p, t->how, t->colour[0], color);
         if (t->how & OMK4_PORT_UPRIGHT) {
@@ -886,6 +890,7 @@ void omk4_port_game_settings(Omk4PortGame *g)
     gold_open(g);
     extras.gold = cfg->play.gold_graphics && g->gold_disc;
     extras.roster = cfg->play.gold_fighters && g->gold_disc;
+    extras.red_blood = !cfg->play.cyborg_oil;
 }
 
 Omk4PortGame *omk4_port_game_create(const Omk4PortGameParts *parts)

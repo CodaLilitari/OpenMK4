@@ -456,6 +456,7 @@ PORT(00411590) {
     if (object_from_script(REF(0x004D3AD8u))) {
         struct object *drop = OBJECT(AR6);
         const struct object *him = VIEW(struct object, AR4);
+        bleeds(AR6, AR4);
         drop->kind = BLOOD;
         drop->light = effect_light;
         drop->angles.y = him->angles.y;
@@ -485,6 +486,7 @@ void drop_from(void) {
         never_busy();
         if (object_from_script(REF(0x004D3AD8u))) {
             struct object *drop = OBJECT(AR6);
+            bleeds(AR6, ar1);
             drop->kind = BLOOD;
             drop->light = the_camera;
             drop->flags |= 0x4000;
@@ -516,6 +518,7 @@ static void blood_there(ref script, fixed most) {
     struct pointers kept = POINTERS;
     AR4 = AR0;
     if (bursts(script)) {
+        EDIT(struct process, AR0)->r4 |= note_of(AR4);
         place_at_ar4();
         process_place_still(AR0);
     }
@@ -556,6 +559,7 @@ PORT(00412340) { dwindles(0x00412340u, 0.25_f, 11, 0.02_f); }
 static void pool_made(void) {
     if (!object_from_script(R0)) return;
     struct object *pool = OBJECT(AR6);
+    bleeds(AR6, AR1);
     pool->kind = 164;
     pool->position = *VIEW(struct vector, AR1);
     AR0 = pool->parts;
@@ -1490,6 +1494,7 @@ static void hits_there(void) {
     F0 = 0.3_f;
     pool_there();
     if (LEAVE || FLAGS & ZERO) return;
+    bleeds(AR0, AR5);
     camera_forward(0.02_f);
     OBJECT(AR0)->velocity.x = F0;
     OBJECT(AR0)->velocity.z = F1;

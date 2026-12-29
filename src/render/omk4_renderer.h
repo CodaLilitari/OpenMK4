@@ -409,7 +409,8 @@ typedef enum Omk4ScreenMixing {
     OMK4_SCREEN_OPAQUE = 0,
     OMK4_SCREEN_ADDED = 1,
     OMK4_SCREEN_CHECKED = 2, /* every other pixel in Classic SW, and added in the other modes, as with 3dfx */
-    OMK4_SCREEN_HALF = 3
+    OMK4_SCREEN_HALF = 3,
+    OMK4_SCREEN_OILY = 4 /* with one of the others: a picture of blood is drawn as oil */
 } Omk4ScreenMixing;
 typedef struct Omk4ScreenVertex {
     float   x, y;     /* 0, 0 is the upper left corner */
@@ -454,6 +455,7 @@ typedef struct Omk4ScreenPiece {
     bool     fronts;        /* without those of its triangles that look away from the camera */
     bool     backdrop;      /* it hides nothing, however near it is */
     bool     framed;        /* a wide screen does not show more of it than the 640 */
+    bool     oily;          /* as OMK4_SCREEN_OILY */
     float    turn[9];       /* to how the camera sees it, row by row, in the vertices' `away`: 256 for each of the game's units */
     float    place[3];
     float    dark[3];       /* 0 to 1, where no lamp shines */

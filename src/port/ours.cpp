@@ -10,6 +10,7 @@
 #include "roster.h"
 #include "core/omk4_gold_ours.h"
 #include "effects.h"
+#include "extras.h"
 #include "gold.h"
 #include <math.h>
 
@@ -301,8 +302,75 @@ PORT(0005d030) {                                   /* before the fork is drawn *
     int32_t coil = (int32_t)(length / OMK4_OURS_COIL_STEP + 0.5f);
     if (coil < 1) coil = 1;
     if (coil > OMK4_OURS_COILS) coil = OMK4_OURS_COILS;
-    if (loose) rope_now = {(uint32_t)(FIRST_COIL + coil - 1), length / ((float)coil * OMK4_OURS_COIL_STEP)};
-    else rope_now = {ROPE, length};
+    if (loose) rope_now = {(uint32_t)(FIRST_COIL + coil - 1), length / ((float)coil * OMK4_OURS_COIL_STEP), MOTION(AR1)->with};
+    else rope_now = {ROPE, length, MOTION(AR1)->with};
+}
+
+/* ---- plates on the chest ---------------------------------------------------------------------------------------------------------------- */
+
+/* When cyborgs fire from the chest they stand as if something opened there, and in Gold nothing does. Coda gave them plates that open
+ * (native/mkg_launcher.h). The game knows nothing of it: how far they are open goes by the picture of his movement. He stays at the last
+ * one of the first movement for as long as something comes out. */
+uint32_t plates_of(ref object) {
+    const struct object *he = VIEW(struct object, object);
+    const float t = (float)he->frame;
+    float open = 0;
+    if (he->animation == golds_ref(TO_BRACE)) open = t / 12;
+    else if (he->animation == golds_ref(BRACED)) open = (12 - t) / 10;
+    else if (he->animation == REF(harpoon_poses)) open = t < 20 ? (t - 6) / 12 : (75 - t) / 14;
+    open = open < 0 ? 0 : open > 1 ? 1 : open;
+    const uint32_t step = (uint32_t)(open * open * (3 - 2 * open) * (float)OMK4_OURS_PLATES_STEPS + 0.5f);
+    return step ? OMK4_OURS_PLATES + step - 1 : 0;
+}
+
+/* The rope is a piece that goes with the fork, and it goes straight back from there, but he does not look quite that way. So its end is put
+ * into the barrel. Either of the two may be drawn first. */
+static struct { Omk4PortPiece *rope; const Omk4PortPiece *plates; } harpoons[2];
+void no_rope_yet(void) { harpoons[0] = harpoons[1] = {}; }
+void rope_meets_barrel(Omk4PortPiece *piece, ref object) {
+    const bool is_rope = rope_now.mesh;
+    if (!is_rope && !(gold_has_plates(piece->file) && piece->mesh >= OMK4_OURS_PLATES)) return;
+    auto &his = harpoons[(is_rope ? rope_now.whose : object) == fighter_2];
+    if (is_rope) his.rope = piece;
+    else his.plates = piece;
+    if (!his.rope || !his.plates) return;
+    const float open = (float)(his.plates->mesh - OMK4_OURS_PLATES + 1) / (float)OMK4_OURS_PLATES_STEPS;
+    const float end[3] = {OMK4_OURS_BARREL(open)}, length = his.rope->mesh == ROPE ? 1 : (float)(his.rope->mesh - FIRST_COIL + 1) * OMK4_OURS_COIL_STEP;
+    for (int row = 0; row < 3; row++) {
+        const float *turn = &his.plates->turn[3 * row];
+        const float there = his.plates->place[row] + turn[0] * end[0] + turn[1] * end[1] + turn[2] * end[2];
+        his.rope->turn[3 * row + 2] = (his.rope->place[row] - there) / length;
+    }
+}
+
+/* ---- oil ------------------------------------------------------------------------------------------------------------------------------------- */
+
+/* Coda's idea, too (native/mkg_cyber_effects.h). There it is blood on which hardly any light falls. Here the renderer makes it black. */
+static bool has_oil(uint32_t side) {
+    const uint32_t he = side ? character_2 : character_1;
+    return (he == CYRAX || he == SEKTOR || (is_ours(he) && he != HUMAN_SMOKE)) && !(side ? meat_2 : meat_1);
+}
+/* In every frame the two get their notes, and from them it goes on to what flies off. They keep it when a partner takes their place. */
+void notes_given(void) {
+    if (!roster_on || (game_phase != 4 && game_phase != 11) || !(has_oil(0) || has_oil(1))) return;
+    for (uint32_t side = 0; side < 2; side++) {
+        const ref he = side ? fighter_2 : fighter_1;
+        if (he) OBJECT(he)->flags = (OBJECT(he)->flags & ~(uint32_t)NOTES) | (has_oil(side) ? HAS_OIL : HAS_BLOOD);
+    }
+}
+uint32_t note_of(ref who) {
+    enum : uint32_t { OBJECTS = 200, WORDS = sizeof(struct object) / 4, ITS_PLACE = offsetof(struct object, position) / 4 };
+    const uint32_t word = (who - the_objects) % WORDS;
+    if (!roster_on || (who - the_objects) / WORDS >= OBJECTS || (word && word != ITS_PLACE)) return 0;
+    return VIEW(struct object, who - word)->flags & NOTES;
+}
+static bool within(uint32_t number, uint32_t first, uint32_t last) { return number - first <= last - first; }
+bool shows_oil(uint32_t flags, uint32_t model, uint32_t mesh) {
+    enum : uint32_t { SHARED = 0x0050908C, SHARED_2 = 0x0050F290 };                       /* of the two files for all fights only blood, not flesh or bones */
+    if (!roster_on || extras.red_blood || flags & HAS_BLOOD) return false;
+    if (!(flags & HAS_OIL) && !((round_winner == 1 || round_winner == 2) && has_oil(round_winner == 1))) return false;
+    if (model == SHARED) return mesh <= 12 || within(mesh, 145, 161);
+    return model == SHARED_2 && (within(mesh, 36, 40) || within(mesh, 74, 99) || within(mesh, 124, 152));
 }
 
 /* ---- vapour ------------------------------------------------------------------------------------------------------------------------------- */

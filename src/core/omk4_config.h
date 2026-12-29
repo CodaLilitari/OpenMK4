@@ -107,6 +107,7 @@ typedef struct Omk4PlayConfig {
     bool     gold_graphics;   /* fighters, weapons and arenas as in Mortal Kombat Gold, the Dreamcast game, */
     bool     gold_fighters;   /* and the fighters that only that game has, */
     char     gold_disc[OMK4_MAX_PATH]; /* whose disc is there: a .chd or .gdi image, or a folder with its files */
+    bool     cyborg_oil;      /* the cyborgs among those fighters bleed oil */
 } Omk4PlayConfig;
 
 typedef struct Omk4Config {

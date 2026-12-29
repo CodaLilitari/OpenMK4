@@ -638,6 +638,84 @@ static bool bomb_make(Omk4GoldDisc *disc, Omk4GoldModel *m)
     return good;
 }
 
+/* ---- plates that open ----------------------------------------------------------------------------------------------------------------------- */
+
+/* What the cyborgs fire from the chest comes out from between two plates. The upper one lifts and the lower one drops, and a short barrel
+ * comes out of the dark behind them. How large they are, how they turn and where their texels lie is Coda's (native/mkg_launcher.h). */
+enum { BARREL_SIDES = 10, PLATES_FACES = 1 + 2 * 5 + 2 * BARREL_SIDES, PAGE_WIDE = 512, PAGE_HIGH = 256 };
+typedef struct Point { float x, y, z, u, v; } Point;  /* u and v in texels */
+static void face_add(Builder *b, Point one, Point two, Point three, Point four)
+{
+    const Point *of[4] = {&one, &two, &three, &four};
+    uint32_t corner[4];
+    for (int k = 0; k < 4; k++) corner[k] = corner_add(b, (Omk4GoldCorner){{0, 0, -1}, {of[k]->x, of[k]->y, of[k]->z}, of[k]->u / PAGE_WIDE, of[k]->v / PAGE_HIGH});
+    triangle_add(b, corner[0], corner[1], corner[2]);
+    triangle_add(b, corner[2], corner[1], corner[3]);
+}
+/* From one line across the chest to another. */
+typedef struct Across { float y, z; } Across;
+static void band_add(Builder *b, float half, Across from, Across to, float u, float half_u, float from_v, float to_v)
+{
+    face_add(b, (Point){-half, from.y, from.z, u - half_u, from_v}, (Point){half, from.y, from.z, u + half_u, from_v},
+             (Point){-half, to.y, to.z, u - half_u, to_v}, (Point){half, to.y, to.z, u + half_u, to_v});
+}
+static void plates_at(Builder *b, float open)
+{
+    const float barrel[3] = {OMK4_OURS_BARREL(open)}, middle = barrel[1], end = barrel[2], half = 0.123f, angle = 1.7f * open;
+    band_add(b, 0.132f, (Across){middle - 0.117f, -0.142f}, (Across){middle + 0.117f, -0.153f}, 233, 2, 85, 89);         /* the dark */
+    for (int side = -1; side <= 1; side += 2) {
+        const float s = (float)side, thick_y = 0.021f * s * sinf(angle), thick_z = -0.021f * cosf(angle);
+        const Across hinge = {middle + 0.113f * s, -0.149f}, lip = {hinge.y - 0.114f * s * cosf(angle), hinge.z - 0.139f * sinf(angle)};
+        const Across hinge_out = {hinge.y + thick_y, hinge.z + thick_z}, lip_out = {lip.y + thick_y, lip.z + thick_z};
+        band_add(b, half, hinge_out, lip_out, 47, 20, side < 0 ? 32 : 84, 58);
+        band_add(b, half, hinge, lip, 201, 4, 57, 77);
+        band_add(b, half, lip, lip_out, 47, 20, 53, 57);
+        for (int edge = -1; edge <= 1; edge += 2) {
+            const float x = half * (float)edge;
+            face_add(b, (Point){x, hinge.y, hinge.z, 204, 61}, (Point){x, lip.y, lip.z, 204, 70}, (Point){x, hinge_out.y, hinge_out.z, 210, 61},
+                     (Point){x, lip_out.y, lip_out.z, 210, 70});
+        }
+    }
+    for (int i = 0; i < BARREL_SIDES; i++) {
+        const float t = (float)i * (6.2831853f / BARREL_SIDES), next = (float)(i + 1) * (6.2831853f / BARREL_SIDES);
+        const float x[2] = {cosf(t), cosf(next)}, y[2] = {sinf(t), sinf(next)}, u = 279 + x[0];
+        const int rim = y[0] < -0.25f ? 0 : y[0] > 0.25f ? 1 : 2;                         /* one colour for each side of it */
+        static const float rim_u[] = {29, 322, 396}, rim_v[] = {113, 89, 209};
+        Point outside[2], inside[2], front[2];
+        for (int k = 0; k < 2; k++) {
+            front[k] = (Point){0.073f * x[k], middle + 0.073f * y[k], end, u, 65};
+            outside[k] = (Point){front[k].x, front[k].y, -0.139f, u, 67};
+            inside[k] = (Point){0.051f * x[k], middle + 0.051f * y[k], end + 0.009f, rim_u[rim], rim_v[rim]};
+        }
+        face_add(b, front[0], front[1], outside[0], outside[1]);
+        for (int k = 0; k < 2; k++) front[k].u = rim_u[rim], front[k].v = rim_v[rim];
+        face_add(b, front[0], front[1], inside[0], inside[1]);
+    }
+}
+static bool plates_add(Omk4GoldModel *m)
+{
+    enum { MESHES = 1 + OMK4_OURS_PLATES_STEPS, CORNERS = OMK4_OURS_PLATES_STEPS * PLATES_FACES * 4, INDICES = OMK4_OURS_PLATES_STEPS * PLATES_FACES * 6 };
+    if (!m->pages || m->page[0].width != PAGE_WIDE || m->page[0].height != PAGE_HIGH || m->meshes > OMK4_OURS_PLATES || m->meshes + 1 < OMK4_OURS_PLATES) return true;
+    Omk4GoldMesh *mesh = realloc(m->mesh, (m->meshes + MESHES) * sizeof *mesh);
+    if (mesh) m->mesh = mesh;
+    Omk4GoldRun *run = realloc(m->run, (m->runs + MESHES) * sizeof *run);
+    if (run) m->run = run;
+    Omk4GoldCorner *corner = realloc(m->corner, (m->corners + CORNERS) * sizeof *corner);
+    if (corner) m->corner = corner;
+    uint32_t *index = realloc(m->index, (m->indices + INDICES) * sizeof *index);
+    if (index) m->index = index;
+    if (!mesh || !run || !corner || !index) return false;
+    Builder b = {m, m->meshes + MESHES, m->corners + CORNERS, m->indices + INDICES};
+    if (m->meshes < OMK4_OURS_PLATES) mesh_begins(&b, 0);                                /* Cyrax without his mask has one mesh less */
+    for (int step = 1; step <= OMK4_OURS_PLATES_STEPS; step++) {
+        mesh_begins(&b, 1);
+        run_begins(&b, OMK4_GOLD_SOLID);
+        plates_at(&b, (float)step / OMK4_OURS_PLATES_STEPS);
+    }
+    return true;
+}
+static bool has_plates(const char *file) { return !strcmp(file, "CY_GEO") || !strcmp(file, "CY_A_GEO") || !strcmp(file, "SE_GEO") || !strcmp(file, "SE_A_GEO"); }
+
 /* ---- by their names ------------------------------------------------------------------------------------------------------------------------- */
 
 bool omk4_gold_ours_read(Omk4GoldDisc *disc, const char *name, Omk4GoldModel *m)
@@ -651,14 +729,14 @@ bool omk4_gold_ours_read(Omk4GoldDisc *disc, const char *name, Omk4GoldModel *m)
     else if (!strcmp(name, "OURS_MEA")) good = meat_picture(disc, m);
     else if (!strcmp(name, "OURS_FOR")) good = harpoon_make(disc, m);
     else if (!strcmp(name, "OURS_BOM")) good = bomb_make(disc, m);
-    else if (!colon) return omk4_gold_model_read(disc, name, m);
     else {
         char file[16];
-        if ((size_t)(colon - name) >= sizeof file) return false;
-        memcpy(file, name, (size_t)(colon - name));
-        file[colon - name] = 0;
+        const size_t length = colon ? (size_t)(colon - name) : strlen(name);
+        if (length >= sizeof file) return false;
+        memcpy(file, name, length);
+        file[length] = 0;
         if (!omk4_gold_model_read(disc, file, m)) return false;
-        good = coloured(m, file, colon + 1);
+        good = (!colon || coloured(m, file, colon + 1)) && (!has_plates(file) || plates_add(m));
     }
     if (!good) omk4_gold_model_free(m);
     return good;

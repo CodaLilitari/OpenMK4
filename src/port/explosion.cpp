@@ -4,6 +4,7 @@
  */
 #include "effects.h"
 #include "extras.h"
+#include "roster.h"
 
 struct flight {                                    /* how a part of him flies off */
     struct vector direction;                       /* as he stands, a tenth of it a frame */
@@ -73,6 +74,7 @@ static void flies_off(void) {
     if (!(FLAGS & ZERO)) {
         same_side_as_he();
         OBJECT(AR4)->flags = R0 | 0x4000;
+        bleeds(AR4, AR6);
         OBJECT(AR4)->light = effect_light;
         part_and_motion_with(R0 = R2);
         AR3 = AR0;
@@ -142,6 +144,7 @@ static int head_comes_off(void) {
     head->light = effect_light;
     same_side_as_he();
     head->flags |= R0;
+    bleeds(AR4, AR6);
     head->spin.z = 0.08_f;
     motions_start_over();
     parts_find_places();
@@ -317,6 +320,7 @@ static void rest_flies(void) {
     piece->light = effect_light;
     same_side_as_he();
     piece->flags = R0 | 0x4000;
+    bleeds(AR4, AR6);
     struct motion *m = MOTION(AR1);
     m->flags |= SIZED;
     m->size = 1.1_f;

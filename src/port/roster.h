@@ -108,12 +108,22 @@ ref cloud_of_smoke(void), flash_of_ice(void);      /* scripts */
 enum : uint32_t { FREEZES = 64 };                  /* a blow from afar: Cyber Sub-Zero's bomb */
 ref freezing_blow(void);
 void harpoon_begins(void);                         /* the spear AR0 is cyborg Smoke's */
-extern struct rope { uint32_t mesh; float longer; } rope_now;                            /* behind the piece that is drawn now. 0: there is none */
+extern struct rope { uint32_t mesh; float longer; ref whose; } rope_now;                 /* behind the piece that is drawn now. 0: there is none */
+uint32_t plates_of(ref object);                    /* the mesh that shows the plates on the chest of the cyborg who is drawn. 0: they are closed */
+void rope_meets_barrel(struct Omk4PortPiece *piece, ref object), no_rope_yet(void);        /* one of the two has been drawn; and a new picture begins */
 ref freeze_bomb(void);
 ref ours_helmet(uint32_t side);                    /* what Smoke has in his hand where Scorpion has his mask */
 ref ours_spine(void);                              /* what hangs from the head that Cyber Sub-Zero has torn off */
 /* Four sounds that the engine makes (omk4_gold_ours.h): the names, and who has won. They are one more bank. */
 enum : uint32_t { SAYS_SMOKE = 10500, SMOKE_WINS = 10505, SAYS_CYBER = 10510, CYBER_WINS = 10515, OURS_SPEECH = 25 };
+/* Cyborgs bleed oil, unless extras.red_blood says otherwise. The pictures are the same for everybody. So what flies off a fighter gets a note
+ * whose it is, among the flags of its object. What has none is the loser's, once there is one. A process that will set off bursts has the note
+ * in its R4, beside their kind. */
+enum : uint32_t { HAS_OIL = 1u << 28, HAS_BLOOD = 1u << 29, NOTES = HAS_OIL | HAS_BLOOD };
+void notes_given(void);                            /* before every frame */
+uint32_t note_of(ref who);                         /* a fighter, something that has come off one, or the place of either */
+static inline void bleeds(ref object, ref who) { OBJECT(object)->flags |= note_of(who); }
+bool shows_oil(uint32_t flags, uint32_t model, uint32_t mesh);                           /* drawing.cpp: a picture of blood, but black */
 uint32_t gold_tree(uint32_t address);              /* roster.cpp: a model in Gold's program is wanted here, too. It has so many bytes */
 uint32_t own_script(uint32_t script);              /* for the fighter whose process this is: his own one instead of that of the PC version */
 
@@ -151,6 +161,9 @@ static inline uint32_t own_script(uint32_t script) { return script; }
 enum : uint32_t { SMOKY };
 static inline ref cloud_of_smoke(void) { return 0; }
 static inline void meat_comes(void) {}
+enum : uint32_t { NOTES = 0 };
+static inline uint32_t note_of(ref) { return 0; }
+static inline void bleeds(ref, ref) {}
 static inline ref in_table(uint32_t table, uint32_t row) { return REF(table) + row; }
 static inline uint32_t bank_of(uint32_t character) { return character; }
 static inline uint32_t any_fighter(uint32_t among) { return random_below(R0 = among); }

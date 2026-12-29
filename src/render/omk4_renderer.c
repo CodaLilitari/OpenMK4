@@ -142,7 +142,7 @@ struct Omk4Renderer {
     uint32_t    screen_room; /* vertices */
     OMK4_GLuint piece_prog;
     struct {
-        OMK4_GLint scale, turn, place, dark, lamp, lamp_color, color, lit, page, mode, smooth;
+        OMK4_GLint scale, turn, place, dark, lamp, lamp_color, color, lit, page, mode, smooth, oily;
     } upiece;
     bool        drew_screen_this_frame;
 
@@ -3469,6 +3469,12 @@ static const char *k_vs_screen =
     "    gl_Position = vec4(at * aPlace.z, behind * aPlace.z, aPlace.z);\n"
     "}\n";
 
+/* A picture of blood, but it is oil: black, and what is bright in the picture gleams a little. */
+#define OIL \
+    "vec3 oil(vec3 blood) {\n" \
+    "    float bright = smoothstep(0.25, 1.0, max(blood.r, max(blood.g, blood.b)));\n" \
+    "    return vec3(0.010, 0.010, 0.013) + vec3(0.120, 0.125, 0.145) * bright;\n" \
+    "}\n"
 /* All ways to mix use the same blending: what is there keeps 1 - alpha, and the colour is added. uLike is the renderer's mode:
  * 0 as the original's software renderer, 1 as with 3dfx, where what is transparent still darkens the edge, and 2 with clean edges. */
 static const char *k_fs_screen =
@@ -3484,6 +3490,7 @@ static const char *k_fs_screen =
     "    int page = int(vKind.x + 0.5);\n"
     "    return texelFetch(uPages, on + 256 * ivec2(page & 3, page >> 2), 0);\n"
     "}\n"
+    OIL
     "void main() {\n"
     "    vec4 color;\n"
     "    if (uLike == 0) {\n"
@@ -3497,6 +3504,10 @@ static const char *k_fs_screen =
     "    }\n"
     "    if (color.a < 0.004) discard;\n"
     "    int mixing = int(vKind.y + 0.5);\n"
+    "    if (mixing >= 4) {\n"
+    "        color.rgb = oil(color.rgb) * color.a;\n"
+    "        mixing -= 4;\n"
+    "    }\n"
     "    color.rgb *= vColor;\n"
     "    if (mixing == 3) {\n"
     "        color *= 0.5;\n"
@@ -3544,9 +3555,12 @@ static const char *k_fs_piece =
     "uniform sampler2D uPage;\n"
     "uniform int uMode;\n"
     "uniform int uSmooth;\n" /* the edge of what is cut out goes over several samples of a pixel */
+    "uniform int uOily;\n"
     "out vec4 FragColor;\n"
+    OIL
     "void main() {\n"
     "    vec4 color = texture(uPage, vTexel);\n"
+    "    if (uOily != 0) color.rgb = oil(color.rgb);\n"
     "    if (uMode == 2) {\n"
     "        FragColor = vec4(color.rgb * vColor * color.a, 0.0);\n"
     "        return;\n"
@@ -3651,7 +3665,8 @@ static bool pieces_ready(Omk4Renderer *r) {
     const struct { OMK4_GLint *to; const char *name; } all[] = {
         {&r->upiece.scale, "uScale"}, {&r->upiece.turn, "uTurn"}, {&r->upiece.place, "uPlace"}, {&r->upiece.dark, "uDark"},
         {&r->upiece.lamp, "uLamp"}, {&r->upiece.lamp_color, "uLampColor"}, {&r->upiece.color, "uColor"}, {&r->upiece.lit, "uLit"},
-        {&r->upiece.page, "uPage"}, {&r->upiece.mode, "uMode"}, {&r->upiece.smooth, "uSmooth"}};
+        {&r->upiece.page, "uPage"}, {&r->upiece.mode, "uMode"}, {&r->upiece.smooth, "uSmooth"},
+        {&r->upiece.oily, "uOily"}};
     for (size_t i = 0; i < sizeof all / sizeof *all; ++i) *all[i].to = gl->GetUniformLocation(r->piece_prog, all[i].name);
     return true;
 }
@@ -3763,6 +3778,7 @@ static void piece_draw(Omk4Renderer *r, const Omk4ScreenPiece *p) {
     gl->Uniform3fv(r->upiece.color, 1, p->color);
     gl->Uniform1i(r->upiece.lit, p->lit);
     gl->Uniform1i(r->upiece.mode, p->mode);
+    gl->Uniform1i(r->upiece.oily, p->oily);
     if (p->lit) {
         gl->Uniform3fv(r->upiece.dark, 1, p->dark);
         gl->Uniform3fv(r->upiece.lamp, 2, p->lamp[0]);

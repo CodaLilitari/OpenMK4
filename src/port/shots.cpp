@@ -608,6 +608,7 @@ PORT(00499b30) {
 PORT(00499b90) {                           /* it bites, and flies on */
     R0 = 7;
     if (R7 != 1) {
+        bleeds(AR6, SELF->opponent);       /* the blood comes from the skull, but it is his */
         bleed();
         if (LEAVE) return;
     }

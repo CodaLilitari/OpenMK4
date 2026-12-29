@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 enum { FLASH = 114 };                              /* a kind of object */
 #define GRAVITY     0.0035_f
@@ -98,6 +99,7 @@ PORT(00411a50) {
     for (;;) {
         if (!object_from_script(REF(0x004D3AD8u))) break;
         struct object *o = OBJECT(AR6);
+        bleeds(AR6, AR4);
         o->kind = BLOOD;
         o->light = the_camera;                     /* which is no light: it is drawn as it is */
         o->flags |= 0x4000;
@@ -187,6 +189,7 @@ static int splash_piece(const struct splash *s) {
     if (!object_from_script(s->script)) return 0;
     struct object *o = OBJECT(AR6);
     const struct vector *velocity = (const struct vector *)SELF->local;
+    bleeds(AR6, AR4);
     o->kind = BLOOD;
     object_go_to(AR6, AR4);
     o->position.y = s->height + o->position.y;
@@ -241,6 +244,7 @@ PORT(004109b0) {
  * Zero is set if there was no room. */
 void flash_begin(void) {
     if (!object_from_script(REF(0x004D39E8u))) return;
+    bleeds(AR6, AR4);
     AR6 = AR0;
     AR1 = REF(0x005104B8u);
     part_from_mesh(AR1);
@@ -299,6 +303,7 @@ static void bursts_from_object(void) {
     process_start(0x0049DB30u, 192);
     if (FLAGS & CARRY) return;
     struct process *p = EDIT(struct process, AR0);
+    p->r4 |= note_of(AR6);
     p->place = OBJECT(AR6)->position;
     p->place.y = OBJECT(AR6)->position.y - 0.4_f;
     process_place_still(AR0);

@@ -54,7 +54,16 @@ The bomb freezes whoever is near when it goes off. The pause menu has a page for
 
 ![Meat and Cyber Sub-Zero before a match of two](screenshots/our-fighters-meat.png)
 
-They have no story and no ending. Two things that OpenMKGold has are not here: the plates on a cyborg's chest don't open, and cyborgs have no oil in them, but blood.
+They have no story and no ending.
+
+## Plates and oil
+
+Two more things that Coda made for OpenMKGold, for the four cyborgs: Cyrax, Sektor, Smoke and Cyber Sub-Zero.
+
+![Smoke's harpoon has hit Cyrax, who loses oil](screenshots/gold-fighters-oil.png)
+
+- **Plates on the chest.** When a cyborg fires something from his chest, two plates open there, and a short barrel comes out between them. That goes for Cyrax's net and bombs, Sektor's rockets, Smoke's harpoon and Cyber Sub-Zero's bomb, and for one finishing move each of Cyrax's and Sektor's. In Gold it all comes out of a closed chest.
+- **Black oil.** Cyborgs bleed oil. Whoever fights them still bleeds blood, and so do human Smoke and Meat. If you would rather have red blood everywhere, change **CYBORG BLOOD**, below GOLD'S FIGHTERS, to RED, or write `cyborg_oil = 0` under `[play]` in the settings. **BLOOD**, the option of 1998, turns off both.
 
 ## What is different from Gold
 
@@ -72,6 +81,8 @@ Both programs come from the arcade's, and go the same way: the same routines, th
 - **What these need**, scripts, animations, blows, lists of buttons and rows of the tables, is read from Gold's program, `1ST_READ.BIN`, when the option is turned on ([`roster.cpp`](../src/port/roster.cpp)). It has a place of its own in the game's memory, always at the same distance from where it is on the Dreamcast. What is different is changed on the way: Gold has floating-point numbers, and its angles are written in another way. [`roster_tables.h`](../src/port/roster_tables.h) says what lies where.
 - **Models, voices and films** come from Gold's files. [file-formats.md](file-formats.md#mortal-kombat-golds-models) describes them.
 - **Smoke, Cyber Sub-Zero and human Smoke** are three more numbers after Gold's. Where a table has no row for them, they have that of Scorpion or Sub-Zero. What is their own is put together in Gold's format, in a place right below Gold's data ([`ours.cpp`](../src/port/ours.cpp)): Sektor's or Sub-Zero's body with another texture file, lists of buttons, the harpoon and its script, the bomb. The files behind that are made from the disc's when they are wanted ([`omk4_gold_ours.c`](../src/core/omk4_gold_ours.c)): other colours for armour and cloth, portraits, names from the letters of others, a picture of Meat, the fork and its coiled rope, and the announcer's "Smoke" and "Cyber Sub-Zero", cut from what he says of others.
+- **The plates** are made with a cyborg's body when it is read: 16 more meshes behind its own, each of them a little farther open. Which one is drawn goes by the picture of his movement. The game itself knows nothing of it.
+- **For the oil**, the renderer makes the game's pictures of blood black. They are the same for everybody, and the game does not remember whom they come from. So OpenMK4 writes it into two bits of an object's flags that the 1998 program does not use, and hands it on to whatever flies off him ([`ours.cpp`](../src/port/ours.cpp)). What has no such note is the loser's.
 
 One rule of Gold's was needed for the six alone. In a throw, one command waits until the thrower is at a certain picture of his movement. In Gold it is enough if either of the two is (`0x8C0E02C0`; `0x0045BB60` on the PC). Baraka's never gets as far as his script says, and without that he held on to his opponent for ever.
 
@@ -81,7 +92,8 @@ One rule of Gold's was needed for the six alone. In a throw, one command waits u
 - **The computer against itself:** each of the six against all 21, and each of the fifteen against the six, 216 matches of up to 9,000 frames. **Finishing moves:** both of each of the six on all 21, and both of each of the fifteen on the six.
 - **Random buttons and random menus:** more than 500 sessions, most of them of 150,000 frames, almost 300 hours of play, with this option alone and with all of them, some in which the options kept changing, and some with Kombat Kodes on. In the last 300 or so a guard was on the addresses that the 1998 program does not have, and another one told when somebody was stuck or had left the arena. What they found has been [mended](port.md#where-the-1998-program-stops), and in the last 220, with our three, they found nothing.
 - **Ours:** the computer against itself, each of the three against everybody, 141 matches of 12,000 frames, and as many shorter ones with all options on. All of their finishing moves on everybody, and everybody's on them, 282 in all. The guard found nothing there. Every move and finishing move has been looked at, and done with its buttons.
-- **A damaged disc** does no harm: what is made for ours was made 1,500 times from files with wrong or missing bytes.
+- **Plates and oil:** every finishing move of all 26 on Cyrax and Sektor, those of seven fighters on Smoke and Cyber Sub-Zero, and 48 sessions of random buttons, 60,000 frames each, with a watch on blood that is red although a cyborg takes part. What it still finds in a fight is a human's. With red blood chosen, 26 fights went as they had gone before there were plates and oil, and 25 of them ended with the very same picture. In the other one Cyber Sub-Zero's plates were open. The guard found nothing in 24 more sessions, 104 matches of the computer against itself and everybody's finishing moves on the four. Whose blood it is and how far the plates are open has [a test](../tests/port/test_roster.cpp) that needs no disc.
+- **A damaged disc** does no harm: what is made for ours was made 1,500 times from files with wrong or missing bytes, and the bodies with their plates 600 times.
 - **With the option off**, the pictures are the same as before, and the [comparison with the original](port.md#how-it-is-checked) agrees.
 
 Nobody has played it at a real PC yet.

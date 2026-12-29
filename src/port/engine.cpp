@@ -367,6 +367,7 @@ void omk4_port_frame(const uint16_t held[2], bool enter, bool drawn) {
     ours.enter = enter;
     switches_set(held);
     gold_frame(drawn, is_paused);
+    notes_given();
     program_goes_on(drawn);
 }
 void omk4_port_wants_pause(void) { GLOBAL(uint32_t, 0x0054179Cu) = 1; }

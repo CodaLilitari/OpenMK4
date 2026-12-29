@@ -159,6 +159,7 @@ void omk4_config_set_defaults(Omk4Config *cfg)
     cfg->play.skull = false;
     cfg->play.gold_graphics = false;
     cfg->play.gold_fighters = false;
+    cfg->play.cyborg_oil = true; /* there are none without them */
 }
 
 static void apply_binding_kv(Omk4PlayerBindings *b, const char *key, const char *val)
@@ -260,6 +261,8 @@ Omk4Result omk4_config_load(Omk4Config *cfg, const char *path)
                 play->gold_graphics = parse_bool(val);
             } else if (strcmp(key, "gold_fighters") == 0) {
                 play->gold_fighters = parse_bool(val);
+            } else if (strcmp(key, "cyborg_oil") == 0) {
+                play->cyborg_oil = parse_bool(val);
             } else if (strcmp(key, "gold_disc") == 0) {
                 copy_str(play->gold_disc, sizeof(play->gold_disc), val);
             }
@@ -406,6 +409,7 @@ Omk4Result omk4_config_save(const Omk4Config *cfg, const char *path)
     fprintf(fp, "skull = %d\n", cfg->play.skull ? 1 : 0);
     fprintf(fp, "gold_graphics = %d\n", cfg->play.gold_graphics ? 1 : 0);
     fprintf(fp, "gold_fighters = %d\n", cfg->play.gold_fighters ? 1 : 0);
+    fprintf(fp, "cyborg_oil = %d\n", cfg->play.cyborg_oil ? 1 : 0);
     fprintf(fp, "gold_disc = %s\n\n", cfg->play.gold_disc);
 
     fprintf(fp, "[video]\n");

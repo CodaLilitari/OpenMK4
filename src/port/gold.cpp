@@ -119,6 +119,16 @@ uint32_t gold_file_named(const char *name) {
     return file;
 }
 
+bool gold_has_plates(uint32_t file) {
+    static constexpr const char *bodies[] = {"CY_GEO", "CY_A_GEO", "SE_GEO", "SE_A_GEO"};
+    const char *name = file < FILES ? omk4_port_gold_file(file) : "";
+    for (const char *body : bodies) {
+        const size_t length = strlen(body);
+        if (!strncmp(name, body, length) && (!name[length] || name[length] == ':')) return true;
+    }
+    return false;
+}
+
 static const uint8_t *program;                     /* 1ST_READ.BIN, or null */
 static size_t program_bytes;
 static int8_t there[FILES];                        /* 1: the engine has it. -1: it does not. 0: nobody has asked yet */
@@ -211,7 +221,10 @@ int32_t gold_pieces(const Omk4PortPiece **first) {
     return piece_count;
 }
 void gold_frame(bool drawn, bool paused) {
-    if (drawn) piece_count = 0;
+    if (drawn) {
+        piece_count = 0;
+        no_rope_yet();
+    }
     if (!paused) ticks++;
 }
 

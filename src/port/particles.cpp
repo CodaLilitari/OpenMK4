@@ -7,6 +7,7 @@
 #include "extras.h"
 #include "game.h"
 #include "memory.h"
+#include "roster.h"
 
 enum { PARTICLES = 400, IN_GOLD = 800, PARTICLE_WORDS = sizeof(struct particle) / 4 };
 #define PARTICLE(r)      EDIT(struct particle, r)
@@ -239,9 +240,12 @@ static void burst_of(ref burst, uint32_t count) {
     struct pointers kept = POINTERS;
     const struct burst *b = VIEW(struct burst, burst);
     AR3 = burst;
+    const uint32_t r4 = R4;                        /* the kind of these, and in the engine also whose blood it is (roster.h) */
+    R4 = r4 & ~(uint32_t)NOTES;
     if (object_from_script(b->script)) {
         ref object = AR6;
         OBJECT(object)->kind = R4;
+        OBJECT(object)->flags |= r4 & NOTES;
         object_place_by_process(object);
         OBJECT(object)->light = effect_light;
         AR2 = b->routine;
@@ -269,6 +273,7 @@ static void burst_of(ref burst, uint32_t count) {
         }
     }
     if (LEAVE) return;
+    R4 = r4;
     POINTERS = kept;
 }
 

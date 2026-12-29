@@ -501,6 +501,7 @@ void ring_there(void) {
     ref ar1 = AR1, ar4 = AR4, ar6 = AR6;
     AR4 = AR6;
     if (object_from_script(REF(0x004D3DD8u))) {
+        bleeds(AR6, AR4);
         sized(1.5_f);
         object_go_to(AR6, AR4);
         show_in_world();

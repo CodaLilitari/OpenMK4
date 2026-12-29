@@ -100,7 +100,8 @@ enum {
     OMK4_PORT_SHADED = 0x10, OMK4_PORT_UPRIGHT = 0x20,                            /* UPRIGHT: a rectangle from the first corner to the last */
     OMK4_PORT_MIXING = 0x180, OMK4_PORT_ADDED = 0x80, OMK4_PORT_CHECKED = 0x100, OMK4_PORT_HALF = 0x180,
     OMK4_PORT_FRONTS = 0x200, OMK4_PORT_BACKDROP = 0x400, OMK4_PORT_IN_ORDER = 0x800,                         /* only of pieces (below) */
-    OMK4_PORT_FLASHED = 0x3000                     /* so many times it gets the flash's colour (below): 0, or 0x1000 for once */
+    OMK4_PORT_FLASHED = 0x3000,                    /* so many times it gets the flash's colour (below): 0, or 0x1000 for once */
+    OMK4_PORT_OILY = 0x4000                        /* a picture of blood, but this is oil */
 };
 enum { OMK4_PORT_PAGES = 32, OMK4_PORT_OWN_PAGE = 15 };                                /* OWN: the program's letters and the dragon for its menus */
 typedef struct Omk4PortCorner {                    /* the same, but not rounded */
@@ -112,7 +113,7 @@ typedef struct Omk4PortCorner {                    /* the same, but not rounded 
 } Omk4PortCorner;
 typedef struct Omk4PortPiece {                     /* a mesh of one of the Dreamcast game's models */
     uint16_t file, mesh;
-    uint16_t how;                                  /* OMK4_PORT_FLASHED; OMK4_PORT_SHADED: the two lamps shine on it; OMK4_PORT_FRONTS: those of
+    uint16_t how;                                  /* OMK4_PORT_FLASHED; OMK4_PORT_OILY; OMK4_PORT_SHADED: the two lamps shine on it; OMK4_PORT_FRONTS: those of
                                                       its triangles that look away from the camera are not there; OMK4_PORT_BACKDROP: it is seen
                                                       only where nothing else is; OMK4_PORT_IN_ORDER: a flat picture. It hides only what is
                                                       before it in the order of the triangles */

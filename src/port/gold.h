@@ -23,6 +23,7 @@ enum { GOLD_HIDES = -1 };                          /* or this: Gold has nothing 
 int gold_only(uint32_t model_record, uint32_t number, struct gold_mesh *found);        /* a model that only Gold has (roster.h): the mesh's kind, or -1 */
 uint32_t gold_file_named(const char *name);        /* for omk4_port_gold_file(): the number of the file with this name on the disc */
 
+bool gold_has_plates(uint32_t file);               /* a cyborg's body, with the plates of omk4_gold_ours.h */
 float gold_nearer(uint32_t file);                  /* a mesh from this file has to be so much nearer than it is: 256 for each of the game's units */
 /* An empty place for one more in this picture, or NULL. */
 Omk4PortPiece *gold_piece(struct gold_mesh mesh);

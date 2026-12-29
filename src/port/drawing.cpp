@@ -189,6 +189,7 @@ struct hidden_while {
 };
 static constexpr float ON_THE_FLOOR = 0.99f, A_PICTURE = 0.996f, IN_FRONT = 0, FAR_BEHIND = -1;
 static uint32_t flashes;                           /* so many fall on what is added now */
+static uint16_t oily_now;                          /* OMK4_PORT_OILY for a picture of blood that is oil (roster.h) */
 static bool outside(int32_t a, int32_t b, int32_t d, bool upright, int32_t size, int32_t more) {
     least = most = a;
     if (!upright) {
@@ -209,6 +210,7 @@ static void triangle_add(const struct triangle *t, const struct fine *exact, flo
     memcpy(mine, t, sizeof *mine);
     mine->depth = depth_order(mine->depth);
     if (flashes) mine->how = (uint16_t)((mine->how & ~FLASHED) | (flashes < 3 ? flashes : 3) * FLASHED_ONCE);
+    mine->how |= oily_now;
     if (triangle_count >= 0) {
         struct fine *f = fine_corners[triangle_count];
         memcpy(f, exact, sizeof *fine_corners);
@@ -395,8 +397,9 @@ static void gold_twins_add(void) {
         if (i && rope_now.mesh) for (int k = 2; k < 9; k += 3) p->turn[k] *= rope_now.longer;
         memcpy(p->place, &fine_at, sizeof p->place);
         p->place[2] -= gold_nearer(gold_now[i].file);
+        if (i && roster_there) rope_meets_barrel(p, drawn_object);
         p->depth = order_of(fine_at.z);
-        p->how = times_flashed();
+        p->how = (uint16_t)(times_flashed() | oily_now);
         p->light = light_now();
         if (!(AR6 & LIT) || !light_sourcing) continue;
         p->how |= SHADED;
@@ -949,7 +952,9 @@ static uint32_t mesh_only_golds(uint32_t model, uint32_t number) {
     }
     GLOBAL(struct mesh_head, GOLDS_MESH) = {(uint16_t)(kind == LIT_BY_LAMPS || kind == LIT_TOO), 1, 1, 0, 0};
     gold_count = 1;
-    if (rope_now.mesh) gold_now[gold_count++] = {gold_now[0].file, (uint16_t)rope_now.mesh};
+    enum { CHEST = 1 };
+    const uint32_t more = rope_now.mesh ? rope_now.mesh : number == CHEST && gold_has_plates(gold_now[0].file) ? plates_of(drawn_object) : 0;
+    if (more) gold_now[gold_count++] = {gold_now[0].file, (uint16_t)more};
     return GOLDS_MESH;
 }
 #endif
@@ -972,7 +977,8 @@ static void part_mesh_draw(ref part, ref above) {
     if ((int32_t)data <= 0) return;
     uint32_t at = mesh_at(data, mesh->number);
 #ifdef OMK4_APART
-    struct gold_until_then { ~gold_until_then() { gold_count = 0; } } only_this;
+    struct until_then { ~until_then() { gold_count = oily_now = 0; } } only_this;
+    if (roster_on && shows_oil(AR6, mesh->model, mesh->number)) oily_now = OMK4_PORT_OILY;
     const bool only_golds = is_golds(mesh->model);
     if (only_golds && !(at = mesh_only_golds(mesh->model, mesh->number))) return;
 #else

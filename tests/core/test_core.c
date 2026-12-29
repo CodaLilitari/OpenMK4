@@ -290,6 +290,15 @@ static void test_tga_config_cdmusic_synthetic(void)
     /* Config round-trip */
     Omk4Config c1, c2;
     omk4_config_set_defaults(&c1);
+    const Omk4PlayConfig usual = c1.play;
+    CHECK(usual.original && !usual.arcade_effects && !usual.skull && !usual.gold_graphics && !usual.gold_fighters && !usual.gold_disc[0],
+          "cfg: nothing new unless somebody asks for it");
+    Omk4PlayConfig *play = &c1.play;
+    bool *switches[] = {&play->original, &play->versus_screen, &play->blood, &play->easy_fatalities, &play->light_sourcing, &play->wide_screen,
+                        &play->arcade_effects, &play->skull, &play->gold_graphics, &play->gold_fighters, &play->cyborg_oil};
+    for (size_t i = 0; i < sizeof switches / sizeof *switches; i++) *switches[i] = !*switches[i];
+    play->continues = 7u;
+    snprintf(play->gold_disc, sizeof(play->gold_disc), "/tmp/my disc.gdi");
     c1.video.mode = OMK4_VIDEO_CLASSIC_4_3;
     c1.video.width = 2560u;
     c1.video.height = 1440u;
@@ -327,6 +336,12 @@ static void test_tga_config_cdmusic_synthetic(void)
     CHECK(c2.audio.music_volume == 42u, "cfg music vol");
     CHECK(c2.bindings[0].key_scancode[OMK4_ACT_HP] == 99, "cfg p1 key");
     CHECK(c2.net.input_delay == 3u && c2.net.max_rollback == 10u, "cfg net");
+    CHECK(c2.play.original != usual.original && c2.play.versus_screen != usual.versus_screen && c2.play.blood != usual.blood &&
+          c2.play.easy_fatalities != usual.easy_fatalities && c2.play.light_sourcing != usual.light_sourcing &&
+          c2.play.wide_screen != usual.wide_screen && c2.play.arcade_effects != usual.arcade_effects && c2.play.skull != usual.skull &&
+          c2.play.gold_graphics != usual.gold_graphics && c2.play.gold_fighters != usual.gold_fighters && c2.play.cyborg_oil != usual.cyborg_oil,
+          "cfg switches of the 1998 game");
+    CHECK(c2.play.continues == 7u && strcmp(c2.play.gold_disc, "/tmp/my disc.gdi") == 0, "cfg of the 1998 game");
 
     /* Synthetic CUE/BIN Red Book PCM streaming + loop test */
     char cd_dir[512];

@@ -59,11 +59,13 @@ Research that guides this project:
   disc images in src/core/omk4_gold.c comes from its toolkit
   (katana-recomp/runtime/src/kr_disc.c), and the decoders for Gold's films in
   src/core/omk4_gold_film.c are Coda's (engine/movie.c). Smoke, Cyber Sub-Zero,
-  human Smoke and the Meat costume are Coda's as well. src/port/ours.cpp and
-  src/core/omk4_gold_ours.c take their colours, portraits, names, buttons,
-  harpoon, ice bomb and spoken names from native/mkg_roster.c, mkg_cyber.h,
-  mkg_hud_labels.h, mkg_meat_art.h, mkg_robot_speech.h, mkg_fork.h,
-  mkg_harpoon.h and mkg_freeze_bomb.h there.
+  human Smoke, the Meat costume, the plates on the cyborgs' chests and their
+  oil are Coda's as well. src/port/ours.cpp and src/core/omk4_gold_ours.c take
+  their colours, portraits, names, buttons, harpoon, ice bomb, spoken names and
+  plates from native/mkg_roster.c, mkg_cyber.h, mkg_hud_labels.h,
+  mkg_meat_art.h, mkg_robot_speech.h, mkg_fork.h, mkg_harpoon.h,
+  mkg_freeze_bomb.h and mkg_launcher.h there, and what bleeds oil from
+  mkg_cyber_effects.h.
 
 Third-party code in this repository, with its licences beside it:
 

@@ -3,14 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "game.h"
+#include "roster.h"
 
 /* A mark on the ground. The options setting is honoured even if the
  * caller has already chosen the position. */
 PORT(00427380) {
     if (!blood_is_on) return;
     struct pointers saved = POINTERS;
+    ref he = AR6;
     if (object_from_script(REF(0x004E0760u))) {
         struct object *mark = OBJECT(AR6);
+        bleeds(AR6, he);
         mark->kind = 604;
         mark->position = vector{F3, -0.01_f, F4};
         AR0 = mark->parts;

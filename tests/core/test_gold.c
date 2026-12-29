@@ -373,6 +373,106 @@ static void ours_look(Omk4GoldDisc *d)
     CHECK(!omk4_gold_ours_speech(d, sound_met, &heard));
 }
 
+/* A folder will do for a disc, too: here it is the one for all of these files. The cyborgs' bodies in it have nothing but their meshes, one
+ * triangle for each, and the page for their textures. */
+enum { BODY_BYTES = 32 + 39 * 32 + 4 * 32, SKIN_WIDE = 512, SKIN_HIGH = 256, SKIN_BYTES = 32 + 32 + 2 * SKIN_WIDE * SKIN_HIGH, PLATE_CORNERS = 124 };
+static uint8_t body[BODY_BYTES], skin[SKIN_BYTES];
+static void body_file(const char *name, uint32_t meshes, uint32_t wide)
+{
+    memset(body, 0, sizeof body);
+    memcpy(body, "0.1v", 4);
+    put32(body + 8, meshes);
+    const uint32_t strip = 32 + 39 * 32;
+    CHECK(strip_make(body + strip, 3, 0, 0, OMK4_GOLD_SOLID) == body + sizeof body);
+    for (uint32_t i = 0, head = 32; i < meshes; i++, head += 32) {
+        body[head] = 1;
+        put16(body + head + 2, 1);
+        put32(body + head + 4, strip - (head + 4));
+    }
+    memcpy(skin, "0.1v", 4);
+    put32(skin + 8, 1);
+    put16(skin + 32, wide);
+    put16(skin + 34, SKIN_HIGH);
+    char file[32];
+    snprintf(file, sizeof file, "%s.GEO", name);
+    file_make(file, body, sizeof body);
+    snprintf(file, sizeof file, "%s.IMG", name);
+    file_make(file, skin, sizeof skin);
+}
+/* What a cyborg's body has more than on the disc: 16 times the plates, each time farther open. */
+static void plates_look(const Omk4GoldModel *m)
+{
+    CHECK(m->meshes == OMK4_OURS_PLATES + OMK4_OURS_PLATES_STEPS);
+    if (m->meshes != OMK4_OURS_PLATES + OMK4_OURS_PLATES_STEPS) return;
+    float wide_before = 0;
+    for (uint32_t step = 1; step <= OMK4_OURS_PLATES_STEPS; step++) {
+        const Omk4GoldMesh *mesh = &m->mesh[OMK4_OURS_PLATES + step - 1];
+        const Omk4GoldRun *run = &m->run[mesh->first_run];
+        CHECK(mesh->kind == 1 && !mesh->flat && mesh->runs == 1 && run->mode == OMK4_GOLD_SOLID && !run->page && run->count == PLATE_CORNERS / 4 * 6);
+        CHECK(run->first + run->count <= m->indices);
+        const float barrel[3] = {OMK4_OURS_BARREL((float)step / OMK4_OURS_PLATES_STEPS)};
+        float top = 9, bottom = -9, sum[2] = {0, 0};
+        int wrong = 0, at_the_end = 0;
+        for (uint32_t i = run->first; i < run->first + run->count; i++) {
+            if (m->index[i] >= m->corners) {
+                wrong++;
+                continue;
+            }
+            const Omk4GoldCorner *c = &m->corner[m->index[i]];
+            wrong += !(c->u >= 0 && c->u <= 1 && c->v >= 0 && c->v <= 1 && fabsf(c->place[0]) < 0.2f && fabsf(c->place[2]) < 0.4f);
+            top = c->place[1] < top ? c->place[1] : top;
+            bottom = c->place[1] > bottom ? c->place[1] : bottom;
+            if (fabsf(c->place[2] - barrel[2]) > 1e-6f || fabsf(c->place[0]) > 0.0731f || fabsf(c->place[1] - barrel[1]) > 0.0731f) continue;
+            at_the_end++;
+            for (int k = 0; k < 2; k++) sum[k] += c->place[k] - barrel[k];
+        }
+        CHECK(!wrong && at_the_end >= 60 && fabsf(sum[0]) < 0.001f * (float)at_the_end && fabsf(sum[1]) < 0.001f * (float)at_the_end);
+        CHECK(fabsf(top + bottom - 2 * barrel[1]) < 1e-5f && bottom - top >= wide_before);      /* the upper one is as far open as the lower one */
+        wide_before = bottom - top;
+    }
+    CHECK(wide_before > 0.26f);
+}
+static void test_plates(void)
+{
+    static const struct { const char *name; uint32_t meshes, wide; } bodies[] = {
+        {"SE_GEO", 38, SKIN_WIDE}, {"CY_A_GEO", 37, SKIN_WIDE},                 /* he has no mask, and one mesh less */
+        {"CY_GEO", 38, SKIN_WIDE / 2}, {"SE_A_GEO", 39, SKIN_WIDE}, {"SC_GEO", 38, SKIN_WIDE}};      /* these are not theirs */
+    file_make("1ST_READ.BIN", "no program.", 11);
+    for (size_t i = 0; i < sizeof bodies / sizeof *bodies; i++) body_file(bodies[i].name, bodies[i].meshes, bodies[i].wide);
+    const char *why = NULL;
+    Omk4GoldDisc *d = omk4_gold_open_any(folder(), &why);
+    CHECK(d != NULL);
+    if (d) {
+        Omk4GoldModel m;
+        for (size_t i = 0; i < sizeof bodies / sizeof *bodies; i++) {
+            CHECK(omk4_gold_ours_read(d, bodies[i].name, &m));
+            if (i < 2) plates_look(&m);
+            else CHECK(m.meshes == bodies[i].meshes);
+            for (uint32_t k = 0; k < bodies[i].meshes && k < m.meshes; k++) CHECK(m.mesh[k].runs == 1 && m.run[m.mesh[k].first_run].count == 3);
+            if (i == 1) CHECK(!m.mesh[37].runs);
+            omk4_gold_model_free(&m);
+        }
+        CHECK(omk4_gold_ours_read(d, "SE_GEO:CHARCOAL", &m));
+        plates_look(&m);
+        omk4_gold_model_free(&m);
+        body[32 + 4] ^= 0x80;                                                   /* its first strip is somewhere else */
+        put32(body + 32 + 4, 0x10000);
+        file_make("SE_GEO.GEO", body, sizeof body);
+        CHECK(!omk4_gold_ours_read(d, "SE_GEO", &m) && !m.mesh);
+        file_make("SE_GEO.IMG", skin, 64);
+        CHECK(!omk4_gold_ours_read(d, "SE_GEO:BLUE", &m) && !m.mesh);
+    }
+    omk4_gold_close(d);
+    remove(path_of("1ST_READ.BIN"));
+    for (size_t i = 0; i < sizeof bodies / sizeof *bodies; i++) {
+        char file[32];
+        snprintf(file, sizeof file, "%s.GEO", bodies[i].name);
+        remove(path_of(file));
+        snprintf(file, sizeof file, "%s.IMG", bodies[i].name);
+        remove(path_of(file));
+    }
+}
+
 /* ---- discs ------------------------------------------------------------------------------------------------------------------- */
 
 enum { SECTOR = 2048, AREA = 45000, SECTORS = 24 + FILM_SECTORS, DIRECTORY = 18, PROGRAM = 19, GEO = 20, IMG = 21, LONG = 22, LONG_BYTES = SECTOR + 100, FILM = 24 };
@@ -576,6 +676,13 @@ static void test_own(const char *path)
         for (uint32_t k = 0; k < m.indices; k++) if (m.index[k] >= m.corners) CHECK(!"an index without a corner");
         omk4_gold_model_free(&m);
     }
+    static const char *const cyborgs[] = {"CY_GEO", "CY_A_GEO", "SE_GEO", "SE_A_GEO", "SE_GEO:CHARCOAL", "SE_A_GEO:BLUE"};
+    for (size_t i = 0; i < sizeof cyborgs / sizeof *cyborgs; i++) {
+        Omk4GoldModel m;
+        CHECK(omk4_gold_ours_read(d, cyborgs[i], &m));
+        plates_look(&m);
+        omk4_gold_model_free(&m);
+    }
     heard.sounds = 0;
     CHECK(omk4_gold_ours_speech(d, sound_met, &heard) && heard.sounds == OMK4_OURS_SOUNDS && heard.number[0] == OMK4_OURS_FIRST_SOUND);
     omk4_gold_close(d);
@@ -586,6 +693,7 @@ int main(void)
     area_make();
     test_model();
     test_bank();
+    test_plates();
     test_gdi();
     test_chd();
     const char *own = getenv("OPENMK4_GOLD_DISC");

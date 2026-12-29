@@ -244,6 +244,10 @@ if(OMK4_BUILD_TESTS)
         add_subdirectory(tests/render)
     endif()
 
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/port/CMakeLists.txt")
+        add_subdirectory(tests/port)
+    endif()
+
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/game/CMakeLists.txt")
         add_subdirectory(tests/game)
     endif()
