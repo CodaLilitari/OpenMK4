@@ -2,11 +2,11 @@
 
 Started 23 December 2026. [`src/port/`](../src/port) holds routines of `MK4.EXE` (the 1998 CD build, SHA-256 `45791cdf120f825d422b51be96ce856395808dca43c5f983aed33541fa9140f5`), rewritten by hand and compared with the original call by call. This page is for anyone who works on it: what is there, what the game's code is like, how a routine is replaced, and how it is checked.
 
-**What it is for.** The standalone engine has a fight of its own making (`src/game/omk4_sim.c`), with its own gravity, hit boxes and random numbers. It looks like Mortal Kombat 4, but does not play by its rules. The port is the game itself: the scripts its moves are written in, what a blow does, what may follow what, how the computer thinks, and everything from the title to the credits. Nothing you can play uses it yet. [What comes next](#next) says how it gets there.
+**What it is for.** The port is the game itself: the scripts its moves are written in, what a blow does, what may follow what, how the computer thinks, what a scene looks like, and everything from the title to the credits. [The engine plays it](#in-the-engine) when the CD's `MK4.EXE` lies beside `FILESYS.DAT`. The fight that the engine had before (`src/game/omk4_sim.c`) is of its own making. It looks like Mortal Kombat 4, but does not play by its rules, and is only there for players without that file, and for online play until the port can do that.
 
 ## What is there
 
-**4,136 routines: all of the code that MK4 took over from the arcade game**, 665,217 of its 668,090 bytes. The rest are seven small ones: six read packed animations and are the PC's own, and one is only a place that the original jumps to inside another. `python3 -B tools/port coverage GAME` counts again.
+**4,233 routines.** 4,137 of them are all of the code that MK4 took over from the arcade game: 667,594 of its 668,090 bytes. The two that are missing are a helper for unpacking animations, which has become part of its caller, and a place that the original jumps to inside another routine. The other 96 are the PC version's own: how it draws, reads models, unpacks animations and keeps its settings. `python3 -B tools/port coverage GAME` counts again.
 
 | Files in `src/port/` | What they do | Routines |
 | --- | --- | ---: |
@@ -37,10 +37,17 @@ Started 23 December 2026. [`src/port/`](../src/port) holds routines of `MK4.EXE`
 | `endurance.cpp`, `teams.cpp`, `tournament.cpp` | Endurance, teams and tournaments | 44 |
 | `front.cpp`, `attract.cpp`, `credits.cpp`, `theatre.cpp`, `best.cpp` | Opening, title, what is shown while nobody plays, the makers, the theatre, the best players | 79 |
 | `menus.cpp`, `options.cpp`, `pause.cpp` | The menus, practice, the cheats, and the pause | 98 |
+| `turns.cpp` | How each part of an object is turned and where it is, in whole numbers | 29 |
+| `drawing.cpp` | What a scene is on the screen: from the lists of objects to a list of triangles | 42 |
+| `memory.cpp`, `unpacking.cpp` | Models and their pages of textures, and the frames of the animations | 21 |
+| `start.cpp`, `settings.cpp` | What is done once, what is done for each frame, and what is kept from one day to the next | 5 |
 | `game.h`, `port.h` and a few more | The game's structures; its registers, its memory and its numbers | |
-| `install.cpp`, `install.h` | Puts all of it in the place of MK4.EXE's own code | |
+| `outside.h` | [What the port asks for](#what-the-port-asks-for) | |
+| `engine.cpp`, `engine.h` | The port as a part of the engine: a memory of its own, and answers to what it asks for | |
+| `install.cpp`, `install.h`, `outside_exe.cpp` | The port inside of MK4.EXE: it takes the place of the original's code, and the original answers | |
+| `extras.cpp`, `extras.h` | [What OpenMK4 adds](#what-openmk4-adds), each with a switch of its own | |
 
-Still MK4.EXE's own is what the PC version brought with it: the renderer, sounds, films, files, the window and its menus. The port asks for [27 of its routines](#what-the-port-asks-for).
+Not ported is what only Windows needs: the window, its menus, films, sound cards, three ways to get triangles onto a screen, and the C library.
 
 **Where it comes from.** Mortal Kombat 4 for the PC and Mortal Kombat Gold for the Dreamcast were both translated from the arcade game's assembly, routine by routine. [OpenMKGold](https://github.com/CodaLilitari/OpenMKGold) has [rewritten all of Gold's](https://github.com/CodaLilitari/OpenMKGold/blob/main/docs/port.md) (Red and Coda, 22 to 28 December 2026). Its C became the first version of most of this, and the comparison with the original showed [where the two games differ](#where-pc-and-gold-differ). What Gold does not have was written from the original alone. Work on one of the two games is most of the work for the other.
 
@@ -126,25 +133,36 @@ Found by comparing, each at the address given.
 PORT(00409870) { list_append(AR1, AR0); }
 ```
 
-This line in `lists.cpp` says that `list_append` is the game's routine at `0x00409870`. The work is an ordinary function, and the rest of the port calls it directly. `port_install` ([`install.h`](../src/port/install.h)) writes a jump at each such address in MK4.EXE's code, so that the original's callers arrive here too. Both kinds of code work on the same memory, which is why a game that is only partly ours still runs. It also means that the port is **32-bit** for now: the game's pointers are its addresses.
-
+This line in `lists.cpp` says that `list_append` is the game's routine at `0x00409870`. The work is an ordinary function, and the rest of the port calls it directly. `port_install` ([`install.h`](../src/port/install.h)) writes a jump at each such address in MK4.EXE's code, so that the original's callers arrive here too. Both kinds of code work on the same memory, which is why a game that is only partly ours still runs. 
 It is C++20, for literals like `0.2_f`, numbers with a type of their own, and lists of routines that build themselves. No exceptions, no library beyond C's.
+
+**There are two builds of it.** Inside of MK4.EXE, for the comparison, it has to be 32-bit, because the game's pointers are its addresses. The engine's build (`OMK4_APART`) is 64-bit. There the game's memory is one block of 20 MB (`the_memory`), and `PLACE(address)` is a place in it. The block starts out with the data of the player's own `MK4.EXE`: tables, scripts and texts. Nothing of its code is copied, let alone run. Where the game calls an address, `port_call` looks up our routine for it.
 
 ### What the port asks for
 
-Everything else that the port calls. A game without MK4.EXE's code needs these, and no more:
+Files, sounds, films, the window: [`outside.h`](../src/port/outside.h) is all of it, 14 functions. Inside of MK4.EXE the original's routines answer (`outside_exe.cpp`), in the engine `engine.cpp` does. It works out what the game's numbers mean: which file a sound is and how loud, which track of the CD and after how many seconds it begins again, which film and up to which picture. That leaves [`engine.h`](../src/port/engine.h) for the program around it. It gives the port its files, plays what it names, hands in the buttons 60 times a second, and gets a list of triangles.
 
-| Address | What |
+## In the engine
+
+[`omk4_port_game.c`](../src/game/omk4_port_game.c) is that program. It plays the port when it finds the 1998 CD's `MK4.EXE`, and says so on the console when it can't. GOG's `mk4.exe` won't do yet: it was linked again, so all of its data are at other addresses.
+
+**The picture.** The PC version draws up to 3,000 triangles over one another, the farthest first, each with a texture from one of sixteen pages (256 by 256 texels, 5 bits for a colour). It has three ways to bring them onto the screen, and the engine has three looks for them (F2):
+
+| Look | |
 | --- | --- |
-| `0x00401000`, `0x00401340`, `0x00401370` | A frame of an animation, unpacked; what is done once a frame for that; forgetting all of them |
-| `0x004B8380`, `0x004B88F0` | Where each part of an object is, from the turns and places of all it hangs on; and how it is turned |
-| `0x004B9230` | Draws everything on the lists of objects |
-| `0x004BA320`, `0x004BC720` | Two things that are drawn in a way of their own: a face on a block of the ladder, and a wall of the shaft |
-| `0x004BC650`, `0x004BC6B0`, `0x004BC710`, `0x004BC810`, `0x004BC980`, `0x004BC9C0`, `0x004BCA00` | Reading models and textures, and giving them back |
-| `0x004BD7C0`, `0x004BD8C0`, `0x004BD740`, `0x004C27E0`, `0x004BD920` | A sound, stopping it or all of them, and reading those that a match needs |
-| `0x004BD380` | A film |
-| `0x004B4870`, `0x004ACA80`, `0x004B5740`, `0x004C35C0` | A key, the settings, the window's menu for the pause, and the end of the program |
-| `0x004B8290`, `0x004C4210` | Nothing at all, and the C library's `sprintf` |
+| Software | 320 by 240, hard texels. The original's software renderer is the model. The pictures are alike, but not equal to the last pixel. |
+| 3dfx card | 640 by 480, the calls of the original's Glide renderer: smoothed textures, and what is mixed in halves is really mixed |
+| Enhanced | As many points as the window has. The port keeps each corner's place before it is rounded, and how far away it is. So nothing jitters, and textures lie in perspective. |
+
+**The pause** and the options are menus of the 1998 window, so they had to be made again. They use the letters and the dragon from the original's own page. One line is new: the original has code to begin a match again (`0x004A4170`), but no line in its menu that leads there.
+
+**For tests**, `openmk4 --headless --headless-frames 1000 --port-keys "350-360:31,…" --screenshot picture.png` plays by a script, in the notation of [traces.md](traces.md). 1,000 frames take less than half a second.
+
+### What OpenMK4 adds
+
+Nothing, unless somebody turns it on (Options, NEW IN OPENMK4). The comparison runs without it.
+
+- **The Skull**, the arena that 1998 left out, comes after the ten others wherever the game goes on to the next arena, and practice can choose it. It has no floor of its own. The game reads two models for an arena, but The Skull names its own twice. So the second one can be the Well's, whose ground becomes the floor. With that there are more pages of textures than the original has room for, and a fighter would lose his. The engine's build has sixteen more, which are only used when the original's fifteen are full.
 
 ## Adding routines
 
@@ -159,6 +177,7 @@ What the C++ has to respect:
 
 - **Build it with `-fno-dse`** if you use GCC. A register and its upper half are often written and read as one address, and GCC (13.3 at least) then forgets writes: after `R0 = x`, `R0 >> 16` may read the old value. Clang does not need this.
 - **Don't rely on the order in which operands are worked out.** GCC and Clang differ. `*place_of(x) = y{…, AR0}` reads `AR0` before `place_of` has changed it, or after, as the compiler likes. Two lines instead of one settle it. `CC=clang CXX=clang++ python3 -B tools/port check …` runs the comparison with Clang's build and finds such things.
+- **Floating-point numbers have 53 bits**, as on Windows in 1998, and a product is not joined with the sum behind it (`-ffp-contract=off`). Few routines use them: the PC version's drawing does.
 - **Leave what others read.** Some code goes on with values a routine left in the arcade's registers. The port's routine must leave the same there. Registers that nobody reads any more are free, and the check knows which.
 - **Return at once when `LEAVE` is set** after calling something that may set it.
 - **Draw as many random numbers as the original**, in the same order.
@@ -169,7 +188,7 @@ What the C++ has to respect:
 
 `python3 -B tools/port check GAME --work FOLDER` builds the **lab** ([`tools/port/lab`](../tools/port/lab)): a program that loads `MK4.EXE` at its own addresses inside a 32-bit Linux process and stands in for the 139 Windows functions it imports. Time is made up, so every run is the same. It needs no Windows, no screen and no emulator, and plays both fights of [traces.md](traces.md) in about two seconds. The check has three parts:
 
-1. **The two recorded fights.** The lab plays them with the original's code and then with the port in its place. The trace of each has to be the one that was recorded from the unmodified game on Windows, all 1,200 and 1,750 frames of it.
+1. **The two recorded fights.** The lab plays them with the original's code and then with the port in its place. Then a small program ([`alone.c`](../tools/port/alone/alone.c)) plays them with the engine's 64-bit build of the port, without any of the original's code in the process. The trace of each has to be the one that was recorded from the unmodified game on Windows, all 1,200 and 1,750 frames of it.
 2. **Call by call.** Whenever the game calls a routine the port has, the original runs first. Then the memory is put back, ours runs, and everything that either of them wrote is compared. The game goes on from the original's work, so a check never changes a run. The two fights get to a small part of the routines only, so there are **trials** too: every 50 frames, thousands of calls on what is there at the moment, with a fighter and his process, objects, parts and small numbers. In a third of them the process is one of a finishing scene, with both fighters in its own words. A routine with code that no comparison has reached yet gets more of them, with one of the two in the air, with a weapon, at another step, or with exactly the number in a field that the routine compares it with. What leads to new code is built upon. While the characters are being chosen there are no fighters. Then the trials are for that screen alone. Menus, ladder, teams and the way after a match get what they go by: a lit line and its texts, a list of those who take part, a tower. A second round then goes only to the routines that still have something left. When the original crashes, never comes back, opens a window or ends the game, the trial is given up. Files may be read: where the Windows stand-ins are in a file, and what they have of the heap, is put back and compared as the memory is.
 3. **Moves.** A fighter begins one of the game's 228 moves and reactions, now and then with a weapon in his hand, and the game's logic plays on for 60 frames with random buttons. Or he becomes one of the 18 characters and begins one of the finishing moves. Those get 960 frames, and what they need is read from the disc. All of it is done once by the original alone and once with the port in place, and a sum over all the memory it has changed has to be the same. Then the calls within such moves are compared one by one.
 
@@ -178,20 +197,20 @@ What the C++ has to respect:
 - registers that nobody reads any more, and what lies above the top of a stack;
 - *private* words, which the original writes only for itself, as `analyse.py` shows for each. The port may leave one alone, but not write something else there. It leaves about 20 of them alone, most of which are the edges of the two boxes in the test whether a blow lands (`0x0048D7A0`);
 - after a process has given up the CPU, the registers that the scheduler does not keep, and the stack pointer (see above);
-- 4 of the 28 bytes of each entry in the list of what is to be drawn (`0x00F6F1E0`), and 2 of the 28 that belong to each of the 2,200 sounds (`0x00F8D9A0`). The original copies them from its stack without having set them.
+- 4 of the 28 bytes of each entry in the list of what is to be drawn (`0x00F6F1E0`), 4 more if it is an upright rectangle, which has two corners and not three, and 2 of the 28 that belong to each of the 2,200 sounds (`0x00F8D9A0`). The original copies them from its stack without having set them.
 
-**The result of 29 December 2026**, with twelve seeds and 900 trials at a time (`--seeds 1,2,3,4,5,6,7,8,9,10,11,12 --trials 900`, about 20 minutes on two cores; without these options it uses four seeds and fewer trials):
+**The result of 29 December 2026**, with four seeds and 900 trials at a time (`--seeds 1,2,3,4 --trials 900`, ten minutes on two cores):
 
 | Part | Compared | Differences |
 | --- | --- | ---: |
-| The two fights | all 2,950 frames, with the original's code and with the port | 0 |
-| Call by call | 1,503,707 calls to 4,101 routines | 0 |
-| Moves | 6,480, a quarter of them finishing moves | 0 |
-| Call by call within moves | 213,661 calls to 52 routines, those that still had code left to see | 0 |
+| The two fights | all 2,950 frames, with the original's code, with the port, and with the port alone in 64 bits | 0 |
+| Call by call | 508,470 calls to 4,176 routines | 0 |
+| Moves | 2,160, a quarter of them finishing moves | 0 |
+| Call by call within moves | 53,164 calls to 42 routines, those that still had code left to see | 0 |
 
-139,803 of the 145,041 instructions of the original routines ran in one of these comparisons, 96.4%.
+145,128 of the 152,691 instructions of the original routines ran in one of these comparisons, 95.0%. Before the PC version's own routines came in, twelve seeds had compared 1,503,707 calls and 6,480 moves of the rest without a difference, and reached 96.4%.
 
-**35 routines were never compared.** One ends the game (`0x004A2780`), and with two others the original itself crashes in every trial. The rest need something that no trial has hit upon, such as a certain part of a certain model. Each of them has been read beside the original instead.
+**56 routines were never compared**, 35 with twelve seeds. One ends the game (`0x004A2780`), and with two others the original itself crashes in every trial. The rest need something that no trial has hit upon, such as a certain part of a certain model. Each of them has been read beside the original instead.
 
 **What this can't show.** A branch that never ran in a comparison proves nothing. The check writes the list of those into `unseen.txt`; most are for things that take more than a few changed values to set up. A trial need not make sense: now and then one overwrites a table or jumps into the middle of something, and the two then go wrong in different ways. A difference "in a trial" has to be looked at, but need not be a fault. One without these words always is.
 
@@ -206,6 +225,7 @@ The tests that need no game are `python3 -B tools/port test` and `tests/test_por
 
 ## Next
 
-- **A game you can play.** The port goes into the standalone engine, in the place of `omk4_sim`. It only needs the game's memory, not its program: a block that is filled from the data of the player's own `MK4.EXE`. The [27 routines it asks for](#what-the-port-asks-for) then have to be the engine's own. The PC version's drawing is first, because it can be compared with the original in the same way.
-- **The [options](game-plan.md#andreis-goals)** of 28 December: The Skull, the arcade effects, the Dreamcast game's graphics, and its characters. All of them are off by default, and the comparison runs without them.
+- **The [options](game-plan.md#andreis-goals)** of 28 December: The Skull is there, the arcade effects come next, then the Dreamcast game's graphics, and its characters. All of them are off by default, and the comparison runs without them.
+- **Online.** Rollback needs the game's memory kept and put back several times in a frame. With the port that is one block, but a big one.
+- **GOG's `mk4.exe`**, with a table that says where each piece of its data belongs.
 - **Use it in the 1998 game on Windows.** The hook DLL ([replacements](replacements.md)) could call `port_install`. It is C and built with Microsoft's compiler, which has not seen this code yet. 16 of the hook's 66 replacements stand at addresses the port has as well.

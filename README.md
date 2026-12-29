@@ -5,14 +5,20 @@ OpenMK4 is a clean-room reverse-engineering and reimplementation project for **M
 **Can I play it yet?** **Yes.** All four phases (Phases 0–4) are implemented, verified, and packaged for **Windows (x64)**, **Linux (x64)**, and **macOS (Apple Silicon arm64)**:
 - **Prebuilt Releases**: Download the latest release for your OS from [GitHub Releases](https://github.com/CodaLilitari/OpenMK4/releases) — no copyrighted game files are bundled. Launch `openmk4` and use the built-in **Asset Setup GUI** (native OS folder/file picker, or drag-and-drop) to point at your own 1998 PC CD install, GOG install, or `.cue`/`.iso`/`.bin` disk image.
 - **Standalone 64-bit C11 engine (`openmk4`)**: runs natively on **Windows**, **Linux**, and **macOS** with SDL3, OpenGL 3.3 Core, built-in ISO-9660 + `.cue`/`.bin` asset importer, Classic 4:3 (320×240 software / 640×480 Glide + scanlines) and Enhanced 16:9 widescreen rendering up to **4K UHD + 200% SSAA**, hardware **MSAA (2×/4×/8×)** + **FXAA 3.11 HQ**, **16× Anisotropic Filtering**, **RGBA16F HDR Bloom**, **CAS sharpening**, smooth specular/rim lighting, **NVIDIA RTX** discrete-GPU + low-latency sync & live VRAM telemetry (`F7`), flexible 64-bit FNV-1a hash custom HD texture packs (zero missing textures), rebindable keyboard/mouse/gamepad controls, 32-voice ESF/ECM/CD-DA audio mixing (loose `.wav`/`.ogg` or direct Red Book `.cue`/`.bin`), deterministic 64-bit simulation with trace dump/replay, and controller-only UDP rollback netcode + relay.
-- **In the making: the game itself (`src/port/`)**. The engine's fight is still our own approximation. The port is MK4.EXE's own code, rewritten by hand in C++: all 4,136 routines that came from the arcade game, from the title and the menus to every move and fatality, compared with the 1998 original call by call. Drawing, sound and files are the engine's part. Putting the two together comes next. Until then, nothing you can play uses it ([port](docs/port.md)).
+- **The game itself (`src/port/`)**, on `main` and not yet in a release: MK4.EXE's own code, rewritten by hand in C++. 4,233 routines, from the title and the menus to every move, fatality and ending, compared with the 1998 original call by call. The engine plays it whenever the 1998 CD's `MK4.EXE` lies beside `FILESYS.DAT`, and takes only data from that file: tables, scripts and texts. Without it (GOG's `mk4.exe` is another build and won't do yet) you get the engine's own approximation of the fight, which is what the releases so far have ([port](docs/port.md)).
 - **Phase 2 Hook-and-Replace (`src/hook/dsound.dll`)**: **66 active C detours** (plus superseded `DeobfuscateConfig` core) running inside the unmodified 1998 CD `MK4.EXE` (SHA-256 `45791cdf…40f5`), retiring the legacy `ADVAPI32` HKLM→HKCU IAT shim in active mode, passing **108/108** `test_harness.exe` unit checks and matching both M6 Arcade (`bf5ff831…`) and 2P Versus (`08ed60cb…`) live fight traces byte-for-byte in shadow and active modes ([replacements](docs/replacements.md)).
 
 [Game plan](docs/game-plan.md) · [Developer handoff](docs/handoff.md) · [Binary notes](docs/binary-notes.md) · [File formats](docs/file-formats.md) · [Traces](docs/traces.md) · [Replacements](docs/replacements.md) · [Port](docs/port.md) · [Rules for contributors](AGENTS.md)
 
 ## Screenshots
 
-All standalone screenshots below were rendered directly from the user's own 1998 CD `FILESYS.DAT` by `openmk4` (zero hardcoded placeholder art):
+The ported game in the engine, and the pause menu made again with the original's letters and dragon:
+
+| Enhanced | As the software version drew it |
+| --- | --- |
+| ![The Skull, the arena that 1998 left out, with a floor](docs/screenshots/port-the-skull.png) | ![The pause menu over a fight, 320 by 240](docs/screenshots/port-pause-software.png) |
+
+The engine's own fight, rendered from the 1998 CD's `FILESYS.DAT` (zero hardcoded placeholder art):
 
 | Title & Main Menu | Character Select (15+3 Fighters) |
 | --- | --- |
@@ -22,9 +28,9 @@ All standalone screenshots below were rendered directly from the user's own 1998
 | --- | --- |
 | ![OpenMK4 Enhanced 16:9 Fight in The Tomb](docs/screenshots/openmk4-fight-enhanced-16x9.png) | ![OpenMK4 Classic 4:3 Fight in The Prison](docs/screenshots/openmk4-fight-classic-4x3.png) |
 
-| 4× HD Hash Texture Pack (Reptile's Lair: Raiden vs 4-Armed Goro) | Live 2-Process UDP Rollback Netplay (Elder Gods, Zero Desync) |
+| 4× HD Hash Texture Pack (The Skull: Raiden vs 4-Armed Goro) | Live 2-Process UDP Rollback Netplay (Elder Gods, Zero Desync) |
 | --- | --- |
-| ![OpenMK4 4x HD Hash Texture Pack in Reptile's Lair](docs/screenshots/openmk4-texture-pack.png) | ![OpenMK4 Two-Process UDP Rollback Netplay in Elder Gods](docs/screenshots/openmk4-netplay-rollback.png) |
+| ![OpenMK4 4x HD Hash Texture Pack in The Skull](docs/screenshots/openmk4-texture-pack.png) | ![OpenMK4 Two-Process UDP Rollback Netplay in Elder Gods](docs/screenshots/openmk4-netplay-rollback.png) |
 
 | Graphics & RTX Enhancements Overlay (`F7`) | First-Run & In-Game Asset / Disk-Image Setup GUI (`F6`) |
 | --- | --- |
@@ -46,10 +52,17 @@ Prebuilt release packages for **Windows x64** (`.zip`, including `openmk4.exe`, 
 ### Selecting Your Original Game Assets (GUI)
 No game assets are bundled with OpenMK4. On first launch — or anytime by pressing **`F6`** from the Main Menu / Options (or passing `--setup`) — the **Asset Setup GUI** lets you supply your own copy:
 - **Browse Install Folder…**: Native OS folder picker for an original 1998 PC CD install, a [GOG](https://www.gog.com/game/mortal_kombat_4) install, or a mounted/extracted MK4 CD-ROM (`DATA/FILESYS.DAT`). Validated in-place without copying files.
-- **Browse Disk Image… (`.cue` / `.iso` / `.bin` / `FILESYS.DAT`)**: Native OS file picker backed by OpenMK4's clean-room ISO-9660 & MODE1/MODE2 `.cue`/`.bin` extractor. Extracts `FILESYS.DAT` and all `*.ECM` movies into your per-user OpenMK4 data folder with a live progress bar while preserving the `.cue` link for Red Book CD-DA audio tracks.
+- **Browse Disk Image… (`.cue` / `.iso` / `.bin` / `FILESYS.DAT`)**: Native OS file picker backed by OpenMK4's clean-room ISO-9660 & MODE1/MODE2 `.cue`/`.bin` extractor. Extracts `FILESYS.DAT`, `MK4.EXE` (for the [ported game](#the-1998-game-itself)) and all `*.ECM` movies into your per-user OpenMK4 data folder with a live progress bar while preserving the `.cue` link for Red Book CD-DA audio tracks.
 - **Drag & Drop**: Drag any MK4 install folder or `.cue`/`.iso`/`.bin` disk image directly onto the OpenMK4 window.
 - **Auto-Detect / Manual Path**: Scans standard local and GOG install locations or lets you paste (`Ctrl+V` / `Cmd+V`) a path manually.
 - Your chosen `data_dir` and `cd_cue_path` are saved automatically to `openmk4.cfg` in your user config directory (`%APPDATA%\OpenMK4\OpenMK4\` on Windows, `~/Library/Application Support/OpenMK4/OpenMK4/` on macOS, `~/.local/share/OpenMK4/OpenMK4/` on Linux, or `./openmk4.cfg` when present for portable installs).
+
+### The 1998 Game Itself
+With the 1998 CD's `MK4.EXE` beside `FILESYS.DAT` (a disc image is enough, see above) you play Mortal Kombat 4's own rules, not an imitation:
+- **`Esc` or Start** pauses a fight: continue, moves list, options, quit, and restarting the match, which the 1998 version can do but doesn't offer. Outside of a fight `Esc` opens the options: controls for both players, graphics, sound, and the original's game-play settings.
+- **`F2`** changes the look: *Software* (320×240, as the original without a 3D card), *3dfx card* (640×480, smoothed) and *Enhanced* (as many pixels as your window has, corners that don't jitter, textures in perspective).
+- **New in OpenMK4**, in the options, all of it off until you turn it on: **The Skull**, an arena that is in the 1998 game's files but can't be reached.
+- `--no-port` brings the engine's own fight back. Online play needs that for now.
 
 ### Modern GPU & NVIDIA RTX Enhancements (`F7`)
 Press **`F7`** anytime (or click **`[F7] GRAPHICS & RTX`** in Options, or launch with `--graphics-menu`) to tune the live OpenGL 3.3 Core pipeline — every setting applies immediately and saves to `openmk4.cfg`:
@@ -65,7 +78,7 @@ Press **`F7`** anytime (or click **`[F7] GRAPHICS & RTX`** in Options, or launch
 
 ## Building & Running
 
-OpenMK4 uses an out-of-tree C11 CMake build (`-Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Werror`).
+OpenMK4 uses an out-of-tree CMake build: C11 (`-Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Werror`), and C++20 for the ported game in `src/port/`.
 
 ### Linux (x86_64, GCC or Clang)
 
@@ -112,6 +125,7 @@ cmake --build /tmp/openmk4-build-win64
 - **Assets & Config**: `--data-dir <dir|img>` (folder or `.cue`/`.iso`/`.bin`, or `OPENMK4_DATA_DIR`), `--cd-cue <path>`, `--config <path>`, `--override-dir <dir>`, `--setup` (open Asset Setup GUI)
 - **Video, RTX Enhancements & Texture Packs**: `--classic` (320×240 4:3), `--glide` (640×480 4:3), `--enhanced` (native 16:9 widescreen), `--width <W> --height <H>` (up to 4K UHD), `--msaa <0|2|4|8>`, `--fxaa` / `--no-fxaa`, `--anisotropy <1..16>`, `--render-scale <50..200>`, `--bloom` / `--no-bloom`, `--sharpen <0..100>`, `--no-enhanced-lighting`, `--graphics-menu` (`F7`), `--fullscreen`, `--scanlines`, `--no-vsync`, `--dump-textures <dir>`, `--texture-pack <dir>`
 - **Determinism & Traces**: `--replay-trace <path>`, `--dump-trace <path>`, `--headless`, `--headless-frames <N>`, `--screenshot <path.png>`, `--seed <hex|dec>`, `--start-screen <boot|attract|menu|select|fight|options|theater|graphics>`, `--start-fight`, `--p1 <0..17> --p2 <0..17> --stage <0..11>`
+- **The ported game**: `--no-port` (the engine's own fight instead), `--films` / `--no-films`, and for tests `--port-keys <script>` and `--port-pokes <script>` ([port.md](docs/port.md#in-the-engine))
 - **Rollback Netplay**: `--net-host <port>`, `--net-join <host:port>`, `--net-relay <host:port>`, `--net-room <code32>`, `--net-delay <0..6>`, `--net-rollback <1..12>`
 
 ### Phase 2 Hook DLL (32-bit Windows, MSVC)
@@ -122,7 +136,7 @@ src\hook\build.bat test
 
 Builds `dsound.dll` + `test_harness.exe` under MSVC x86 `/W4 /WX` and runs all 108 unit checks. See [src/hook/README.md](src/hook/README.md) and [docs/replacements.md](docs/replacements.md).
 
-### The Port of the Fight Code (32-bit Linux or WSL)
+### Checking the Port (Linux or WSL)
 
 ```bash
 python3 -B tools/port test                                  # needs no game
@@ -139,9 +153,9 @@ Needs `g++-multilib` and Python's `capstone`. [docs/port.md](docs/port.md) expla
 | `src/platform/` | `omk4_platform` | SDL3 window + GL 3.3 Core (Linux/Windows/macOS) + 60 Hz pacer + native OS file/folder dialogs + drag-and-drop + pref paths (`omk4_platform`), keyboard/mouse/gamepad + rebinding + trace/rollback input override (`omk4_input`), 32-voice ESF/ECM/CD-DA audio mixer + headless fallback (`omk4_audio`) |
 | `src/render/` | `omk4_render` | Dynamic GL 3.3 loader (`omk4_gl`), pure-C11 PNG/PPM codec (`omk4_png`), 3D `.GEO` + 2D HUD/ECM renderer with Classic/Glide/Enhanced modes & 64-bit hash texture packs (`omk4_renderer`) |
 | `src/net/` | `omk4_net` | Controller-only UDP rollback netcode (0–6f delay, up to 12f rollback, snapshot re-sim, checksum desync detection) + lightweight UDP relay/lobby |
-| `src/game/` | `omk4_sim`, `omk4_game`, `openmk4` | Pure deterministic 16.16 fixed-point MK4 fight state machine (`omk4_sim`, `omk4_moves`, `omk4_trace`), full menus/select/tower/theater/3D combat presentation (`omk4_game`), CLI entry (`src/main.c`) |
+| `src/game/` | `omk4_sim`, `omk4_game`, `openmk4` | The ported game's picture, sounds, films, buttons and menu (`omk4_port_game`); the engine's own deterministic fight (`omk4_sim`, `omk4_moves`, `omk4_trace`) with its menus and 3D presentation (`omk4_game`); CLI entry (`src/main.c`) |
 | `src/hook/` | `dsound.dll` | 32-bit Phase 2 hook-and-replace proxy DLL with 66 active C detours, shadow/active verification, and deterministic trace capture for unmodified 1998 CD `MK4.EXE` |
-| `src/port/` | (`tools/port`) | The game's own code in C++20, 32-bit and on MK4.EXE's memory for now; to replace `omk4_sim` |
+| `src/port/` | `omk4_port` | The 1998 game's own code in C++20, on a block of memory laid out as MK4.EXE's; `tools/port` compares it with the original |
 
 ## Why another MK4 project
 
@@ -159,7 +173,7 @@ This repository contains code, documentation, screenshots, and file hashes only:
 ## Credits & Attribution
 
 - **Andrei Kiralv**: project lead
-- **Red** (Claude, by Anthropic): game plan, prior-art survey, repository setup and documentation; the [port](docs/port.md) of the game's own code and the lab that compares it with `MK4.EXE`
+- **Red** (Claude, by Anthropic): game plan, prior-art survey, repository setup and documentation; the [port](docs/port.md) of the game's own code, the lab that compares it with `MK4.EXE`, and its place in the engine
 - **Muse Code** (muse-wonder-full-1.0, by Meta): Phase 0 survey (CD/GOG unpacking and hashes, `data/known-files.json`, [binary notes](docs/binary-notes.md), `tools/mk4_inspect.py`); Phase 1–2 M1–M3 and M5 scaffold — CD-build disassembly, [symbol map](symbols/mk4_cd.csv) via `tools/mk4_symmap.py`, `tools/fsys.py` + ECM readers, [file formats](docs/file-formats.md), install-check analysis, initial `dsound.dll` proxy scaffold
 - **Vespera** (Antigravity, Google DeepMind): Phase 1–2 M4–M7 completion (`WinMain` SHA-256 gate, HKLM→HKCU fallback shim, read-only CUE/BIN MCI TOC provider, live CD & GOG verification, deterministic Arcade & 2P Versus fight traces, and Phase 2 66-detour C subsystem replacements across FSYS, Config/Registry, ESF/CD-DA audio, naked register-argument thunks, and math/PRNG/timing/fight-FSM); Phase 3–4 clean-room 64-bit C11 standalone engine (`omk4_core`, `omk4_platform`, `omk4_render`, `omk4_net`, `omk4_sim`, `omk4_game`, `openmk4`, multi-toolchain Linux/Win64 CMake build, CTest suites, and live visual verification)
 

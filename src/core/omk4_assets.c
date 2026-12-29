@@ -1346,9 +1346,9 @@ static const Omk4StageInfo k_stages[OMK4_STAGE_COUNT] = {
     { OMK4_STAGE_GOROS_LAIR,     "lair",    "Goro's Lair",      "lair_geo.geo",  7u, 6.5f, 2.2f, true  },
     { OMK4_STAGE_ICE_PIT,        "ice_pit", "Ice Pit",          "ice_pit_.geo",  8u, 6.5f, 2.2f, false },
     { OMK4_STAGE_SHAOLIN,        "shaolin", "Shaolin Temple",   "shaolin_.geo",  9u, 6.5f, 2.2f, false },
-    { OMK4_STAGE_SNAKE_LAIR,     "snake",   "Snake Lair",       "snake_ge.geo", 12u, 6.5f, 2.2f, false },
+    { OMK4_STAGE_REPTILES_LAIR,  "snake",   "Reptile's Lair",   "snake_ge.geo", 12u, 6.5f, 2.2f, false },
     { OMK4_STAGE_WIND_WORLD,     "wind",    "Wind World",       "wind_geo.geo", 13u, 6.5f, 2.2f, false },
-    { OMK4_STAGE_REPTILE_LAIR,   "skull",   "Reptile's Lair",   "skull_ge.geo", 14u, 6.5f, 2.2f, false },
+    { OMK4_STAGE_THE_SKULL,      "skull",   "The Skull",        "skull_ge.geo", 14u, 6.5f, 2.2f, false },
     { OMK4_STAGE_SHINNOKS_SPIRE, "ped",     "Shinnok's Spire",  "ped_geo.geo",  15u, 6.5f, 2.2f, false }
 };
 

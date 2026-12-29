@@ -1,0 +1,678 @@
+/*
+ * OpenMK4 - The 1998 game itself (src/port) on this engine's screen, speakers and buttons, with a menu in its style.
+ *
+ * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
+ */
+#include "omk4_port_game.h"
+
+#include "omk4_ecm.h"
+#include "port/engine.h"
+#include "port/extras.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { TICKS = 60, SOUND_FILES = 2200, VOICES = 32, MOST_CORNERS = 3000 * 6, MENU_CORNERS = 400 * 6, MOST_LINES = 24, LINE_LENGTH = 48 };
+enum { SCREEN_W = 640, SCREEN_H = 480 };
+
+typedef enum Menu {
+    MENU_NONE, MENU_PAUSED, MENU_OPTIONS, MENU_CONTROLS_1, MENU_CONTROLS_2, MENU_GRAPHICS, MENU_SOUND, MENU_PLAY, MENU_ADDED
+} Menu;
+
+typedef struct MenuLine {
+    char words[LINE_LENGTH];
+    int  item; /* 0: only to be read */
+} MenuLine;
+
+struct Omk4PortGame {
+    Omk4PortGameParts parts;
+
+    struct { uint32_t file, voice; Omk4VoiceHandle plays; } voice[VOICES];
+    uint32_t        next_voice;
+    Omk4SoundHandle sound[SOUND_FILES];
+    bool            sound_tried[SOUND_FILES];
+    uint32_t        track, track_ticks, track_ticks_left;
+
+    Omk4EcmMovie      film;
+    Omk4TextureHandle film_picture;
+    uint8_t          *film_pixels;
+
+    uint8_t kept[OMK4_PORT_KEPT_BYTES];
+    uint32_t ticks;
+
+    Menu     menu, menu_before;
+    int      selected;
+    int      risen;       /* the menu comes up from below: percent of the way */
+    int      glow, glow_step;
+    bool     wants_menu;  /* somebody has pressed Esc, and there may be a fight to pause */
+    MenuLine line[MOST_LINES];
+    int      lines;
+
+    Omk4ScreenVertex corner[MOST_CORNERS + MENU_CORNERS];
+    uint32_t         corners;
+};
+
+/* ---- sounds and music ---------------------------------------------------------------------------------------------------- */
+
+static void sound_starts(Omk4PortGame *g, uint32_t file, float loud, uint32_t voice)
+{
+    if (!g->parts.audio || file >= SOUND_FILES) return;
+    if (!g->sound_tried[file]) {
+        Omk4PcmBuffer pcm;
+        memset(&pcm, 0, sizeof pcm);
+        g->sound_tried[file] = true;
+        if (omk4_esf_load_from_fsys(g->parts.fsys, file, &pcm) == OMK4_OK) {
+            g->sound[file] = omk4_audio_register_pcm_buffer(g->parts.audio, &pcm);
+            omk4_pcm_free(&pcm);
+        }
+    }
+    if (!g->sound[file]) return;
+    Omk4AudioPlayParams how = omk4_audio_default_play_params();
+    how.volume = loud;
+    uint32_t v = g->next_voice++ % VOICES;
+    g->voice[v].file = file;
+    g->voice[v].voice = voice;
+    g->voice[v].plays = omk4_audio_play_sound(g->parts.audio, g->sound[file], &how);
+}
+static void voices_stop(Omk4PortGame *g, bool all, uint32_t file, uint32_t voice)
+{
+    for (int v = 0; v < VOICES; v++) {
+        if (!g->voice[v].plays || (!all && g->voice[v].file != file && g->voice[v].voice != voice)) continue;
+        omk4_audio_stop_voice(g->parts.audio, g->voice[v].plays);
+        g->voice[v].plays = 0;
+    }
+}
+static void on_sound(void *user, uint32_t file, float loud, uint32_t voice) { sound_starts(user, file, loud, voice); }
+static void on_sound_ends(void *user, uint32_t file) { voices_stop(user, false, file, 0); }
+static void on_voice_ends(void *user, uint32_t voice) { voices_stop(user, false, SOUND_FILES, voice); }
+static void on_sounds_end(void *user) { voices_stop(user, true, 0, 0); }
+
+static void on_music(void *user, uint32_t track, uint32_t seconds)
+{
+    Omk4PortGame *g = user;
+    if (!g->parts.audio || (!track && !g->track)) return;
+    g->track = track;
+    g->track_ticks = g->track_ticks_left = seconds * TICKS;
+    if (track) (void)omk4_audio_music_play_track(g->parts.audio, (int)track, true);
+    else omk4_audio_music_stop(g->parts.audio);
+}
+static void music_goes_on(Omk4PortGame *g)
+{
+    if (!g->track || !g->track_ticks || --g->track_ticks_left) return;
+    on_music(g, g->track, g->track_ticks / TICKS);
+}
+
+/* ---- files and films -------------------------------------------------------------------------------------------------------- */
+
+static uint8_t *on_file(void *user, const char *name, size_t *bytes)
+{
+    const Omk4PortGame *g = user;
+    uint8_t *data = NULL;
+    *bytes = 0;
+    return omk4_fsys_read_path(g->parts.fsys, name, &data, bytes) == OMK4_OK ? data : NULL;
+}
+
+static bool somebody_presses(const Omk4PortGame *g)
+{
+    const uint32_t moves = OMK4_BTN_UP | OMK4_BTN_DOWN | OMK4_BTN_LEFT | OMK4_BTN_RIGHT;
+    uint32_t pressed = omk4_input_get_pressed(g->parts.input, 0) | omk4_input_get_pressed(g->parts.input, 1);
+    return (pressed & ~moves) || (omk4_input_get_menu_pressed(g->parts.input) & (OMK4_MENU_CONFIRM | OMK4_MENU_CANCEL));
+}
+
+/* 15 pictures a second, and the sound comes in seconds. */
+static bool on_film(void *user, const char *name, uint32_t first, uint32_t last, bool may_end)
+{
+    Omk4PortGame *g = user;
+    if (!g->parts.films || !g->film_pixels || omk4_ecm_open_in_dir(&g->film, g->parts.data_dir, name) != OMK4_OK) return false;
+    static int16_t heard[OMK4_ECM_AUDIO_SAMPLES_PER_GROUP];
+    uint32_t count = omk4_ecm_frame_count(&g->film);
+    bool ended = false, leaves = false;
+    if (g->parts.audio) omk4_audio_movie_begin(g->parts.audio, (int)OMK4_ECM_AUDIO_RATE, 1);
+    if (last > count) last = count;
+    for (uint32_t i = first ? first - 1 : 0, begun = i; i < last && !ended && !leaves; i++) {
+        uint32_t in_group = i % OMK4_ECM_FRAMES_PER_GROUP;
+        if (g->parts.audio && (!in_group || i == begun) &&
+            omk4_ecm_decode_group_audio(&g->film, i / OMK4_ECM_FRAMES_PER_GROUP, heard) == OMK4_OK) {
+            size_t from = in_group * (size_t)OMK4_ECM_AUDIO_RATE / OMK4_ECM_FPS;
+            (void)omk4_audio_movie_push_s16(g->parts.audio, heard + from, OMK4_ECM_AUDIO_SAMPLES_PER_GROUP - from);
+        }
+        if (omk4_ecm_get_frame_rgba(&g->film, i, g->film_pixels) != OMK4_OK) break;
+        (void)omk4_renderer_update_texture_rgba(g->parts.renderer, g->film_picture, g->film_pixels, OMK4_ECM_VIDEO_WIDTH, OMK4_ECM_VIDEO_HEIGHT);
+        for (uint32_t tick = 0; tick < TICKS / OMK4_ECM_FPS && !ended && !leaves; tick++) {
+            omk4_renderer_begin_frame(g->parts.renderer, 0.0f, 0.0f, 0.0f, 1.0f);
+            omk4_renderer_begin_2d(g->parts.renderer, SCREEN_W, SCREEN_H, true);
+            omk4_renderer_draw_sprite_2d(g->parts.renderer, g->film_picture, NULL, (Omk4Rect){0.0f, 0.0f, SCREEN_W, SCREEN_H},
+                                         OMK4_RGBA(255, 255, 255, 255), false, false, OMK4_BLEND_OPAQUE);
+            omk4_renderer_end_2d(g->parts.renderer);
+            omk4_renderer_end_frame(g->parts.renderer);
+            g->parts.show(g->parts.user);
+            leaves = !g->parts.tick(g->parts.user);
+            ended = may_end && somebody_presses(g);
+        }
+    }
+    if (g->parts.audio) omk4_audio_movie_stop(g->parts.audio);
+    omk4_ecm_close(&g->film);
+    return ended || leaves;
+}
+
+/* ---- the menu ----------------------------------------------------------------------------------------------------------------- */
+
+static void menu_opens(Omk4PortGame *g, Menu menu)
+{
+    if (!g->menu) {
+        g->risen = 0;
+        sound_starts(g, 74, 1.0f, 0);
+    }
+    g->menu_before = g->menu;
+    g->menu = menu;
+    g->selected = -1;
+    if (!menu) omk4_port_wait_for_release();
+}
+static void on_pause(void *user) { menu_opens(user, MENU_PAUSED); }
+
+enum { /* items */
+    TEXT, GO_ON, MOVES, AGAIN, QUIT, OPTIONS, CONTROLS_1, CONTROLS_2, GRAPHICS, SOUND, PLAY, ADDED, FILES, LEAVE, BACK,
+    LOOK, LIGHTING, FULL_SCREEN, MORE_GRAPHICS, SOUND_VOLUME, MUSIC_VOLUME, SOUND_ON, CONTINUES, DIFFICULTY, ROUNDS, VERSUS, BLOOD, FATALITIES,
+    SKULL, DEFAULT_KEYS, FIRST_KEY
+};
+static const char *on_off(bool on) { return on ? "ON" : "OFF"; }
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 3, 4)))
+#endif
+static void add(Omk4PortGame *g, int item, const char *format, ...);
+#include <stdarg.h>
+static void add(Omk4PortGame *g, int item, const char *format, ...)
+{
+    if (g->lines >= MOST_LINES) return;
+    va_list args;
+    va_start(args, format);
+    vsnprintf(g->line[g->lines].words, LINE_LENGTH, format, args);
+    va_end(args);
+    g->line[g->lines++].item = item;
+}
+
+static const struct { Omk4ActionSlot slot; const char *name; } keys[] = {
+    {OMK4_ACTION_UP, "UP"}, {OMK4_ACTION_DOWN, "DOWN"}, {OMK4_ACTION_LEFT, "LEFT"}, {OMK4_ACTION_RIGHT, "RIGHT"},
+    {OMK4_ACTION_HK, "HIGH KICK"}, {OMK4_ACTION_LK, "LOW KICK"}, {OMK4_ACTION_HP, "HIGH PUNCH"}, {OMK4_ACTION_LP, "LOW PUNCH"},
+    {OMK4_ACTION_BLK, "BLOCK"}, {OMK4_ACTION_SIDESTEP_UP, "STEP IN"}, {OMK4_ACTION_SIDESTEP_DOWN, "STEP OUT"}, {OMK4_ACTION_RUN, "RUN"},
+    {OMK4_ACTION_START, "START"}};
+enum { KEY_COUNT = sizeof keys / sizeof *keys };
+
+/* The name of a key and that of the pad's button, out of "key=W;key2=;mouse=0;pad=dpup;axis=-1:0". */
+static void part_of(const char *binding, const char *part, char *to, size_t room)
+{
+    const char *at = strstr(binding, part);
+    size_t length = 0;
+    if (at) for (at += strlen(part); at[length] && at[length] != ';' && length + 1 < room; length++)
+        to[length] = (char)(at[length] >= 'a' && at[length] <= 'z' ? at[length] - 32 : at[length]);
+    to[length] = 0;
+}
+static const char *short_name(const char *button)
+{
+    static const char *const names[][2] = {
+        {"DPUP", "UP"}, {"DPDOWN", "DOWN"}, {"DPLEFT", "LEFT"}, {"DPRIGHT", "RIGHT"}, {"LEFTSHOULDER", "L1"}, {"RIGHTSHOULDER", "R1"},
+        {"LEFTSTICK", "L3"}, {"RIGHTSTICK", "R3"}, {"MISC1", "EXTRA"}, {"PADDLE1", "PADDLE 1"}, {"PADDLE2", "PADDLE 2"}, {"PADDLE3", "PADDLE 3"},
+        {"PADDLE4", "PADDLE 4"}};
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) if (!strcmp(button, names[i][0])) return names[i][1];
+    return button;
+}
+static void controls_lines(Omk4PortGame *g, int player)
+{
+    int asked_player = -1;
+    Omk4ActionSlot asked = OMK4_ACTION_UP;
+    bool asks = omk4_input_is_rebinding(g->parts.input, &asked_player, &asked);
+    add(g, TEXT, "PLAYER %d", player + 1);
+    add(g, TEXT, "%10s  %-9s %-8s", "", "KEY", "PAD");
+    for (int i = 0; i < KEY_COUNT; i++) {
+        Omk4ActionBinding b;
+        char all[160], key[20], pad[16];
+        if (!omk4_input_get_binding(g->parts.input, player, keys[i].slot, &b)) continue;
+        omk4_input_format_binding(&b, all, sizeof all);
+        part_of(all, "key=", key, sizeof key);
+        part_of(all, "pad=", pad, sizeof pad);
+        if (asks && asked_player == player && asked == keys[i].slot) add(g, FIRST_KEY + i, "%10s  %-18s", keys[i].name, "PRESS KEY!");
+        else add(g, FIRST_KEY + i, "%10s  %-9.9s %-8.8s", keys[i].name, key, short_name(pad));
+    }
+    add(g, TEXT, "%s", "");
+    add(g, DEFAULT_KEYS, "RESET DEFAULTS");
+    add(g, BACK, "GO BACK");
+}
+
+static void menu_lines(Omk4PortGame *g)
+{
+    static const char *const levels[] = {"VERY EASY", "EASY", "MEDIUM", "HARD", "VERY HARD", "ULTIMATE"};
+    static const char *const looks[] = {"SOFTWARE", "3DFX CARD", "ENHANCED"};
+    const Omk4Config *cfg = g->parts.cfg;
+    g->lines = 0;
+    switch (g->menu) {
+    case MENU_NONE: return;
+    case MENU_PAUSED:
+        add(g, TEXT, "PAUSED");
+        add(g, TEXT, "%s", "");
+        add(g, GO_ON, "CONTINUE MATCH");
+        add(g, MOVES, "MOVES LIST");
+        add(g, AGAIN, "RESTART MATCH");
+        add(g, OPTIONS, "OPTIONS");
+        add(g, QUIT, "QUIT MATCH");
+        break;
+    case MENU_OPTIONS:
+        add(g, TEXT, "OPTIONS MENU");
+        add(g, TEXT, "%s", "");
+        add(g, CONTROLS_1, "CONTROLS, PLAYER 1");
+        add(g, CONTROLS_2, "CONTROLS, PLAYER 2");
+        add(g, GRAPHICS, "GRAPHICS");
+        add(g, SOUND, "SOUND");
+        add(g, PLAY, "GAME PLAY");
+        add(g, ADDED, "NEW IN OPENMK4");
+        add(g, FILES, "GAME FILES");
+        add(g, TEXT, "%s", "");
+        add(g, BACK, "EXIT OPTIONS");
+        add(g, LEAVE, "EXIT GAME");
+        break;
+    case MENU_CONTROLS_1: controls_lines(g, 0); break;
+    case MENU_CONTROLS_2: controls_lines(g, 1); break;
+    case MENU_GRAPHICS:
+        add(g, TEXT, "GRAPHICS");
+        add(g, TEXT, "%s", "");
+        add(g, LOOK, "LOOK        : %-10s", looks[omk4_renderer_get_mode(g->parts.renderer) % 3]);
+        add(g, LIGHTING, "LIGHTING    : %-10s", on_off(cfg->play.light_sourcing));
+        add(g, FULL_SCREEN, "FULL SCREEN : %-10s", on_off(cfg->video.fullscreen));
+        add(g, MORE_GRAPHICS, "MORE...");
+        add(g, TEXT, "%s", "");
+        add(g, BACK, "GO BACK");
+        break;
+    case MENU_SOUND:
+        add(g, TEXT, "SOUND");
+        add(g, TEXT, "%s", "");
+        add(g, SOUND_ON, "      ALL SOUND : %-4s", on_off(!cfg->audio.muted));
+        add(g, SOUND_VOLUME, " SOUNDFX VOLUME : %3u%%", cfg->audio.sfx_volume);
+        add(g, MUSIC_VOLUME, "CD MUSIC VOLUME : %3u%%", cfg->audio.music_volume);
+        add(g, TEXT, "%s", "");
+        add(g, BACK, "GO BACK");
+        break;
+    case MENU_PLAY:
+        add(g, TEXT, "GAME PLAY");
+        add(g, TEXT, "%s", "");
+        add(g, CONTINUES, "CONTINUES     : %-13u", cfg->play.continues);
+        add(g, DIFFICULTY, "DIFFICULTY    : %-13s", levels[cfg->difficulty % 6]);
+        add(g, ROUNDS, "ROUNDS TO WIN : %-13u", cfg->rounds_to_win);
+        add(g, VERSUS, "VS SCREEN     : %-13s", on_off(cfg->play.versus_screen));
+        add(g, BLOOD, "BLOOD         : %-13s", on_off(cfg->play.blood));
+        add(g, FATALITIES, "FATALITIES    : %-13s", cfg->play.easy_fatalities ? "KEYB FRIENDLY" : "ARCADE STYLE");
+        add(g, TEXT, "%s", "");
+        add(g, TEXT, "MOST OPTIONS TAKE EFFECT");
+        add(g, TEXT, "DURING THE TITLES");
+        add(g, TEXT, "%s", "");
+        add(g, BACK, "GO BACK");
+        break;
+    case MENU_ADDED:
+        add(g, TEXT, "NEW IN OPENMK4");
+        add(g, TEXT, "%s", "");
+        add(g, SKULL, "THE SKULL : %-3s", on_off(cfg->play.skull));
+        add(g, TEXT, "%s", "");
+        add(g, TEXT, "AN ARENA THAT WAS LEFT OUT");
+        add(g, TEXT, "%s", "");
+        add(g, BACK, "GO BACK");
+        break;
+    }
+    if (g->selected < 0 || g->selected >= g->lines) g->selected = 0;
+    for (int i = 0; i < g->lines && !g->line[g->selected].item; i++) g->selected = (g->selected + 1) % g->lines;
+}
+
+static uint32_t changed(uint32_t value, int by, uint32_t least, uint32_t most)
+{
+    if (by < 0) return value > least ? value - 1 : value;
+    if (by == 1) return value < most ? value + 1 : value;
+    return value < most ? value + 1 : least; /* Enter goes round */
+}
+static uint32_t volume(uint32_t value, int by)
+{
+    if (by < 0) return value > 5 ? value - 5 : 0;
+    return value < 95 ? value + 5 : by == 1 ? 100 : value < 100 ? 100 : 0;
+}
+/* by: -1 to the left, 1 to the right, 2 with Enter. */
+static void item_does(Omk4PortGame *g, int item, int by)
+{
+    Omk4Config *cfg = g->parts.cfg;
+    bool enter = by == 2;
+    if (enter && item >= FIRST_KEY) {
+        omk4_input_begin_rebind(g->parts.input, g->menu == MENU_CONTROLS_2, keys[item - FIRST_KEY].slot);
+        return;
+    }
+    switch (item) {
+    case CONTINUES: cfg->play.continues = changed(cfg->play.continues, by, 0, 9); break;
+    case DIFFICULTY: cfg->difficulty = changed(cfg->difficulty, by, 0, 5); break;
+    case ROUNDS: cfg->rounds_to_win = changed(cfg->rounds_to_win, by, 1, 9); break;
+    case VERSUS: cfg->play.versus_screen = !cfg->play.versus_screen; break;
+    case BLOOD: cfg->play.blood = !cfg->play.blood; break;
+    case FATALITIES: cfg->play.easy_fatalities = !cfg->play.easy_fatalities; break;
+    case LIGHTING: cfg->play.light_sourcing = !cfg->play.light_sourcing; break;
+    case SKULL: cfg->play.skull = !cfg->play.skull; break;
+    case SOUND_ON: cfg->audio.muted = !cfg->audio.muted; break;
+    case SOUND_VOLUME: cfg->audio.sfx_volume = volume(cfg->audio.sfx_volume, by); break;
+    case MUSIC_VOLUME: cfg->audio.music_volume = volume(cfg->audio.music_volume, by); break;
+    case FULL_SCREEN: cfg->video.fullscreen = !cfg->video.fullscreen; break;
+    case LOOK: {
+        int look = ((int)omk4_renderer_get_mode(g->parts.renderer) + (by < 0 ? 2 : 1)) % 3;
+        omk4_renderer_set_mode(g->parts.renderer, (Omk4RenderMode)look);
+        cfg->video.mode = look == OMK4_RENDER_ENHANCED ? OMK4_VIDEO_ENHANCED_16_9 : OMK4_VIDEO_CLASSIC_4_3;
+        cfg->video.classic_internal_width = look == OMK4_RENDER_CLASSIC_SW ? 320u : 640u;
+        cfg->video.classic_internal_height = look == OMK4_RENDER_CLASSIC_SW ? 240u : 480u;
+        break;
+    }
+    default:
+        if (!enter) return;
+        switch (item) {
+        case GO_ON: case MOVES: case AGAIN: case QUIT: {
+            static const Omk4PortGoOn with[] = {OMK4_PORT_CONTINUE, OMK4_PORT_MOVES_LIST, OMK4_PORT_MATCH_AGAIN, OMK4_PORT_QUIT_MATCH};
+            omk4_port_go_on(with[item - GO_ON]);
+            menu_opens(g, MENU_NONE);
+            return;
+        }
+        case OPTIONS: menu_opens(g, MENU_OPTIONS); return;
+        case CONTROLS_1: menu_opens(g, MENU_CONTROLS_1); return;
+        case CONTROLS_2: menu_opens(g, MENU_CONTROLS_2); return;
+        case GRAPHICS: menu_opens(g, MENU_GRAPHICS); return;
+        case SOUND: menu_opens(g, MENU_SOUND); return;
+        case PLAY: menu_opens(g, MENU_PLAY); return;
+        case ADDED: menu_opens(g, MENU_ADDED); return;
+        case MORE_GRAPHICS: g->parts.wishes(g->parts.user, OMK4_WISH_GRAPHICS); return;
+        case FILES: g->parts.wishes(g->parts.user, OMK4_WISH_FILES); return;
+        case LEAVE: g->parts.wishes(g->parts.user, OMK4_WISH_LEAVE); return;
+        case DEFAULT_KEYS: omk4_input_reset_defaults(g->parts.input); break;
+        default: return;
+        }
+    }
+    if (item == DEFAULT_KEYS) omk4_input_write_config(g->parts.input, cfg);
+    omk4_port_game_settings(g);
+    g->parts.wishes(g->parts.user, OMK4_WISH_SETTINGS);
+}
+static void menu_back(Omk4PortGame *g)
+{
+    if (g->menu == MENU_PAUSED) {
+        omk4_port_go_on(OMK4_PORT_CONTINUE);
+        menu_opens(g, MENU_NONE);
+    } else if (g->menu == MENU_OPTIONS) {
+        menu_opens(g, omk4_port_is_paused() ? MENU_PAUSED : MENU_NONE);
+    } else {
+        menu_opens(g, MENU_OPTIONS);
+    }
+}
+static void menu_step(Omk4PortGame *g)
+{
+    if (g->risen < 100) g->risen = g->risen + 14 > 100 ? 100 : g->risen + 14;
+    g->glow += g->glow_step ? g->glow_step : 1;
+    if (g->glow >= 31) g->glow = 31, g->glow_step = -1;
+    if (g->glow <= 0) g->glow = 0, g->glow_step = 1;
+    if (omk4_input_rebind_just_completed(g->parts.input)) {
+        omk4_input_write_config(g->parts.input, g->parts.cfg);
+        g->parts.wishes(g->parts.user, OMK4_WISH_SETTINGS);
+    }
+    menu_lines(g);
+    if (omk4_input_is_rebinding(g->parts.input, NULL, NULL)) return;
+
+    uint32_t pressed = omk4_input_get_menu_pressed(g->parts.input);
+    int item = g->line[g->selected].item;
+    if (!(pressed & ~(uint32_t)(OMK4_MENU_REPEAT | OMK4_MENU_PAUSE))) return;
+    sound_starts(g, 160, 1.0f, 0);
+    if (pressed & OMK4_MENU_UP) do g->selected = (g->selected + g->lines - 1) % g->lines; while (!g->line[g->selected].item);
+    else if (pressed & OMK4_MENU_DOWN) do g->selected = (g->selected + 1) % g->lines; while (!g->line[g->selected].item);
+    else if (pressed & OMK4_MENU_LEFT) item_does(g, item, -1);
+    else if (pressed & OMK4_MENU_RIGHT) item_does(g, item, 1);
+    else if (pressed & OMK4_MENU_CANCEL) menu_back(g);
+    else if (pressed & OMK4_MENU_CONFIRM) item_does(g, item, 2);
+    menu_lines(g);
+}
+
+/* ---- the picture ---------------------------------------------------------------------------------------------------------------- */
+
+static void corner_add(Omk4PortGame *g, float x, float y, float away, float u, float v, const uint8_t color[3], int page, int mixing)
+{
+    if (g->corners >= MOST_CORNERS + MENU_CORNERS) return;
+    Omk4ScreenVertex *c = &g->corner[g->corners++];
+    c->x = x;
+    c->y = y;
+    c->away = away;
+    c->u = u;
+    c->v = v;
+    memcpy(c->color, color, 3);
+    c->color[3] = 255;
+    c->page = (uint8_t)page;
+    c->mixing = (uint8_t)mixing;
+}
+static void rectangle_add(Omk4PortGame *g, const float from[4], const float to[4], const uint8_t color[3], int page, int mixing) /* x, y, u, v */
+{
+    static const uint8_t which[6][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+    const float *at[2] = {from, to};
+    for (int i = 0; i < 6; i++) corner_add(g, at[which[i][0]][0], at[which[i][1]][1], 1.0f, at[which[i][0]][2], at[which[i][1]][3], color, page, mixing);
+}
+
+/* A colour has 5 bits for each part. The 3dfx version makes these brightnesses of them. */
+static void color_of(uint32_t five, uint8_t color[3])
+{
+    for (int i = 0; i < 3; i++) {
+        uint32_t part = five >> (10 - 5 * i) & 31u;
+        color[i] = (uint8_t)(part * 8u + (part & 1u ? 7u : 0u));
+    }
+}
+
+static void scene_add(Omk4PortGame *g)
+{
+    Omk4PortPicture p = omk4_port_picture();
+    for (int page = 0; page < OMK4_PORT_PAGES; page++) {
+        if (p.changed >> page & 1u) omk4_renderer_screen_page(g->parts.renderer, page, p.page[page]);
+    }
+    Omk4RenderMode mode = omk4_renderer_get_mode(g->parts.renderer);
+    bool exact = mode == OMK4_RENDER_ENHANCED;
+    int off = mode == OMK4_RENDER_CLASSIC_SW ? ~1 : ~0; /* the software version has half as many points */
+    for (int32_t n = 0; n < p.count; n++) {
+        const Omk4PortTriangle *t = &p.triangle[p.order[n]];
+        const Omk4PortCorner *c = p.corner[p.order[n]];
+        int page = (t->how & OMK4_PORT_PAGE) + (t->how & OMK4_PORT_MORE_PAGE ? 16 : 0), mixing = (t->how & OMK4_PORT_MIXING) >> 7;
+        uint8_t color[3];
+        color_of(t->colour[0], color);
+        if (t->how & OMK4_PORT_UPRIGHT) {
+            float at[2][4];
+            for (int i = 0; i < 2; i++) {
+                at[i][0] = exact ? c[2 * i].x : (float)(t->place[2 * i][0] & off);
+                at[i][1] = exact ? c[2 * i].y : (float)(t->place[2 * i][1] & off);
+                at[i][2] = (float)t->texture[2 * i][0];
+                at[i][3] = (float)t->texture[2 * i][1];
+            }
+            rectangle_add(g, at[0], at[1], color, page, mixing);
+            continue;
+        }
+        for (int i = 0; i < 3; i++) {
+            if (t->how & OMK4_PORT_SHADED) color_of(t->colour[i], color);
+            if (exact) corner_add(g, c[i].x, c[i].y, c[i].away, c[i].u, c[i].v, color, page, mixing);
+            else corner_add(g, (float)(t->place[i][0] & off), (float)(t->place[i][1] & off), 1.0f, (float)t->texture[i][0], (float)t->texture[i][1], color,
+                            page, mixing);
+        }
+    }
+}
+
+/* The program's own page has the letters, 28 in a row, a ramp of colours for the line that is chosen, and the dragon behind it all.
+ * The sizes are those of the software version, on a screen of 320 by 240. */
+static void menu_add(Omk4PortGame *g)
+{
+    enum { PAGE = OMK4_PORT_OWN_PAGE, LETTER_W = 9, LETTER_H = 10, IN_A_ROW = 28, SCALE = 2 };
+    static const uint8_t plain[3] = {255, 255, 255};
+    size_t longest = 0;
+    if (!g->menu || !g->lines) return;
+    for (int i = 0; i < g->lines; i++) if (strlen(g->line[i].words) > longest) longest = strlen(g->line[i].words);
+    float wide = (float)(longest + 4) * LETTER_W * SCALE, high = (float)(g->lines + 4) * LETTER_H * SCALE;
+    float left = (SCREEN_W - wide) / 2, top = (SCREEN_H - high) / 2;
+    top += (SCREEN_H - top) * (float)(100 - g->risen) / 100;
+
+    rectangle_add(g, (float[4]){left, top, 126, 126}, (float[4]){left + wide, top + high, 254, 254}, plain, PAGE, OMK4_SCREEN_OPAQUE);
+    float line = top + (float)(2 + g->selected) * LETTER_H * SCALE;
+    float ramp = (float)(3 * g->glow + 1);
+    rectangle_add(g, (float[4]){left + LETTER_W * SCALE, line, ramp, 80}, (float[4]){left + wide - LETTER_W * SCALE, line + LETTER_H * SCALE, ramp + 1, 91},
+                  plain, PAGE, OMK4_SCREEN_HALF);
+    for (int i = 0; i < g->lines; i++) {
+        const char *words = g->line[i].words;
+        float x = (SCREEN_W - (float)strlen(words) * LETTER_W * SCALE) / 2, y = top + (float)(2 + i) * LETTER_H * SCALE;
+        for (; *words; words++, x += LETTER_W * SCALE) {
+            if (*words < 33 || *words > 126) continue;
+            /* Half a texel is left out all around, or else the letters beside it shine through. */
+            float u = (float)((*words - 33) % IN_A_ROW * LETTER_W) + 0.5f, v = (float)((*words - 33) / IN_A_ROW * LETTER_H) + 0.5f;
+            rectangle_add(g, (float[4]){x + 1, y + 1, u, v},
+                          (float[4]){x + LETTER_W * SCALE - 1, y + LETTER_H * SCALE - 1, u + LETTER_W - 1, v + LETTER_H - 1}, plain, PAGE, OMK4_SCREEN_OPAQUE);
+        }
+    }
+}
+
+void omk4_port_game_draw(Omk4PortGame *g)
+{
+    if (!g) return;
+    g->corners = 0;
+    scene_add(g);
+    menu_add(g);
+    omk4_renderer_draw_screen(g->parts.renderer, g->corner, g->corners);
+}
+
+/* ---- the game --------------------------------------------------------------------------------------------------------------------- */
+
+static uint8_t *read_all(const char *path, size_t *bytes)
+{
+    FILE *f = fopen(path, "rb");
+    uint8_t *data = NULL;
+    *bytes = 0;
+    if (!f) return NULL;
+    if (!fseek(f, 0, SEEK_END)) {
+        long size = ftell(f);
+        rewind(f);
+        if (size > 0 && (data = malloc((size_t)size)) != NULL) *bytes = fread(data, 1, (size_t)size, f);
+    }
+    fclose(f);
+    return data;
+}
+bool omk4_port_game_can_play(const char *data_dir, const char **why_not)
+{
+    char path[OMK4_MAX_PATH];
+    const char *why = "MK4.EXE is not there.";
+    bool can = false;
+    if (data_dir && omk4_fsys_find_file_ci(data_dir, "MK4.EXE", path, sizeof path) == OMK4_OK) {
+        size_t bytes;
+        uint8_t *exe = read_all(path, &bytes);
+        why = "MK4.EXE can't be read.";
+        if (exe) can = omk4_port_load(exe, bytes, &why);
+        free(exe);
+    }
+    if (why_not) *why_not = can ? NULL : why;
+    return can;
+}
+
+static void on_leave(void *user)
+{
+    const Omk4PortGame *g = user;
+    g->parts.wishes(g->parts.user, OMK4_WISH_LEAVE);
+}
+static void on_failure(void *user, const char *why)
+{
+    (void)user;
+    fprintf(stderr, "openmk4: the game has stopped: %s\n", why);
+    exit(1);
+}
+
+static const char kept_mark[] = "OMK4KEEP"; /* the file begins with it, without the 0 at its end */
+enum { MARK_BYTES = sizeof kept_mark - 1 };
+static void kept_read(Omk4PortGame *g)
+{
+    size_t bytes = 0;
+    uint8_t *data = g->parts.kept_path ? read_all(g->parts.kept_path, &bytes) : NULL;
+    if (data && bytes == MARK_BYTES + sizeof g->kept && !memcmp(data, kept_mark, MARK_BYTES)) {
+        omk4_port_recall(data + MARK_BYTES);
+    }
+    free(data);
+    omk4_port_keep(g->kept);
+}
+static void kept_write(Omk4PortGame *g)
+{
+    uint8_t now[OMK4_PORT_KEPT_BYTES];
+    if (!g->parts.kept_path) return;
+    omk4_port_keep(now);
+    if (!memcmp(now, g->kept, sizeof now)) return;
+    memcpy(g->kept, now, sizeof now);
+    FILE *f = fopen(g->parts.kept_path, "wb");
+    if (!f) return;
+    fwrite(kept_mark, 1, MARK_BYTES, f);
+    fwrite(now, 1, sizeof now, f);
+    fclose(f);
+}
+
+void omk4_port_game_settings(Omk4PortGame *g)
+{
+    if (!g) return;
+    const Omk4Config *cfg = g->parts.cfg;
+    Omk4PortSettings s = {(uint8_t)cfg->difficulty, (uint8_t)cfg->rounds_to_win, (uint8_t)cfg->play.continues, cfg->play.versus_screen,
+                          cfg->play.blood, cfg->play.light_sourcing, cfg->play.easy_fatalities};
+    omk4_port_set(&s);
+    extras.skull = cfg->play.skull;
+}
+
+Omk4PortGame *omk4_port_game_create(const Omk4PortGameParts *parts)
+{
+    if (!omk4_port_game_can_play(parts->data_dir, NULL)) return NULL;
+    Omk4PortGame *g = calloc(1, sizeof *g);
+    if (!g) return NULL;
+    g->parts = *parts;
+    g->film_picture = omk4_renderer_create_dynamic_texture(parts->renderer, OMK4_ECM_VIDEO_WIDTH, OMK4_ECM_VIDEO_HEIGHT, OMK4_TEX_FILTER_LINEAR);
+    g->film_pixels = malloc((size_t)OMK4_ECM_VIDEO_WIDTH * OMK4_ECM_VIDEO_HEIGHT * 4u);
+    omk4_port_start(&(Omk4PortHost){.user = g, .file = on_file, .sound = on_sound, .sound_ends = on_sound_ends, .voice_ends = on_voice_ends,
+                                    .sounds_end = on_sounds_end, .music = on_music, .film = on_film, .pause = on_pause, .leave = on_leave,
+                                    .fails = on_failure});
+    kept_read(g);
+    omk4_port_game_settings(g);
+    return g;
+}
+void omk4_port_game_destroy(Omk4PortGame *g)
+{
+    if (!g) return;
+    kept_write(g);
+    if (g->parts.audio) {
+        voices_stop(g, true, 0, 0);
+        omk4_audio_music_stop(g->parts.audio);
+    }
+    free(g->film_pixels);
+    free(g);
+}
+
+static uint16_t held_by(const Omk4PortGame *g, int player)
+{
+    static const struct { uint32_t engine; uint16_t game; } same[] = {
+        {OMK4_BTN_UP, OMK4_PORT_UP}, {OMK4_BTN_DOWN, OMK4_PORT_DOWN}, {OMK4_BTN_LEFT, OMK4_PORT_LEFT}, {OMK4_BTN_RIGHT, OMK4_PORT_RIGHT},
+        {OMK4_BTN_HP, OMK4_PORT_HIGH_PUNCH}, {OMK4_BTN_LP, OMK4_PORT_LOW_PUNCH}, {OMK4_BTN_HK, OMK4_PORT_HIGH_KICK}, {OMK4_BTN_LK, OMK4_PORT_LOW_KICK},
+        {OMK4_BTN_BLK, OMK4_PORT_BLOCK}, {OMK4_BTN_RUN, OMK4_PORT_RUN}, {OMK4_BTN_START, OMK4_PORT_START},
+        {OMK4_BTN_SIDESTEP_UP, OMK4_PORT_KEY_9}, {OMK4_BTN_SIDESTEP_DOWN, OMK4_PORT_KEY_10}};
+    uint32_t mask = omk4_input_get_mask(g->parts.input, player);
+    uint16_t held = 0;
+    for (size_t i = 0; i < sizeof same / sizeof *same; i++) if (mask & same[i].engine) held |= same[i].game;
+    return held;
+}
+
+void omk4_port_game_step(Omk4PortGame *g, bool enter, bool drawn)
+{
+    if (!g) return;
+    uint16_t held[2] = {0, 0};
+    g->ticks++;
+    if (g->menu) {
+        menu_step(g);
+        if (!omk4_port_is_paused()) return; /* the game does not know about this menu, so it stands still */
+        omk4_port_frame(held, false, drawn);
+        return;
+    }
+    if (omk4_input_get_menu_pressed(g->parts.input) & OMK4_MENU_CANCEL) {
+        omk4_port_wants_pause();
+        g->wants_menu = true;
+    }
+    for (int player = 0; player < 2; player++) held[player] = held_by(g, player);
+    omk4_port_frame(held, enter, drawn);
+    if (g->wants_menu && !g->menu) menu_opens(g, MENU_OPTIONS);
+    g->wants_menu = false;
+    if (g->menu) menu_lines(g);
+    music_goes_on(g);
+    if (g->ticks % (10 * TICKS) == 0) kept_write(g);
+}

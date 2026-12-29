@@ -20,7 +20,9 @@ static const char *const k_action_names[OMK4_ACTION_COUNT] = {
     "blk",
     "run",
     "start",
-    "select"
+    "select",
+    "sidestep_up",
+    "sidestep_down"
 };
 
 const char *omk4_action_name(Omk4Action action)
@@ -118,54 +120,21 @@ void omk4_config_set_defaults(Omk4Config *cfg)
     cfg->audio.voice_volume = 100u;
     cfg->audio.muted = false;
 
-    /* Default P1 keyboard bindings (SDL3 USB HID scancodes):
-     * WASD + U(HP) I(LP) J(HK) K(LK) O(BLK) L(RUN) Return(START) RShift(SELECT). */
-    cfg->bindings[0].key_scancode[OMK4_ACT_UP]     = 26;  /* W */
-    cfg->bindings[0].key_scancode[OMK4_ACT_DOWN]   = 22;  /* S */
-    cfg->bindings[0].key_scancode[OMK4_ACT_LEFT]   = 4;   /* A */
-    cfg->bindings[0].key_scancode[OMK4_ACT_RIGHT]  = 7;   /* D */
-    cfg->bindings[0].key_scancode[OMK4_ACT_HP]     = 24;  /* U */
-    cfg->bindings[0].key_scancode[OMK4_ACT_LP]     = 12;  /* I */
-    cfg->bindings[0].key_scancode[OMK4_ACT_HK]     = 13;  /* J */
-    cfg->bindings[0].key_scancode[OMK4_ACT_LK]     = 14;  /* K */
-    cfg->bindings[0].key_scancode[OMK4_ACT_BLK]    = 18;  /* O */
-    cfg->bindings[0].key_scancode[OMK4_ACT_RUN]    = 15;  /* L */
-    cfg->bindings[0].key_scancode[OMK4_ACT_START]  = 40;  /* Return */
-    cfg->bindings[0].key_scancode[OMK4_ACT_SELECT] = 229; /* Right Shift */
-    cfg->bindings[0].gamepad_index = 0;
-
-    /* Default P2 keyboard bindings:
-     * Arrow keys + Numpad 7/8/4/5/9/6/Enter/0. */
-    cfg->bindings[1].key_scancode[OMK4_ACT_UP]     = 82;  /* Up */
-    cfg->bindings[1].key_scancode[OMK4_ACT_DOWN]   = 81;  /* Down */
-    cfg->bindings[1].key_scancode[OMK4_ACT_LEFT]   = 80;  /* Left */
-    cfg->bindings[1].key_scancode[OMK4_ACT_RIGHT]  = 79;  /* Right */
-    cfg->bindings[1].key_scancode[OMK4_ACT_HP]     = 95;  /* KP 7 */
-    cfg->bindings[1].key_scancode[OMK4_ACT_LP]     = 96;  /* KP 8 */
-    cfg->bindings[1].key_scancode[OMK4_ACT_HK]     = 92;  /* KP 4 */
-    cfg->bindings[1].key_scancode[OMK4_ACT_LK]     = 93;  /* KP 5 */
-    cfg->bindings[1].key_scancode[OMK4_ACT_BLK]    = 97;  /* KP 9 */
-    cfg->bindings[1].key_scancode[OMK4_ACT_RUN]    = 94;  /* KP 6 */
-    cfg->bindings[1].key_scancode[OMK4_ACT_START]  = 88;  /* KP Enter */
-    cfg->bindings[1].key_scancode[OMK4_ACT_SELECT] = 98;  /* KP 0 */
-    cfg->bindings[1].gamepad_index = 1;
-
-    /* Default SDL3 gamepad button indices (SDL_GAMEPAD_BUTTON_*):
-     * D-pad 11..14, West(2)=HP, North(3)=LP, East(1)=HK, South(0)=LK,
-     * RShoulder(10)=BLK, LShoulder(9)=RUN, Start(6)=START, Back(4)=SELECT. */
+    /* The same as omk4_input_reset_defaults(), by SDL3's scancodes and gamepad buttons.
+     * P1: WASD, U(HP) J(LP) I(HK) K(LK) O(BLK) L(RUN) Return(START) Backspace(SELECT) Q/E(step in and out).
+     * P2: arrow keys and the number pad, as the 1998 game has them: 7(HP) 4(LP) 9(HK) 6(LK) 8(BLK) 5(RUN) 1/3(step in and out), 2(START).
+     * Pad: West(HP) South(LP) North(HK) East(LK), RShoulder(BLK) LShoulder(RUN). */
+    static const int32_t keys[2][OMK4_ACTION_COUNT] = {
+        { 26, 22, 4, 7, 24, 13, 12, 14, 18, 15, 40, 42, 20, 8 },
+        { 82, 81, 80, 79, 95, 92, 97, 94, 96, 93, 31, 98, 89, 91 }
+    };
+    static const int32_t pad[OMK4_ACTION_COUNT] = { 11, 12, 13, 14, 2, 0, 3, 1, 10, 9, 6, 4, -1, -1 };
     for (int p = 0; p < 2; ++p) {
-        cfg->bindings[p].pad_button[OMK4_ACT_UP]     = 11;
-        cfg->bindings[p].pad_button[OMK4_ACT_DOWN]   = 12;
-        cfg->bindings[p].pad_button[OMK4_ACT_LEFT]   = 13;
-        cfg->bindings[p].pad_button[OMK4_ACT_RIGHT]  = 14;
-        cfg->bindings[p].pad_button[OMK4_ACT_HP]     = 2;
-        cfg->bindings[p].pad_button[OMK4_ACT_LP]     = 3;
-        cfg->bindings[p].pad_button[OMK4_ACT_HK]     = 1;
-        cfg->bindings[p].pad_button[OMK4_ACT_LK]     = 0;
-        cfg->bindings[p].pad_button[OMK4_ACT_BLK]    = 10;
-        cfg->bindings[p].pad_button[OMK4_ACT_RUN]    = 9;
-        cfg->bindings[p].pad_button[OMK4_ACT_START]  = 6;
-        cfg->bindings[p].pad_button[OMK4_ACT_SELECT] = 4;
+        cfg->bindings[p].gamepad_index = p;
+        for (int i = 0; i < OMK4_ACTION_COUNT; ++i) {
+            cfg->bindings[p].key_scancode[i] = keys[p][i];
+            cfg->bindings[p].pad_button[i] = pad[i];
+        }
     }
 
     cfg->net.input_delay = 2u;
@@ -177,6 +146,15 @@ void omk4_config_set_defaults(Omk4Config *cfg)
     cfg->difficulty = 2u;
     cfg->round_time_sec = 99u;
     cfg->rounds_to_win = 2u;
+
+    /* As the 1998 version has them, and nothing that it had not. */
+    cfg->play.original = true;
+    cfg->play.continues = 3u;
+    cfg->play.versus_screen = true;
+    cfg->play.blood = true;
+    cfg->play.easy_fatalities = false;
+    cfg->play.light_sourcing = true;
+    cfg->play.skull = false;
 }
 
 static void apply_binding_kv(Omk4PlayerBindings *b, const char *key, const char *val)
@@ -252,7 +230,24 @@ Omk4Result omk4_config_load(Omk4Config *cfg, const char *path)
             } else if (strcmp(key, "round_time_sec") == 0) {
                 cfg->round_time_sec = clamp_u32((uint32_t)strtoul(val, NULL, 10), 10u, 99u);
             } else if (strcmp(key, "rounds_to_win") == 0) {
-                cfg->rounds_to_win = clamp_u32((uint32_t)strtoul(val, NULL, 10), 1u, 5u);
+                cfg->rounds_to_win = clamp_u32((uint32_t)strtoul(val, NULL, 10), 1u, 9u);
+            }
+        } else if (strcmp(section, "play") == 0) {
+            Omk4PlayConfig *play = &cfg->play;
+            if (strcmp(key, "original") == 0) {
+                play->original = parse_bool(val);
+            } else if (strcmp(key, "continues") == 0) {
+                play->continues = clamp_u32((uint32_t)strtoul(val, NULL, 10), 0u, 9u);
+            } else if (strcmp(key, "versus_screen") == 0) {
+                play->versus_screen = parse_bool(val);
+            } else if (strcmp(key, "blood") == 0) {
+                play->blood = parse_bool(val);
+            } else if (strcmp(key, "easy_fatalities") == 0) {
+                play->easy_fatalities = parse_bool(val);
+            } else if (strcmp(key, "light_sourcing") == 0) {
+                play->light_sourcing = parse_bool(val);
+            } else if (strcmp(key, "skull") == 0) {
+                play->skull = parse_bool(val);
             }
         } else if (strcmp(section, "video") == 0) {
             if (strcmp(key, "mode") == 0) {
@@ -384,6 +379,15 @@ Omk4Result omk4_config_save(const Omk4Config *cfg, const char *path)
     fprintf(fp, "difficulty = %u\n", cfg->difficulty);
     fprintf(fp, "round_time_sec = %u\n", cfg->round_time_sec);
     fprintf(fp, "rounds_to_win = %u\n\n", cfg->rounds_to_win);
+
+    fprintf(fp, "[play]\n");
+    fprintf(fp, "original = %d\n", cfg->play.original ? 1 : 0);
+    fprintf(fp, "continues = %u\n", cfg->play.continues);
+    fprintf(fp, "versus_screen = %d\n", cfg->play.versus_screen ? 1 : 0);
+    fprintf(fp, "blood = %d\n", cfg->play.blood ? 1 : 0);
+    fprintf(fp, "easy_fatalities = %d\n", cfg->play.easy_fatalities ? 1 : 0);
+    fprintf(fp, "light_sourcing = %d\n", cfg->play.light_sourcing ? 1 : 0);
+    fprintf(fp, "skull = %d\n\n", cfg->play.skull ? 1 : 0);
 
     fprintf(fp, "[video]\n");
     fprintf(fp, "mode = %s\n",

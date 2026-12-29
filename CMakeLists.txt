@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 project(OpenMK4
     VERSION 1.1.3
     DESCRIPTION "OpenMK4 - Clean-room portable 64-bit Mortal Kombat 4 engine"
-    LANGUAGES C
+    LANGUAGES C CXX
 )
 
 set(CMAKE_C_STANDARD 11)
@@ -173,6 +173,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/net/CMakeLists.txt")
     add_subdirectory(src/net)
 endif()
 
+add_subdirectory(src/port)
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/game/CMakeLists.txt")
     add_subdirectory(src/game)
 endif()
@@ -188,6 +190,7 @@ if(NOT TARGET openmk4
     add_executable(openmk4 src/main.c)
     target_link_libraries(openmk4 PRIVATE
         omk4_game
+        omk4_port
         omk4_net
         omk4_render
         omk4_platform

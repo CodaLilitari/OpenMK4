@@ -66,7 +66,7 @@ Omk4Result omk4_importer_probe(const char *path, Omk4ImportProbe *out_probe);
 
 /* Prepare a usable data directory (and optional .cue path) from source_path.
  * - For install/CD folders: validates in-place without copying files.
- * - For .cue/.iso/.bin disk images: extracts FILESYS.DAT and *.ECM into
+ * - For .cue/.iso/.bin disk images: extracts FILESYS.DAT, MK4.EXE and *.ECM into
  *   extract_dest_dir (skipping files already extracted with matching size)
  *   and sets out_cue_path when Red Book audio tracks are present. */
 Omk4Result omk4_importer_import(const char *source_path,

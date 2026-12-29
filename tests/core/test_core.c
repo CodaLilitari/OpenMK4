@@ -511,7 +511,7 @@ static void test_real_cd_assets(void)
             }
             CHECK(geo.submesh_count >= 40u && has_floor_64 && has_flame_256,
                   "tomb_geo.geo recovers native floor (0x40), pillars & flames (0x100)");
-        } else if (stages[i].id == OMK4_STAGE_REPTILE_LAIR) {
+        } else if (stages[i].id == OMK4_STAGE_THE_SKULL) {
             CHECK(geo.submesh_count >= 25u,
                   "skull_ge.geo recovers full 3D giant skull cavern & portals");
         }
@@ -738,11 +738,12 @@ static void test_importer_synthetic(void)
 
     const uint8_t ecm_buf[32] = "MOCK_ECM_MOVIE_PAYLOAD_01234567";
 
-    /* Build 28-sector ISO-9660 image in memory:
+    /* Build 30-sector ISO-9660 image in memory:
      * LBA 16: PVD (root at LBA 18)
-     * LBA 18: Root directory containing DATA/ at LBA 19
-     * LBA 19: DATA/ directory containing FILESYS.DAT;1 (LBA 20..26) & M_MIDWAY.ECM;1 (LBA 27) */
-    const uint32_t total_sectors = 28u;
+     * LBA 18: Root directory containing an MK4.EXE;1 that is not the game's (LBA 29) & DATA/ at LBA 19
+     * LBA 19: DATA/ directory containing FILESYS.DAT;1 (LBA 20..26), M_MIDWAY.ECM;1 (LBA 27) & MK4.EXE;1 (LBA 28) */
+    const uint8_t exe_buf[16] = "THE GAME'S EXE.";
+    const uint32_t total_sectors = 30u;
     uint8_t *iso_mem = (uint8_t *)calloc(total_sectors, 2048u);
     CHECK(iso_mem != NULL, "alloc synthetic ISO");
     if (!iso_mem) return;
@@ -762,6 +763,7 @@ static void test_importer_synthetic(void)
     uint32_t rpos = 0u;
     write_iso_dir_rec(root, &rpos, 18u, 2048u, 0x02u, "\0", 1u);
     write_iso_dir_rec(root, &rpos, 18u, 2048u, 0x02u, "\x01", 1u);
+    write_iso_dir_rec(root, &rpos, 29u, (uint32_t)sizeof(exe_buf), 0x00u, "MK4.EXE;1", 9u);
     write_iso_dir_rec(root, &rpos, 19u, 2048u, 0x02u, "DATA", 4u);
 
     uint8_t *data_dir = iso_mem + 19u * 2048u;
@@ -770,9 +772,11 @@ static void test_importer_synthetic(void)
     write_iso_dir_rec(data_dir, &dpos, 18u, 2048u, 0x02u, "\x01", 1u);
     write_iso_dir_rec(data_dir, &dpos, 20u, (uint32_t)sizeof(fsys_buf), 0x00u, "FILESYS.DAT;1", 13u);
     write_iso_dir_rec(data_dir, &dpos, 27u, (uint32_t)sizeof(ecm_buf), 0x00u, "M_MIDWAY.ECM;1", 14u);
+    write_iso_dir_rec(data_dir, &dpos, 28u, (uint32_t)sizeof(exe_buf), 0x00u, "MK4.EXE;1", 9u);
 
     memcpy(iso_mem + 20u * 2048u, fsys_buf, sizeof(fsys_buf));
     memcpy(iso_mem + 27u * 2048u, ecm_buf, sizeof(ecm_buf));
+    memcpy(iso_mem + 28u * 2048u, exe_buf, sizeof(exe_buf));
 
     /* 1. Write 2048-byte .iso and test probe + import */
     char iso_path[OMK4_MAX_PATH];
@@ -809,6 +813,16 @@ static void test_importer_synthetic(void)
           "extracted FILESYS.DAT payload bit-identical");
     free(payload);
     omk4_fsys_close(&extracted_arc);
+
+    char exe_path[OMK4_MAX_PATH];
+    uint8_t exe_got[sizeof(exe_buf)] = {0};
+    CHECK(omk4_fsys_find_file_ci(got_dir, "MK4.EXE", exe_path, sizeof(exe_path)) == OMK4_OK, "MK4.EXE came along");
+    fp = fopen(exe_path, "rb");
+    if (fp) {
+        CHECK(fread(exe_got, 1u, sizeof(exe_got), fp) == sizeof(exe_got) && memcmp(exe_got, exe_buf, sizeof(exe_buf)) == 0,
+              "and it is the one beside FILESYS.DAT");
+        fclose(fp);
+    }
 
     /* 2. Write MODE1/2352 Track 01 .bin + dummy Track 02 audio .bin + .cue */
     char bin1_path[OMK4_MAX_PATH], bin2_path[OMK4_MAX_PATH], cue_path[OMK4_MAX_PATH];

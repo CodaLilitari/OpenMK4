@@ -131,6 +131,17 @@ struct Omk4Renderer {
     bool              drew_3d_this_frame;
     bool              scene_hdr_active;
 
+    /* The 1998 game's own picture */
+    OMK4_GLuint screen_prog;
+    OMK4_GLuint screen_vao;
+    OMK4_GLuint screen_vbo;
+    OMK4_GLuint screen_pages; /* one texture, four pages wide */
+    OMK4_GLint  uscreen_aspect;
+    OMK4_GLint  uscreen_pages;
+    OMK4_GLint  uscreen_like;
+    uint32_t    screen_room; /* vertices */
+    bool        drew_screen_this_frame;
+
     /* Low-latency 1-frame GPU fence */
     OMK4_GLsync       frame_fence;
 
@@ -2048,6 +2059,10 @@ void omk4_renderer_destroy(Omk4Renderer *r) {
     if (r->batch2d_vao) r->gl.DeleteVertexArrays(1, &r->batch2d_vao);
     if (r->present_vao) r->gl.DeleteVertexArrays(1, &r->present_vao);
 
+    if (r->screen_pages) r->gl.DeleteTextures(1, &r->screen_pages);
+    if (r->screen_vbo) r->gl.DeleteBuffers(1, &r->screen_vbo);
+    if (r->screen_vao) r->gl.DeleteVertexArrays(1, &r->screen_vao);
+    if (r->screen_prog) r->gl.DeleteProgram(r->screen_prog);
     if (r->prog_3d) r->gl.DeleteProgram(r->prog_3d);
     if (r->prog_2d) r->gl.DeleteProgram(r->prog_2d);
     if (r->prog_bloom_extract) r->gl.DeleteProgram(r->prog_bloom_extract);
@@ -2699,6 +2714,7 @@ void omk4_renderer_begin_frame(Omk4Renderer *r,
     r->in_2d              = false;
     r->batch2d_vert_count = 0;
     r->drew_3d_this_frame = false;
+    r->drew_screen_this_frame = false;
 
     r->gl.BindFramebuffer(OMK4_GL_FRAMEBUFFER, active_scene_fbo(r));
     r->gl.Viewport(0, 0, r->scene_fb.width, r->scene_fb.height);
@@ -3410,7 +3426,8 @@ static void draw_present_pass(Omk4Renderer *r,
     gl->Uniform1i(r->upres_bloom_enabled, bloom_ready ? 1 : 0);
     gl->Uniform1f(r->upres_bloom_strength, r->scene_hdr_active ? 0.52f : 0.24f);
     gl->Uniform1f(r->upres_sharpen, is_enh ? r->sharpen_strength : 0.0f);
-    gl->Uniform1i(r->upres_hdr_tonemap, (is_enh && r->scene_hdr_active) ? 1 : 0);
+    gl->Uniform1i(r->upres_hdr_tonemap,
+                  (is_enh && r->scene_hdr_active && !r->drew_screen_this_frame) ? 1 : 0);
     gl->Uniform1f(r->upres_vignette, (is_enh && r->enhanced_lighting && r->drew_3d_this_frame) ? 0.16f : 0.0f);
     gl->Uniform1i(r->upres_scanlines, r->scanlines ? 1 : 0);
     gl->Uniform1f(r->upres_scan_strength, r->scanline_strength);
@@ -3420,6 +3437,155 @@ static void draw_present_pass(Omk4Renderer *r,
     gl->DrawArrays(OMK4_GL_TRIANGLES, 0, 3);
     gl->BindVertexArray(0);
     gl->ActiveTexture(OMK4_GL_TEXTURE0);
+}
+
+/* ---------------------------------------------------------------------------
+ * The 1998 game's own picture
+ * --------------------------------------------------------------------------- */
+static const char *k_vs_screen =
+    "#version 330 core\n"
+    "layout(location = 0) in vec3 aPlace;\n"
+    "layout(location = 1) in vec2 aTexel;\n"
+    "layout(location = 2) in vec4 aColor;\n"
+    "layout(location = 3) in vec4 aKind;\n"
+    "uniform float uAspect;\n"
+    "out vec2 vTexel;\n"
+    "out vec3 vColor;\n"
+    "flat out vec2 vKind;\n"
+    "void main() {\n"
+    "    vTexel = aTexel;\n"
+    "    vColor = aColor.rgb;\n"
+    "    vKind = aKind.xy;\n"
+    "    vec2 at = vec2((aPlace.x - 320.0) / (240.0 * uAspect), (240.0 - aPlace.y) / 240.0);\n"
+    "    gl_Position = vec4(at * aPlace.z, 0.0, aPlace.z);\n"
+    "}\n";
+
+/* All ways to mix use the same blending: what is there keeps 1 - alpha, and the colour is added. uLike is the renderer's mode:
+ * 0 as the original's software renderer, 1 as with 3dfx, where what is transparent still darkens the edge, and 2 with clean edges. */
+static const char *k_fs_screen =
+    "#version 330 core\n"
+    "in vec2 vTexel;\n"
+    "in vec3 vColor;\n"
+    "flat in vec2 vKind;\n"
+    "uniform sampler2D uPages;\n"
+    "uniform int uLike;\n"
+    "out vec4 FragColor;\n"
+    "vec4 texel(vec2 at) {\n"
+    "    ivec2 on = ivec2(at) & 255;\n"
+    "    int page = int(vKind.x + 0.5);\n"
+    "    return texelFetch(uPages, on + 256 * ivec2(page & 3, page >> 2), 0);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec4 color;\n"
+    "    if (uLike == 0) {\n"
+    "        color = texel(floor(vTexel));\n"
+    "    } else {\n"
+    "        vec2 at = floor(vTexel - 0.5);\n"
+    "        vec2 part = vTexel - 0.5 - at;\n"
+    "        color = mix(mix(texel(at), texel(at + vec2(1.0, 0.0)), part.x),\n"
+    "                    mix(texel(at + vec2(0.0, 1.0)), texel(at + vec2(1.0, 1.0)), part.x), part.y);\n"
+    "        if (uLike == 1 && color.a > 0.0) color.a = 1.0;\n"
+    "    }\n"
+    "    if (color.a < 0.004) discard;\n"
+    "    int mixing = int(vKind.y + 0.5);\n"
+    "    color.rgb *= vColor;\n"
+    "    if (mixing == 3) {\n"
+    "        color *= 0.5;\n"
+    "    } else if (mixing == 2 && uLike == 0) {\n"
+    "        if (((int(gl_FragCoord.x) + int(gl_FragCoord.y)) & 1) != 0) discard;\n"
+    "    } else if (mixing != 0) {\n"
+    "        color.a = 0.0;\n"
+    "    }\n"
+    "    FragColor = color;\n"
+    "}\n";
+
+enum { SCREEN_PAGES_ACROSS = 4 };
+
+static bool screen_ready(Omk4Renderer *r) {
+    if (r->screen_prog) return true;
+    const Omk4GL *gl = &r->gl;
+    r->screen_prog = link_program(gl, k_vs_screen, k_fs_screen);
+    if (!r->screen_prog) return false;
+    r->uscreen_aspect  = gl->GetUniformLocation(r->screen_prog, "uAspect");
+    r->uscreen_pages   = gl->GetUniformLocation(r->screen_prog, "uPages");
+    r->uscreen_like    = gl->GetUniformLocation(r->screen_prog, "uLike");
+
+    gl->GenTextures(1, &r->screen_pages);
+    gl->BindTexture(OMK4_GL_TEXTURE_2D, r->screen_pages);
+    gl->TexImage2D(OMK4_GL_TEXTURE_2D, 0, (OMK4_GLint)OMK4_GL_RGBA8,
+                   SCREEN_PAGES_ACROSS * OMK4_SCREEN_PAGE_SIDE,
+                   OMK4_SCREEN_PAGES / SCREEN_PAGES_ACROSS * OMK4_SCREEN_PAGE_SIDE,
+                   0, OMK4_GL_RGBA, OMK4_GL_UNSIGNED_BYTE, NULL);
+    gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MIN_FILTER, OMK4_GL_NEAREST);
+    gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_MAG_FILTER, OMK4_GL_NEAREST);
+    gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_WRAP_S, OMK4_GL_CLAMP_TO_EDGE);
+    gl->TexParameteri(OMK4_GL_TEXTURE_2D, OMK4_GL_TEXTURE_WRAP_T, OMK4_GL_CLAMP_TO_EDGE);
+
+    gl->GenVertexArrays(1, &r->screen_vao);
+    gl->GenBuffers(1, &r->screen_vbo);
+    gl->BindVertexArray(r->screen_vao);
+    gl->BindBuffer(OMK4_GL_ARRAY_BUFFER, r->screen_vbo);
+    OMK4_GLsizei stride = (OMK4_GLsizei)sizeof(Omk4ScreenVertex);
+    static const struct { OMK4_GLint count; OMK4_GLenum type; OMK4_GLboolean normalized; size_t at; } parts[4] = {
+        {3, OMK4_GL_FLOAT, OMK4_GL_FALSE, offsetof(Omk4ScreenVertex, x)},
+        {2, OMK4_GL_FLOAT, OMK4_GL_FALSE, offsetof(Omk4ScreenVertex, u)},
+        {4, OMK4_GL_UNSIGNED_BYTE, OMK4_GL_TRUE, offsetof(Omk4ScreenVertex, color)},
+        {4, OMK4_GL_UNSIGNED_BYTE, OMK4_GL_FALSE, offsetof(Omk4ScreenVertex, page)}};
+    for (OMK4_GLuint i = 0; i < 4; ++i) {
+        gl->EnableVertexAttribArray(i);
+        gl->VertexAttribPointer(i, parts[i].count, parts[i].type, parts[i].normalized, stride, (const void *)parts[i].at);
+    }
+    gl->BindVertexArray(0);
+    return true;
+}
+
+void omk4_renderer_screen_page(Omk4Renderer *r, int page, const uint16_t *texels) {
+    if (!r || !texels || page < 0 || page >= OMK4_SCREEN_PAGES || !screen_ready(r)) return;
+    static uint8_t rgba[OMK4_SCREEN_PAGE_SIDE * OMK4_SCREEN_PAGE_SIDE * 4];
+    for (size_t i = 0; i < OMK4_SCREEN_PAGE_SIDE * OMK4_SCREEN_PAGE_SIDE; ++i) {
+        uint32_t texel = texels[i];
+        for (int channel = 0; channel < 3; ++channel) {
+            uint32_t five = texel >> (10 - 5 * channel) & 31u;
+            rgba[4 * i + (size_t)channel] = (uint8_t)(five << 3 | five >> 2);
+        }
+        rgba[4 * i + 3] = texel ? 255 : 0;
+    }
+    r->gl.BindTexture(OMK4_GL_TEXTURE_2D, r->screen_pages);
+    r->gl.PixelStorei(OMK4_GL_UNPACK_ALIGNMENT, 4);
+    r->gl.TexSubImage2D(OMK4_GL_TEXTURE_2D, 0,
+                        page % SCREEN_PAGES_ACROSS * OMK4_SCREEN_PAGE_SIDE,
+                        page / SCREEN_PAGES_ACROSS * OMK4_SCREEN_PAGE_SIDE,
+                        OMK4_SCREEN_PAGE_SIDE, OMK4_SCREEN_PAGE_SIDE,
+                        OMK4_GL_RGBA, OMK4_GL_UNSIGNED_BYTE, rgba);
+}
+
+void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices, uint32_t count) {
+    if (!r || !vertices || !count || !screen_ready(r)) return;
+    const Omk4GL *gl = &r->gl;
+    r->drew_screen_this_frame = true;
+
+    gl->BindVertexArray(r->screen_vao);
+    gl->BindBuffer(OMK4_GL_ARRAY_BUFFER, r->screen_vbo);
+    if (count > r->screen_room) r->screen_room = count + count / 2;
+    gl->BufferData(OMK4_GL_ARRAY_BUFFER, (OMK4_GLsizeiptr)(r->screen_room * sizeof *vertices), NULL, OMK4_GL_STREAM_DRAW);
+    gl->BufferSubData(OMK4_GL_ARRAY_BUFFER, 0, (OMK4_GLsizeiptr)(count * sizeof *vertices), vertices);
+
+    gl->UseProgram(r->screen_prog);
+    gl->ActiveTexture(OMK4_GL_TEXTURE0);
+    gl->BindTexture(OMK4_GL_TEXTURE_2D, r->screen_pages);
+    gl->Uniform1i(r->uscreen_pages, 0);
+    gl->Uniform1f(r->uscreen_aspect, (float)r->scene_fb.width / (float)(r->scene_fb.height > 0 ? r->scene_fb.height : 1));
+    gl->Uniform1i(r->uscreen_like, (int)r->mode);
+
+    gl->Disable(OMK4_GL_DEPTH_TEST);
+    gl->DepthMask(OMK4_GL_FALSE);
+    gl->Disable(OMK4_GL_CULL_FACE);
+    gl->Disable(OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE);
+    gl->Enable(OMK4_GL_BLEND);
+    gl->BlendFunc(OMK4_GL_ONE, OMK4_GL_ONE_MINUS_SRC_ALPHA);
+    gl->DrawArrays(OMK4_GL_TRIANGLES, 0, (OMK4_GLsizei)count);
+    gl->BindVertexArray(0);
+    gl->BlendFunc(OMK4_GL_SRC_ALPHA, OMK4_GL_ONE_MINUS_SRC_ALPHA);
 }
 
 void omk4_renderer_end_frame(Omk4Renderer *r) {

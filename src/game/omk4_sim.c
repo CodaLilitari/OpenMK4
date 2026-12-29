@@ -281,7 +281,7 @@ static int32_t stage_cam_intro(int32_t stage)
     case OMK4_STAGE_TOMB:
     case OMK4_STAGE_PRISON:
     case OMK4_STAGE_LIVING_FOREST:
-    case OMK4_STAGE_SNAKE_LAIR:    return OMK4_CAM_INTRO_TOWER;
+    case OMK4_STAGE_REPTILES_LAIR:    return OMK4_CAM_INTRO_TOWER;
     case OMK4_STAGE_WIND_WORLD:    return OMK4_CAM_INTRO_SKY;
     default:                       return OMK4_CAM_INTRO_SPIN;
     }

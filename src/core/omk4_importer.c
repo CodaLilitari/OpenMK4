@@ -43,7 +43,9 @@ typedef struct Omk4IsoFileEntry {
     char     name[64];
     uint32_t extent_lba;
     uint32_t size;
+    uint32_t dir_lba;
     bool     is_fsys;
+    bool     is_ecm;
 } Omk4IsoFileEntry;
 
 typedef struct Omk4IsoScan {
@@ -433,12 +435,15 @@ static void iso_scan_directory(Omk4IsoScan *sc, uint32_t dir_lba, uint32_t dir_s
                 } else {
                     bool is_fsys = (imp_strcasecmp(name, "FILESYS.DAT") == 0);
                     bool is_ecm = imp_ends_with_ci(name, ".ecm");
-                    if ((is_fsys || is_ecm) && sc->file_count < OMK4_ISO_MAX_FILES) {
+                    bool is_exe = (imp_strcasecmp(name, "MK4.EXE") == 0);
+                    if ((is_fsys || is_ecm || is_exe) && sc->file_count < OMK4_ISO_MAX_FILES) {
                         Omk4IsoFileEntry *e = &sc->files[sc->file_count];
                         imp_copy_str(e->name, sizeof(e->name), name);
                         e->extent_lba = ext_lba;
                         e->size = file_sz;
+                        e->dir_lba = dir_lba;
                         e->is_fsys = is_fsys;
+                        e->is_ecm = is_ecm;
                         if (is_fsys && sc->fsys_index < 0) {
                             sc->fsys_index = (int32_t)sc->file_count;
                         }
@@ -500,6 +505,19 @@ static bool iso_open_and_scan(const char *track_path, uint64_t base_offset,
         snprintf(err_buf, err_cap, "Disk image is valid ISO-9660, but FILESYS.DAT was not found.");
         return false;
     }
+
+    /* The game's MK4.EXE is the one beside FILESYS.DAT. */
+    const uint32_t game_dir = sc->files[sc->fsys_index].dir_lba;
+    uint32_t kept = 0u;
+    int32_t kept_fsys = -1;
+    for (uint32_t i = 0u; i < sc->file_count; ++i) {
+        Omk4IsoFileEntry e = sc->files[i];
+        if (!e.is_fsys && !e.is_ecm && e.dir_lba != game_dir) continue;
+        if ((int32_t)i == sc->fsys_index) kept_fsys = (int32_t)kept;
+        sc->files[kept++] = e;
+    }
+    sc->fsys_index = kept_fsys;
+    sc->file_count = kept;
 
     /* Validate the 0x3000-byte FILESYS.DAT header directly from the ISO sectors. */
     const Omk4IsoFileEntry *fe = &sc->files[sc->fsys_index];
@@ -806,7 +824,7 @@ static Omk4Result probe_disk_image(const char *path, bool is_cue, Omk4ImportProb
     uint64_t total_bytes = 0u;
     for (uint32_t i = 0u; i < sc.file_count; ++i) {
         total_bytes += sc.files[i].size;
-        if (!sc.files[i].is_fsys) ecm_cnt++;
+        if (sc.files[i].is_ecm) ecm_cnt++;
     }
     out->ecm_count = ecm_cnt;
     out->total_extract_bytes = total_bytes;

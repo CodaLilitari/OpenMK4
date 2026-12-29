@@ -39,6 +39,8 @@ typedef enum Omk4Action {
     OMK4_ACT_RUN,
     OMK4_ACT_START,
     OMK4_ACT_SELECT,
+    OMK4_ACT_SIDESTEP_UP,
+    OMK4_ACT_SIDESTEP_DOWN,
     OMK4_ACTION_COUNT
 } Omk4Action;
 
@@ -91,6 +93,17 @@ typedef struct Omk4NetConfig {
     char     relay_host[256];
 } Omk4NetConfig;
 
+/* The 1998 game itself (src/port), which plays when the CD's MK4.EXE is there. Difficulty and rounds are below. */
+typedef struct Omk4PlayConfig {
+    bool     original;        /* false: the engine's own fight, as before */
+    uint32_t continues;       /* 0..9 */
+    bool     versus_screen;
+    bool     blood;
+    bool     easy_fatalities; /* "KEYB FRIENDLY" */
+    bool     light_sourcing;
+    bool     skull;           /* The Skull can be chosen like any other arena */
+} Omk4PlayConfig;
+
 typedef struct Omk4Config {
     Omk4VideoConfig    video;
     Omk4AudioConfig    audio;
@@ -102,6 +115,7 @@ typedef struct Omk4Config {
     uint32_t           difficulty;     /* 0..5 */
     uint32_t           round_time_sec; /* 99 default */
     uint32_t           rounds_to_win;  /* 2 default */
+    Omk4PlayConfig     play;
 } Omk4Config;
 
 void omk4_config_set_defaults(Omk4Config *cfg);

@@ -10,6 +10,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "omk4_game.h"
+#include "omk4_port_game.h"
+#include "port/engine.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +40,7 @@ int main(void)
     Omk4GameLaunchOpts opts;
     omk4_game_default_launch_opts(&opts);
     opts.headless = true;
+    opts.no_port = true; /* this is about the engine's own fight */
     opts.window_width = 640;
     opts.window_height = 480;
     opts.video_mode = (int)OMK4_RENDER_ENHANCED;
@@ -148,6 +151,28 @@ int main(void)
         char tmp_cfg[OMK4_MAX_PATH];
         snprintf(tmp_cfg, sizeof(tmp_cfg), "%s/omk4_smoke_setup.cfg", tmp_base);
         remove(tmp_cfg);
+
+        /* The ported 1998 game, if there is one to play: into a fight, by the keys of docs/traces.md. */
+        const char *game_dir = getenv("OPENMK4_DATA_DIR");
+        if (game_dir && omk4_port_game_can_play(game_dir, NULL)) {
+            Omk4GameLaunchOpts popts;
+            omk4_game_default_launch_opts(&popts);
+            popts.headless = true;
+            popts.window_width = 640;
+            popts.window_height = 480;
+            popts.data_dir = game_dir;
+            popts.config_path = "/nonexistent_openmk4.cfg";
+            popts.headless_frames = 1000;
+            popts.port_keys = "190-200:0D,245-260:0D,290-305:0D,350-360:31,420-430:54,500-510:54,580-590:54,660-670:54,760-810:53,820-840:54";
+            Omk4Game *pg = omk4_game_create(&popts);
+            CHECK(pg != NULL && omk4_game_plays_port(pg), "the ported game plays");
+            if (pg) {
+                CHECK(omk4_game_run(pg) == 0, "1,000 frames of it");
+                CHECK(omk4_port_word(0x53865C) == 0x10000u && omk4_port_word(0x535EAC) == 0x10000u, "both fighters are there, in good health");
+                CHECK(omk4_port_word(0x538418) == 981u, "and it is the frame of the recorded fight");
+                omk4_game_destroy(pg);
+            }
+        }
 
         Omk4GameLaunchOpts sopts;
         omk4_game_default_launch_opts(&sopts);

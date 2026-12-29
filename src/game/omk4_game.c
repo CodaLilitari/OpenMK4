@@ -11,6 +11,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "omk4_game.h"
+#include "omk4_port_game.h"
+#include "port/engine.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -179,6 +181,13 @@ struct Omk4Game {
     Omk4TextureHandle  vfx_glow_tex;
     Omk4TextureHandle  vfx_spark_tex;
     Omk4TextureHandle  vfx_blood_tex;
+
+    /* The 1998 game itself, ported. While it plays, `sim` stands still. */
+    Omk4PortGame      *port;
+    uint64_t           port_frames;
+    bool               port_enter; /* --port-keys holds the Enter key */
+    bool               late;       /* more frames are due, so this one need not be drawn */
+    char               port_kept[OMK4_MAX_PATH];
 
     /* Runtime UI toggles */
     bool               show_debug_hud;
@@ -403,7 +412,7 @@ static bool gpu_geo_load_ex(Omk4Game *game, const char *geo_filename, Omk4GpuGeo
     }
 
     /* Detect consecutive identical-bbox animated stage frame groups (flames, tree faces,
-     * Elder Gods, Well of Souls vortex, Shaolin candles, Snake Lair eyes, Skull portal). */
+     * Elder Gods, Well of Souls vortex, Shaolin candles, Reptile's Lair eyes, Skull portal). */
     uint16_t *sub_grp_id  = NULL;
     uint16_t *sub_grp_idx = NULL;
     uint16_t *sub_grp_len = NULL;
@@ -1191,6 +1200,8 @@ static void upload_core_ui_assets(Omk4Game *game)
     (void)gpu_geo_load(game, "cliff_ge.geo", &game->cliff_geo);
 }
 
+static void port_begin(Omk4Game *game);
+
 static bool reload_game_assets(Omk4Game *game, const char *data_dir, const char *cue_path)
 {
     if (!game || !data_dir || !data_dir[0]) return false;
@@ -1201,6 +1212,8 @@ static bool reload_game_assets(Omk4Game *game, const char *data_dir, const char 
         return false;
     }
 
+    omk4_port_game_destroy(game->port);
+    game->port = NULL;
     clear_loaded_gpu_and_audio_caches(game);
 
     if (game->has_cd_music) {
@@ -1250,6 +1263,7 @@ static bool reload_game_assets(Omk4Game *game, const char *data_dir, const char 
         }
     }
     save_game_config(game);
+    port_begin(game);
     return true;
 }
 
@@ -1728,6 +1742,10 @@ static void render_asset_setup_screen(Omk4Game *game)
     char line4[128];
     if (game->setup_status_msg[0]) {
         truncate_middle(game->setup_status_msg, line4, sizeof(line4), 64u);
+    } else if (game->has_fsys) {
+        snprintf(line4, sizeof(line4), "%s",
+                 game->port ? "MK4.EXE: FROM THE 1998 CD. THE ORIGINAL GAME PLAYS"
+                            : "MK4.EXE: NOT THE 1998 CD'S. CHOOSE THE CD FOR THE ORIGINAL GAME");
     } else if (game->cfg.cd_cue_path[0]) {
         char scue[54];
         truncate_middle(game->cfg.cd_cue_path, scue, sizeof(scue), 52u);
@@ -1893,13 +1911,13 @@ static const Omk4StageMood k_stage_moods[OMK4_STAGE_COUNT] = {
     /* 7: Shaolin Temple (golden dusk & crimson temple lanterns) */
     { 0.0040f, {0.09f, 0.05f, 0.04f}, {0.45f, 0.39f, 0.34f}, {1.00f, 0.88f, 0.72f}, 0.95f,
       {0.10f, 0.05f, 0.04f}, 12.0f, 34.0f, {1.00f, 0.62f, 0.22f}, 1.30f },
-    /* 8: Snake Lair (serpent shrine jade & violet shadows) */
+    /* 8: Reptile's Lair (serpent shrine jade & violet shadows) */
     { 0.0030f, {0.04f, 0.07f, 0.06f}, {0.38f, 0.44f, 0.38f}, {0.92f, 0.98f, 0.86f}, 0.90f,
       {0.04f, 0.07f, 0.06f}, 13.0f, 36.0f, {0.42f, 0.96f, 0.55f}, 1.20f },
     /* 9: Wind World (high mountain twilight azure & violet clouds) */
     { 0.0034f, {0.08f, 0.11f, 0.19f}, {0.48f, 0.49f, 0.56f}, {0.96f, 0.95f, 1.00f}, 0.96f,
       {0.10f, 0.13f, 0.22f}, 18.0f, 68.0f, {0.70f, 0.82f, 1.00f}, 0.95f },
-    /* 10: Reptile's Lair / The Skull (hellfire crimson cavern) */
+    /* 10: The Skull (hellfire crimson cavern) */
     { 0.0036f, {0.09f, 0.03f, 0.03f}, {0.44f, 0.34f, 0.30f}, {1.00f, 0.86f, 0.72f}, 0.94f,
       {0.10f, 0.03f, 0.03f}, 12.0f, 32.0f, {1.00f, 0.44f, 0.14f}, 1.45f },
     /* 11: Shinnok's Spire (Netherrealm crimson-violet abyss) */
@@ -4851,6 +4869,7 @@ void omk4_game_default_launch_opts(Omk4GameLaunchOpts *opts)
     opts->bloom = -1;
     opts->sharpen_pct = -1;
     opts->enhanced_lighting = -1;
+    opts->films = -1;
 }
 
 static void print_usage(const char *prog)
@@ -4879,6 +4898,11 @@ static void print_usage(const char *prog)
            "  --graphics-menu          Open the F7 Graphics & RTX Settings overlay\n"
            "  --dump-textures <dir>    Export loaded MK4 textures as <hash>.png\n"
            "  --texture-pack <dir>     Load replacement <hash>.png textures\n\n"
+           "The 1998 game itself (needs the CD's MK4.EXE beside FILESYS.DAT):\n"
+           "  --no-port                The engine's own fight instead\n"
+           "  --films / --no-films     Play the game's films (default: yes, but not headless)\n"
+           "  --port-keys <script>     Hold keys: 350-360:31,420-430:54 (frames, virtual key)\n"
+           "  --port-pokes <script>    Write into the game's memory: 200-350:53849C=9\n\n"
            "Determinism, Traces & Headless Verification:\n"
            "  --replay-trace <path>    Replay M6 script, M6 TSV, or OpenMK4 TSV\n"
            "  --dump-trace <path>      Dump deterministic per-frame TSV + hashes\n"
@@ -4970,6 +4994,16 @@ int omk4_game_parse_cli(Omk4GameLaunchOpts *opts, int argc, char **argv)
             opts->sharpen_pct = atoi(argv[++i]);
         } else if (strcmp(arg, "--no-enhanced-lighting") == 0) {
             opts->enhanced_lighting = 0;
+        } else if (strcmp(arg, "--no-port") == 0) {
+            opts->no_port = true;
+        } else if (strcmp(arg, "--films") == 0) {
+            opts->films = 1;
+        } else if (strcmp(arg, "--no-films") == 0) {
+            opts->films = 0;
+        } else if (strcmp(arg, "--port-keys") == 0 && i + 1 < argc) {
+            opts->port_keys = argv[++i];
+        } else if (strcmp(arg, "--port-pokes") == 0 && i + 1 < argc) {
+            opts->port_pokes = argv[++i];
         } else if (strcmp(arg, "--graphics-menu") == 0) {
             opts->open_graphics_menu = true;
         } else if (strcmp(arg, "--start-fight") == 0) {
@@ -5278,6 +5312,7 @@ Omk4Game *omk4_game_create(const Omk4GameLaunchOpts *opts)
     }
 
     game->last_hash = omk4_sim_hash(&game->sim);
+    port_begin(game);
     return game;
 }
 
@@ -5337,12 +5372,8 @@ static void handle_hotkeys(Omk4Game *game)
     }
 }
 
-bool omk4_game_step_and_render(Omk4Game *game)
+static void look_at_window_and_buttons(Omk4Game *game)
 {
-    if (!game || !game->platform || !game->renderer) {
-        return false;
-    }
-
     omk4_platform_poll_events(game->platform, game->input);
     int nw = 0, nh = 0;
     if (omk4_platform_was_resized(game->platform, &nw, &nh) && nw > 0 && nh > 0) {
@@ -5353,6 +5384,158 @@ bool omk4_game_step_and_render(Omk4Game *game)
         omk4_input_update(game->input, (uint32_t)(game->sim.frame + 1u));
         handle_hotkeys(game);
     }
+}
+
+/* ---- The 1998 game itself ---- */
+
+static bool port_on_tick(void *user)
+{
+    Omk4Game *game = (Omk4Game *)user;
+    while (omk4_platform_pacer_advance(game->platform, 1) == 0) {
+        omk4_platform_pacer_wait_next_tick(game->platform);
+    }
+    look_at_window_and_buttons(game);
+    return !omk4_platform_should_quit(game->platform);
+}
+
+static void port_on_show(void *user)
+{
+    Omk4Game *game = (Omk4Game *)user;
+    omk4_platform_swap_buffers(game->platform);
+    game->frames_rendered++;
+}
+
+static void port_on_wish(void *user, Omk4PortWish wish)
+{
+    Omk4Game *game = (Omk4Game *)user;
+    switch (wish) {
+    case OMK4_WISH_SETTINGS:
+        if (game->audio) omk4_audio_apply_config(game->audio, &game->cfg);
+        if (game->cfg.video.fullscreen != omk4_platform_is_fullscreen(game->platform)) {
+            (void)omk4_platform_set_fullscreen(game->platform, game->cfg.video.fullscreen);
+        }
+        game->sim.options.video_mode = (int32_t)omk4_renderer_get_mode(game->renderer);
+        game->sim.options.sfx_volume = (int32_t)game->cfg.audio.sfx_volume;
+        game->sim.options.music_volume = (int32_t)game->cfg.audio.music_volume;
+        game->sim.options.difficulty = (int32_t)game->cfg.difficulty;
+        save_game_config(game);
+        break;
+    case OMK4_WISH_GRAPHICS:
+        game->graphics_menu_open = true;
+        game->graphics_menu_cursor = 0;
+        break;
+    case OMK4_WISH_FILES:
+        game->asset_setup_open = true;
+        game->asset_setup_cursor = 0;
+        game->setup_status_msg[0] = '\0';
+        game->setup_status_is_error = false;
+        break;
+    case OMK4_WISH_LEAVE:
+        omk4_platform_request_quit(game->platform);
+        break;
+    }
+}
+
+/* It plays if its MK4.EXE is there and nothing has been asked for that only the engine's own fight has. */
+static void port_begin(Omk4Game *game)
+{
+    const Omk4GameLaunchOpts *o = &game->opts;
+    omk4_port_game_destroy(game->port);
+    game->port = NULL;
+    if (o->no_port || !game->cfg.play.original || !game->has_fsys || !game->input) return;
+    if (o->start_fight || o->start_screen >= 0 || o->replay_trace_path || o->dump_trace_path || o->net_host || o->net_join || o->net_relay) return;
+
+    /* An older version has taken everything but MK4.EXE from the disc image. */
+    char path[OMK4_MAX_PATH];
+    char own_dir[OMK4_MAX_PATH];
+    get_default_extract_dir(game, own_dir, sizeof(own_dir));
+    if (game->cfg.cd_cue_path[0] && strcmp(game->cfg.data_dir, own_dir) == 0 &&
+        omk4_fsys_find_file_ci(game->cfg.data_dir, "MK4.EXE", path, sizeof(path)) != OMK4_OK) {
+        (void)omk4_importer_import(game->cfg.cd_cue_path, own_dir, NULL, NULL, NULL, 0u, NULL, 0u, NULL);
+    }
+
+    const char *why = NULL;
+    if (!omk4_port_game_can_play(game->cfg.data_dir, &why)) {
+        fprintf(stderr, "openmk4: the engine's own fight, not the 1998 game: %s\n", why);
+        return;
+    }
+    if (!o->headless && game->pref_dir[0]) {
+        int n = snprintf(game->port_kept, sizeof(game->port_kept), "%s/kept.dat", game->pref_dir);
+        if (n < 0 || (size_t)n >= sizeof(game->port_kept)) game->port_kept[0] = '\0';
+    }
+    Omk4PortGameParts parts = {
+        .renderer = game->renderer,
+        .audio = game->audio,
+        .input = game->input,
+        .cfg = &game->cfg,
+        .fsys = &game->fsys,
+        .data_dir = game->cfg.data_dir,
+        .kept_path = game->port_kept[0] ? game->port_kept : NULL,
+        .films = o->films < 0 ? !o->headless : o->films != 0,
+        .user = game,
+        .tick = port_on_tick,
+        .show = port_on_show,
+        .wishes = port_on_wish,
+    };
+    game->port_frames = 0;
+    game->port = omk4_port_game_create(&parts);
+}
+
+/* What --port-keys holds in this frame, by Windows' numbers for keys. */
+static bool port_keys_hold(Omk4Game *game, uint32_t frame)
+{
+    const char *script = game->opts.port_keys;
+    uint32_t held[2] = {0u, 0u};
+    bool enter = false;
+    unsigned from = 0u, to = 0u, key = 0u;
+    int read = 0;
+    if (!script) return false;
+    while (sscanf(script, " %u-%u:%x%n", &from, &to, &key, &read) == 3) {
+        int player = 0;
+        uint32_t button = 0u;
+        if (frame >= from && frame <= to) {
+            if (key == 0x0Du) enter = true;
+            else if (key == 0x1Bu) held[0] |= OMK4_BTN_SELECT; /* Esc */
+            else if (key < 256u && omk4_input_vk_to_player_btn((uint8_t)key, &player, &button)) held[player] |= button;
+        }
+        script += read;
+        if (*script == ',') script++;
+    }
+    for (int player = 0; player < 2; player++) omk4_input_set_override(game->input, player, held[player], true);
+    return enter;
+}
+
+static void port_pokes_do(const char *script, uint32_t frame)
+{
+    unsigned from = 0u, to = 0u, address = 0u, value = 0u;
+    int read = 0;
+    while (script && sscanf(script, " %u-%u:%x=%x%n", &from, &to, &address, &value, &read) == 4) {
+        if (frame >= from && frame <= to && address >= 0x4D3000u && address < 0xF9F000u) omk4_port_set_word(address & ~3u, value);
+        script += read;
+        if (*script == ',') script++;
+    }
+}
+
+static void port_step_and_render(Omk4Game *game)
+{
+    port_pokes_do(game->opts.port_pokes, (uint32_t)game->port_frames);
+    game->port_frames++;
+    omk4_port_game_step(game->port, game->port_enter, !game->late);
+    if (game->late) return;
+    omk4_renderer_begin_frame(game->renderer, 0.0f, 0.0f, 0.0f, 1.0f);
+    omk4_port_game_draw(game->port);
+    omk4_renderer_end_frame(game->renderer);
+    port_on_show(game);
+}
+
+bool omk4_game_step_and_render(Omk4Game *game)
+{
+    if (!game || !game->platform || !game->renderer) {
+        return false;
+    }
+
+    if (game->port) game->port_enter = port_keys_hold(game, (uint32_t)game->port_frames + 1u);
+    look_at_window_and_buttons(game);
 
     /* Handle Drag & Drop onto the window even from normal menu/options screens. */
     if (!game->asset_setup_open && !game->net && !game->has_replay) {
@@ -5365,7 +5548,7 @@ bool omk4_game_step_and_render(Omk4Game *game)
     }
 
     /* Clickable "[F6] GAME ASSETS / ISO" and "[F7] GRAPHICS & RTX" bars on Options screen. */
-    if (!game->asset_setup_open && !game->graphics_menu_open &&
+    if (!game->asset_setup_open && !game->graphics_menu_open && !game->port &&
         game->sim.screen == OMK4_SCREEN_OPTIONS && game->input) {
         float mx = 0.0f, my = 0.0f;
         uint32_t mbtn = 0u;
@@ -5396,6 +5579,11 @@ bool omk4_game_step_and_render(Omk4Game *game)
     if (game->graphics_menu_open) {
         update_graphics_menu(game);
         render_frame(game);
+        return !omk4_platform_should_quit(game->platform);
+    }
+
+    if (game->port) {
+        port_step_and_render(game);
         return !omk4_platform_should_quit(game->platform);
     }
 
@@ -5455,12 +5643,15 @@ int omk4_game_run(Omk4Game *game)
             continue;
         }
         for (int s = 0; s < steps; s++) {
+            /* Without a window only the last picture will ever be seen. */
+            game->late = s + 1 < steps || (game->port && game->opts.headless && game->port_frames + 1u < limit);
             if (!omk4_game_step_and_render(game)) {
                 break;
             }
+            uint64_t frame = game->port ? game->port_frames : game->sim.frame;
             if (limit > 0u &&
                 (((game->asset_setup_open || game->graphics_menu_open) && game->frames_rendered >= limit) ||
-                 (!game->asset_setup_open && !game->graphics_menu_open && game->sim.frame >= limit))) {
+                 (!game->asset_setup_open && !game->graphics_menu_open && frame >= limit))) {
                 omk4_platform_request_quit(game->platform);
                 break;
             }
@@ -5509,6 +5700,11 @@ Omk4Renderer *omk4_game_renderer(Omk4Game *game) { return game ? game->renderer 
 Omk4Input *omk4_game_input(Omk4Game *game) { return game ? game->input : NULL; }
 uint64_t omk4_game_last_hash(const Omk4Game *game) { return game ? game->last_hash : 0u; }
 uint32_t omk4_game_trace_mismatches(const Omk4Game *game) { return game ? game->trace_mismatches : 0u; }
+bool omk4_game_plays_port(const Omk4Game *game)
+{
+    return game && game->port;
+}
+
 bool omk4_game_has_assets(const Omk4Game *game) { return game ? game->has_fsys : false; }
 bool omk4_game_is_asset_setup_open(const Omk4Game *game) { return game ? game->asset_setup_open : false; }
 
@@ -5546,6 +5742,8 @@ void omk4_game_destroy(Omk4Game *game)
         game->import_mutex = NULL;
     }
 
+    omk4_port_game_destroy(game->port);
+    game->port = NULL;
     if (game->net) {
         omk4_net_destroy(game->net);
         game->net = NULL;

@@ -402,6 +402,27 @@ void omk4_renderer_draw_text_2d(Omk4Renderer *renderer,
                                 const char *text);
 void omk4_renderer_end_2d(Omk4Renderer *renderer);
 
+/* The 1998 game's own picture (src/port/engine.h): triangles on a screen of 640 by 480, drawn one over the other as they come. Their
+ * textures are on pages of 256 by 256 texels, 5 bits for each colour, where 0 is nothing at all. */
+enum { OMK4_SCREEN_PAGES = 32, OMK4_SCREEN_PAGE_SIDE = 256 };
+typedef enum Omk4ScreenMixing {
+    OMK4_SCREEN_OPAQUE = 0,
+    OMK4_SCREEN_ADDED = 1,
+    OMK4_SCREEN_CHECKED = 2, /* every other pixel in Classic SW, and added in the other modes, as with 3dfx */
+    OMK4_SCREEN_HALF = 3
+} Omk4ScreenMixing;
+typedef struct Omk4ScreenVertex {
+    float   x, y;     /* 0, 0 is the upper left corner */
+    float   away;     /* how far away, for textures in perspective. The same for all three corners lays them flat */
+    float   u, v;     /* texels on the page. The middle of the first one is at 0.5 */
+    uint8_t color[4]; /* red, green and blue; the last one is not used */
+    uint8_t page, mixing, unused[2];
+} Omk4ScreenVertex;
+void omk4_renderer_screen_page(Omk4Renderer *renderer, int page, const uint16_t *texels);
+void omk4_renderer_draw_screen(Omk4Renderer *renderer,
+                               const Omk4ScreenVertex *vertices,
+                               uint32_t vertex_count);
+
 /* Composite scene target to output framebuffer (window & capture buffer). */
 void omk4_renderer_end_frame(Omk4Renderer *renderer);
 

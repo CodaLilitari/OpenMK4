@@ -72,9 +72,9 @@ Behind an **SDL3** platform layer, switched on one at a time inside the hooked g
 
 ## Phase 5: the game itself
 
-Added 23 December 2026. The standalone engine of Phase 4 has a fight of its own making, so it can't match the traces frame by frame. The [port](port.md) (`src/port/`) rewrites MK4.EXE's own code instead, routine by routine, each compared with the original call by call. Since 29 December it has all of the code that came from the arcade game, menus and endings included. OpenMKGold has the same routines for the Dreamcast game.
+Added 23 December 2026. The standalone engine of Phase 4 has a fight of its own making, so it can't match the traces frame by frame. The [port](port.md) (`src/port/`) rewrites MK4.EXE's own code instead, routine by routine, each compared with the original call by call. Since 29 December it has all of the code that came from the arcade game, menus and endings included, and the PC version's drawing. OpenMKGold has the same routines for the Dreamcast game.
 
-What is left is to put it into the engine, in the place of `omk4_sim`: the port asks for [27 routines](port.md#what-the-port-asks-for) that draw, read files, and play sounds and films. When they are ours, the engine plays the real game, and Phase 4's check against the traces can be made.
+On the same day [the engine began to play it](port.md#in-the-engine): in 64 bits, with nothing of `MK4.EXE` but its data. That is Phase 4's check against the traces: both come out frame by frame as they were recorded in the 1998 game on Windows. What is left is in [port.md](port.md#next): online play with the port, GOG's build, and the options below.
 
 ## Andrei's goals
 
@@ -94,7 +94,7 @@ Added on 28 December 2026. Each gets a switch of its own, and Classic stays as i
 - **The better graphics of the Dreamcast game**, read from the player's own disc of *Mortal Kombat Gold* at run time. Nothing from the disc comes into the repository.
 - **Gold's characters and OpenMKGold's bonus roster** (Smoke and Cyber Sub-Zero), with their models and voices from the same disc.
 
-They belong to the real game and not to the approximation, so this is the order: The Skull and the arcade effects in the port, then the port as a game you can play, then the graphics, and the roster last.
+They belong to the real game and not to the approximation. The Skull is there (29 December). The arcade effects are next, then the graphics, and the roster last.
 
 ## Status summary (16 December 2026)
 
@@ -112,7 +112,7 @@ Since then, 23 December 2026:
 
 | Phase | Scope | Verified receipt |
 | --- | --- | --- |
-| Phase 5 — The game itself | All 4,136 routines that came from the arcade game, in C++ (`src/port/`, 29 December). Nothing playable uses them yet. | Both traces reproduced frame by frame with the port in the original's place; every move and finishing move ends the same; nearly every routine compared call by call ([port.md](port.md#how-it-is-checked)) |
+| Phase 5 — The game itself | All of the code that came from the arcade game and the PC version's drawing, 4,233 routines in C++ (`src/port/`, 29 December). The engine plays it. | Both traces reproduced frame by frame, with the port in the original's place and with the 64-bit port alone; every move and finishing move ends the same; nearly every routine compared call by call ([port.md](port.md#how-it-is-checked)) |
 
 ## Relationship to OpenMKGold
 

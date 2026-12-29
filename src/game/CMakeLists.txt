@@ -19,6 +19,7 @@ omk4_apply_warnings(omk4_sim)
 if(TARGET omk4_platform AND TARGET omk4_render AND TARGET omk4_net)
     add_library(omk4_game STATIC
         omk4_game.c
+        omk4_port_game.c
     )
 
     target_include_directories(omk4_game PUBLIC
@@ -41,6 +42,7 @@ if(TARGET omk4_platform AND TARGET omk4_render AND TARGET omk4_net)
 
     target_link_libraries(openmk4 PRIVATE
         omk4_game
+        omk4_port
         omk4_sim
         omk4_net
         omk4_render
@@ -49,4 +51,9 @@ if(TARGET omk4_platform AND TARGET omk4_render AND TARGET omk4_net)
     )
 
     omk4_apply_warnings(openmk4)
+
+    # The port is C++ but uses nothing of its library. No DLL shall be wanted for that.
+    if(MINGW)
+        target_link_options(openmk4 PRIVATE -static-libgcc -static-libstdc++)
+    endif()
 endif()

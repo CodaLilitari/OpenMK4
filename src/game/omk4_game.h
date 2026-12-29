@@ -74,6 +74,12 @@ typedef struct Omk4GameLaunchOpts {
     int         enhanced_lighting;/* -1 = config default, 0=off, 1=on */
     bool        open_asset_setup; /* Launch directly into Asset Setup GUI */
     bool        open_graphics_menu; /* Launch directly into Graphics & RTX Settings */
+
+    /* The ported 1998 game */
+    bool        no_port;          /* the engine's own fight, even if there is an MK4.EXE to play */
+    int         films;            /* -1 = unless headless, 0 = none, 1 = all */
+    const char *port_keys;        /* "350-360:31": holds the key 0x31 from frame 350 to 360, for tests */
+    const char *port_pokes;       /* "200-350:53849C=9": writes that word of the game's memory in these frames */
 } Omk4GameLaunchOpts;
 
 typedef struct Omk4Game Omk4Game;
@@ -106,6 +112,7 @@ Omk4Input          *omk4_game_input(Omk4Game *game);
 uint64_t            omk4_game_last_hash(const Omk4Game *game);
 uint32_t            omk4_game_trace_mismatches(const Omk4Game *game);
 bool                omk4_game_has_assets(const Omk4Game *game);
+bool                omk4_game_plays_port(const Omk4Game *game); /* the 1998 game itself, not the engine's own fight */
 bool                omk4_game_is_asset_setup_open(const Omk4Game *game);
 bool                omk4_game_apply_asset_source(Omk4Game *game, const char *path);
 

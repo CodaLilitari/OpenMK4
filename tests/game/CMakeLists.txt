@@ -28,6 +28,7 @@ if(TARGET omk4_game)
     )
     target_link_libraries(test_game_smoke PRIVATE
         omk4_game
+        omk4_port
         omk4_net
         omk4_sim
         omk4_render
