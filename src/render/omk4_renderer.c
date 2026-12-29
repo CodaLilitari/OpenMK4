@@ -136,7 +136,7 @@ struct Omk4Renderer {
     OMK4_GLuint screen_vao;
     OMK4_GLuint screen_vbo;
     OMK4_GLuint screen_pages; /* one texture, four pages wide */
-    OMK4_GLint  uscreen_aspect;
+    OMK4_GLint  uscreen_scale;
     OMK4_GLint  uscreen_pages;
     OMK4_GLint  uscreen_like;
     uint32_t    screen_room; /* vertices */
@@ -3448,7 +3448,7 @@ static const char *k_vs_screen =
     "layout(location = 1) in vec2 aTexel;\n"
     "layout(location = 2) in vec4 aColor;\n"
     "layout(location = 3) in vec4 aKind;\n"
-    "uniform float uAspect;\n"
+    "uniform vec2 uScale;\n"
     "out vec2 vTexel;\n"
     "out vec3 vColor;\n"
     "flat out vec2 vKind;\n"
@@ -3456,7 +3456,7 @@ static const char *k_vs_screen =
     "    vTexel = aTexel;\n"
     "    vColor = aColor.rgb;\n"
     "    vKind = aKind.xy;\n"
-    "    vec2 at = vec2((aPlace.x - 320.0) / (240.0 * uAspect), (240.0 - aPlace.y) / 240.0);\n"
+    "    vec2 at = vec2(aPlace.x - 320.0, 240.0 - aPlace.y) * uScale;\n"
     "    gl_Position = vec4(at * aPlace.z, 0.0, aPlace.z);\n"
     "}\n";
 
@@ -3506,7 +3506,7 @@ static bool screen_ready(Omk4Renderer *r) {
     const Omk4GL *gl = &r->gl;
     r->screen_prog = link_program(gl, k_vs_screen, k_fs_screen);
     if (!r->screen_prog) return false;
-    r->uscreen_aspect  = gl->GetUniformLocation(r->screen_prog, "uAspect");
+    r->uscreen_scale   = gl->GetUniformLocation(r->screen_prog, "uScale");
     r->uscreen_pages   = gl->GetUniformLocation(r->screen_prog, "uPages");
     r->uscreen_like    = gl->GetUniformLocation(r->screen_prog, "uLike");
 
@@ -3559,9 +3559,21 @@ void omk4_renderer_screen_page(Omk4Renderer *r, int page, const uint16_t *texels
                         OMK4_GL_RGBA, OMK4_GL_UNSIGNED_BYTE, rgba);
 }
 
-void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices, uint32_t count) {
+/* Pixels to a point. The 640 by 480 fit into the scene, whatever its shape is. */
+static float screen_pixels(const Omk4Renderer *r) {
+    float across = (float)r->scene_fb.width / 640.0f, down = (float)r->scene_fb.height / 480.0f;
+    return across < down ? across : down;
+}
+float omk4_renderer_screen_beside(const Omk4Renderer *r) {
+    if (!r || r->scene_fb.width <= 0 || r->scene_fb.height <= 0) return 0.0f;
+    return (float)r->scene_fb.width / screen_pixels(r) / 2.0f - 320.0f;
+}
+
+void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices, uint32_t count, float beside) {
     if (!r || !vertices || !count || !screen_ready(r)) return;
     const Omk4GL *gl = &r->gl;
+    const float pixels = screen_pixels(r), wide = (float)r->scene_fb.width, high = (float)r->scene_fb.height;
+    const int seen_w = (int)((640.0f + 2.0f * beside) * pixels + 0.5f), seen_h = (int)(480.0f * pixels + 0.5f);
     r->drew_screen_this_frame = true;
 
     gl->BindVertexArray(r->screen_vao);
@@ -3574,7 +3586,7 @@ void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices
     gl->ActiveTexture(OMK4_GL_TEXTURE0);
     gl->BindTexture(OMK4_GL_TEXTURE_2D, r->screen_pages);
     gl->Uniform1i(r->uscreen_pages, 0);
-    gl->Uniform1f(r->uscreen_aspect, (float)r->scene_fb.width / (float)(r->scene_fb.height > 0 ? r->scene_fb.height : 1));
+    gl->Uniform2f(r->uscreen_scale, 2.0f * pixels / wide, 2.0f * pixels / high);
     gl->Uniform1i(r->uscreen_like, (int)r->mode);
 
     gl->Disable(OMK4_GL_DEPTH_TEST);
@@ -3583,7 +3595,10 @@ void omk4_renderer_draw_screen(Omk4Renderer *r, const Omk4ScreenVertex *vertices
     gl->Disable(OMK4_GL_SAMPLE_ALPHA_TO_COVERAGE);
     gl->Enable(OMK4_GL_BLEND);
     gl->BlendFunc(OMK4_GL_ONE, OMK4_GL_ONE_MINUS_SRC_ALPHA);
+    gl->Enable(OMK4_GL_SCISSOR_TEST);
+    gl->Scissor((r->scene_fb.width - seen_w) / 2, (r->scene_fb.height - seen_h) / 2, seen_w, seen_h);
     gl->DrawArrays(OMK4_GL_TRIANGLES, 0, (OMK4_GLsizei)count);
+    gl->Disable(OMK4_GL_SCISSOR_TEST);
     gl->BindVertexArray(0);
     gl->BlendFunc(OMK4_GL_SRC_ALPHA, OMK4_GL_ONE_MINUS_SRC_ALPHA);
 }

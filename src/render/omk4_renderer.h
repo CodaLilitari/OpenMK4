@@ -419,9 +419,13 @@ typedef struct Omk4ScreenVertex {
     uint8_t page, mixing, unused[2];
 } Omk4ScreenVertex;
 void omk4_renderer_screen_page(Omk4Renderer *renderer, int page, const uint16_t *texels);
+/* On a wide screen there is room for so many points beside the 640, on each side. */
+float omk4_renderer_screen_beside(const Omk4Renderer *renderer);
+/* `beside`: so many of them are to be seen. */
 void omk4_renderer_draw_screen(Omk4Renderer *renderer,
                                const Omk4ScreenVertex *vertices,
-                               uint32_t vertex_count);
+                               uint32_t vertex_count,
+                               float beside);
 
 /* Composite scene target to output framebuffer (window & capture buffer). */
 void omk4_renderer_end_frame(Omk4Renderer *renderer);

@@ -152,11 +152,11 @@ Files, sounds, films, the window: [`outside.h`](../src/port/outside.h) is all of
 | --- | --- |
 | Software | 320 by 240, hard texels. The original's software renderer is the model. The pictures are alike, but not equal to the last pixel. |
 | 3dfx card | 640 by 480, the calls of the original's Glide renderer: smoothed textures, and what is mixed in halves is really mixed |
-| Enhanced | As many points as the window has. The port keeps each corner's place before it is rounded, and how far away it is. So nothing jitters, and textures lie in perspective. |
+| Enhanced | As many points as the window has. The port keeps each corner's place before it is rounded, and how far away it is. So nothing jitters, and textures lie in perspective. A window that is wider than 4:3 shows more of the arena on both sides. All of them go on far enough there, to 21:9 at least. The game itself does not notice. |
 
 **The pause** and the options are menus of the 1998 window, so they had to be made again. They use the letters and the dragon from the original's own page. One line is new: the original has code to begin a match again (`0x004A4170`), but no line in its menu that leads there.
 
-**For tests**, `openmk4 --headless --headless-frames 1000 --port-keys "350-360:31,…" --screenshot picture.png` plays by a script, in the notation of [traces.md](traces.md). 1,000 frames take less than half a second.
+**For tests**, `openmk4 --headless --headless-frames 1000 --port-keys "350-360:31,…" --screenshot picture.png` plays by a script, in the notation of [traces.md](traces.md). 1,000 frames take less than half a second. `alone --random SEED` ([`tools/port/alone`](../tools/port/alone/alone.c)) presses anything at all, for as long as you like: 4.8 million frames, 22 hours of play, ended without the game asking for something that is not there.
 
 ### What OpenMK4 adds
 

@@ -319,6 +319,7 @@ void omk4_port_go_on(Omk4PortGoOn with) {
 
 static_assert(sizeof(Omk4PortTriangle) == sizeof(struct triangle) && offsetof(Omk4PortTriangle, how) == offsetof(struct triangle, how));
 static_assert(sizeof(Omk4PortCorner) == sizeof(struct fine));
+void omk4_port_widen(int32_t points) { screen_wider = points < 0 ? 0 : points > 640 ? 640 : points; }
 Omk4PortPicture omk4_port_picture(void) {
     enum { DEPTHS = 2048 };                        /* depth_order knows no more */
     static uint16_t order[MOST_TRIANGLES];

@@ -60,7 +60,7 @@ No game assets are bundled with OpenMK4. On first launch — or anytime by press
 ### The 1998 Game Itself
 With the 1998 CD's `MK4.EXE` beside `FILESYS.DAT` (a disc image is enough, see above) you play Mortal Kombat 4's own rules, not an imitation:
 - **`Esc` or Start** pauses a fight: continue, moves list, options, quit, and restarting the match, which the 1998 version can do but doesn't offer. Outside of a fight `Esc` opens the options: controls for both players, graphics, sound, and the original's game-play settings.
-- **`F2`** changes the look: *Software* (320×240, as the original without a 3D card), *3dfx card* (640×480, smoothed) and *Enhanced* (as many pixels as your window has, corners that don't jitter, textures in perspective).
+- **`F2`** changes the look: *Software* (320×240, as the original without a 3D card), *3dfx card* (640×480, smoothed) and *Enhanced* (as many pixels as your window has, corners that don't jitter, textures in perspective, and more of the arena on a wide screen, up to 21:9).
 - **New in OpenMK4**, in the options, all of it off until you turn it on: **The Skull**, an arena that is in the 1998 game's files but can't be reached.
 - `--no-port` brings the engine's own fight back. Online play needs that for now.
 

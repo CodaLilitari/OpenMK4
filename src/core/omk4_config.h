@@ -101,6 +101,7 @@ typedef struct Omk4PlayConfig {
     bool     blood;
     bool     easy_fatalities; /* "KEYB FRIENDLY" */
     bool     light_sourcing;
+    bool     wide_screen;     /* Enhanced shows what is beside the 1998 picture, if the window has room for it */
     bool     skull;           /* The Skull can be chosen like any other arena */
 } Omk4PlayConfig;
 

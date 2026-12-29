@@ -173,7 +173,8 @@ struct fine fine_corners[MOST_TRIANGLES][3];
 /* For each depth its place in the order: the farther away, the fewer differ. */
 #define depth_order(depth) GLOBAL(uint16_t, DEPTH_ORDER + 2 * (uint32_t)(depth))
 
-static bool outside(int32_t a, int32_t b, int32_t d, bool upright, int32_t size) {
+int32_t screen_wider;
+static bool outside(int32_t a, int32_t b, int32_t d, bool upright, int32_t size, int32_t more) {
     least = most = a;
     if (!upright) {
         if (b < a) least = b;
@@ -181,14 +182,14 @@ static bool outside(int32_t a, int32_t b, int32_t d, bool upright, int32_t size)
     }
     if (d < least) least = d;
     if (d > most) most = d;
-    return most < 0 || least > size || (least < -100 && most > size + 100);
+    return most < -more || least > size + more || (least < -100 - more && most > size + 100 + more);
 }
 /* A strip names the texel that is in its corner, `into` the middle of it. A picture reaches from the first one's edge to the last one's. */
 static void triangle_add(const struct triangle *t, const struct fine *exact, float into = 0) {
     if (triangle_count >= MOST_TRIANGLES) return;
     const struct point *p = t->corner;
     bool upright = t->how & UPRIGHT;
-    if (outside(p[0].y, p[1].y, p[2].y, upright, SCREEN_HEIGHT) || outside(p[0].x, p[1].x, p[2].x, upright, SCREEN_WIDTH)) return;
+    if (outside(p[0].y, p[1].y, p[2].y, upright, SCREEN_HEIGHT, 0) || outside(p[0].x, p[1].x, p[2].x, upright, SCREEN_WIDTH, screen_wider)) return;
     struct triangle *mine = the_triangles + triangle_count;
     memcpy(mine, t, sizeof *mine);
     mine->depth = depth_order(mine->depth);

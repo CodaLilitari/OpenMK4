@@ -30,4 +30,5 @@ enum { PAGE = 15, SHADED = 0x10, UPRIGHT = 0x20, MIXING = 0x180, WINDING = 0x400
  * each of the game's units. A texel begins at `u` and `v`, and its middle is half of one farther on. */
 struct fine { float x, y, away, u, v; };
 extern struct fine fine_corners[MOST_TRIANGLES][3];
+extern int32_t screen_wider;                       /* points to be seen on each side of the 640, on a wider screen */
 #endif

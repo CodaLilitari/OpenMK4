@@ -99,6 +99,8 @@ typedef struct Omk4PortPicture {
     uint32_t changed;                              /* a bit for each page that has got something else since the last call */
 } Omk4PortPicture;
 Omk4PortPicture omk4_port_picture(void);
+/* How many of these 640 points a wider screen has room for on each side. Only from the next frame on is something there. */
+void omk4_port_widen(int32_t points);
 
 /* A word of the game's memory, for traces and tests. */
 uint32_t omk4_port_word(uint32_t address);

@@ -45,6 +45,29 @@ static int is_down(uint32_t key, uint32_t frame) {
     return 0;
 }
 
+/* Somebody who presses whatever he likes, for hours: does the game ever ask for something that is not there? */
+static uint32_t dice_state;
+static uint32_t dice(void) {
+    dice_state ^= dice_state << 13;
+    dice_state ^= dice_state >> 17;
+    return dice_state ^= dice_state << 5;
+}
+static void press_anything(uint16_t held[2], bool *enter) {
+    static uint16_t kept[2];
+    static uint32_t left;
+    if (!left--) {
+        left = dice() % 12;
+        for (int player = 0; player < 2; player++) {
+            kept[player] = (uint16_t)(dice() & dice() & 0x677F);
+            if (dice() % 40 == 0) kept[player] |= OMK4_PORT_START;
+            if (dice() % 3 == 0) kept[player] = 0;
+        }
+    }
+    held[0] = kept[0];
+    held[1] = kept[1];
+    *enter = dice() % 200 == 0;
+}
+
 /* ---- what the game asks for ---------------------------------------------------------------------------------------------- */
 
 static Omk4FsysArchive archive;
@@ -81,9 +104,16 @@ static bool film(void *user, const char *name, uint32_t first, uint32_t last, bo
     if (heard) fprintf(heard, "%u\tfilm %s\t%u to %u%s\n", frame, name, first, last, may_end ? "" : ", to its end");
     return false;
 }
-static void paused(void *user) { (void)user; }
+static bool plays_at_random;
+static uint32_t pauses;
+static void paused(void *user) {
+    (void)user;
+    pauses++;
+    if (plays_at_random) omk4_port_go_on((Omk4PortGoOn)(dice() % 4));
+}
 static void leaves(void *user) {
     (void)user;
+    if (plays_at_random) return;
     fail("the game has ended itself in frame %u", frame);
 }
 static void fails(void *user, const char *why) {
@@ -143,10 +173,11 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--dump-frame")) dump_frame = (uint32_t)strtoul(value, NULL, 10);
         else if (!strcmp(argv[i], "--dump")) dump_path = value;
         else if (!strcmp(argv[i], "--watch")) watched = (uint32_t)strtoul(value, NULL, 16);
+        else if (!strcmp(argv[i], "--random")) plays_at_random = true, dice_state = (uint32_t)strtoul(value, NULL, 10) * 2654435761u | 1;
         else fail("what is %s?", argv[i]);
         i++;
     }
-    if (!game) fail("--game FOLDER [--keys SCRIPT] [--stop FRAME] [--trace FILE] [--heard FILE] [--dump-frame N --dump FILE]");
+    if (!game) fail("--game FOLDER [--keys SCRIPT] [--stop FRAME] [--trace FILE] [--heard FILE] [--dump-frame N --dump FILE] [--random SEED]");
     char path[1024];
     snprintf(path, sizeof path, "%s/MK4.EXE", game);
     size_t bytes;
@@ -166,11 +197,14 @@ int main(int argc, char **argv) {
         uint16_t held[2] = {0, 0};
         for (size_t k = 0; k < sizeof keys / sizeof *keys; k++)
             for (int player = 0; player < 2; player++) if (is_down(keys[k].key[player], frame)) held[player] |= keys[k].button;
-        omk4_port_frame(held, is_down(0x0D, frame), true);
+        bool enter = is_down(0x0D, frame);
+        if (plays_at_random) press_anything(held, &enter);
+        omk4_port_frame(held, enter, true);
         if (trace) write_frame();
         if (watched && omk4_port_word(watched) != was) printf("%u: %x\n", frame, was = omk4_port_word(watched));
         if (dump_path && frame == dump_frame) dump(dump_path);
     }
+    if (plays_at_random) printf("%u frames, %u pauses\n", stop, pauses);
     if (trace) fclose(trace);
     if (heard) fclose(heard);
     omk4_fsys_close(&archive);

@@ -173,7 +173,7 @@ static void on_pause(void *user) { menu_opens(user, MENU_PAUSED); }
 
 enum { /* items */
     TEXT, GO_ON, MOVES, AGAIN, QUIT, OPTIONS, CONTROLS_1, CONTROLS_2, GRAPHICS, SOUND, PLAY, ADDED, FILES, LEAVE, BACK,
-    LOOK, LIGHTING, FULL_SCREEN, MORE_GRAPHICS, SOUND_VOLUME, MUSIC_VOLUME, SOUND_ON, CONTINUES, DIFFICULTY, ROUNDS, VERSUS, BLOOD, FATALITIES,
+    LOOK, LIGHTING, WIDE_SCREEN, FULL_SCREEN, MORE_GRAPHICS, SOUND_VOLUME, MUSIC_VOLUME, SOUND_ON, CONTINUES, DIFFICULTY, ROUNDS, VERSUS, BLOOD, FATALITIES,
     SKULL, DEFAULT_KEYS, FIRST_KEY
 };
 static const char *on_off(bool on) { return on ? "ON" : "OFF"; }
@@ -278,6 +278,7 @@ static void menu_lines(Omk4PortGame *g)
         add(g, TEXT, "%s", "");
         add(g, LOOK, "LOOK        : %-10s", looks[omk4_renderer_get_mode(g->parts.renderer) % 3]);
         add(g, LIGHTING, "LIGHTING    : %-10s", on_off(cfg->play.light_sourcing));
+        add(g, WIDE_SCREEN, "WIDE SCREEN : %-10s", on_off(cfg->play.wide_screen));
         add(g, FULL_SCREEN, "FULL SCREEN : %-10s", on_off(cfg->video.fullscreen));
         add(g, MORE_GRAPHICS, "MORE...");
         add(g, TEXT, "%s", "");
@@ -349,6 +350,7 @@ static void item_does(Omk4PortGame *g, int item, int by)
     case BLOOD: cfg->play.blood = !cfg->play.blood; break;
     case FATALITIES: cfg->play.easy_fatalities = !cfg->play.easy_fatalities; break;
     case LIGHTING: cfg->play.light_sourcing = !cfg->play.light_sourcing; break;
+    case WIDE_SCREEN: cfg->play.wide_screen = !cfg->play.wide_screen; break;
     case SKULL: cfg->play.skull = !cfg->play.skull; break;
     case SOUND_ON: cfg->audio.muted = !cfg->audio.muted; break;
     case SOUND_VOLUME: cfg->audio.sfx_volume = volume(cfg->audio.sfx_volume, by); break;
@@ -458,6 +460,15 @@ static void color_of(uint32_t five, uint8_t color[3])
     }
 }
 
+/* What a wide window shows beside the 1998 picture. The arenas go on there, up to about 21:9 and a little more. */
+static float beside(const Omk4PortGame *g)
+{
+    enum { MOST_BESIDE = 260 };
+    if (!g->parts.cfg->play.wide_screen || omk4_renderer_get_mode(g->parts.renderer) != OMK4_RENDER_ENHANCED) return 0.0f;
+    float room = omk4_renderer_screen_beside(g->parts.renderer);
+    return room < MOST_BESIDE ? room : MOST_BESIDE;
+}
+
 static void scene_add(Omk4PortGame *g)
 {
     Omk4PortPicture p = omk4_port_picture();
@@ -530,7 +541,7 @@ void omk4_port_game_draw(Omk4PortGame *g)
     g->corners = 0;
     scene_add(g);
     menu_add(g);
-    omk4_renderer_draw_screen(g->parts.renderer, g->corner, g->corners);
+    omk4_renderer_draw_screen(g->parts.renderer, g->corner, g->corners, beside(g));
 }
 
 /* ---- the game --------------------------------------------------------------------------------------------------------------------- */
@@ -658,6 +669,7 @@ void omk4_port_game_step(Omk4PortGame *g, bool enter, bool drawn)
     if (!g) return;
     uint16_t held[2] = {0, 0};
     g->ticks++;
+    omk4_port_widen((int32_t)beside(g));
     if (g->menu) {
         menu_step(g);
         if (!omk4_port_is_paused()) return; /* the game does not know about this menu, so it stands still */
