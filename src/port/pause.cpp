@@ -29,24 +29,40 @@ static int gets_lighter(void) {
 static uint32_t list_of(uint32_t character) {
 #ifdef OMK4_APART
     if (from_gold(character)) return *VIEW(ref, golds_ref(GOLDS_PAGES) + 2 * character + 1) << 2;
+    if (is_ours(character)) return 0;
 #endif
     return GLOBAL(uint32_t, 0x004F13B8u + 4 * character);
 }
 static ref model_of_list(uint32_t character) {
 #ifdef OMK4_APART
     if (from_gold(character)) return *VIEW(ref, golds_ref(GOLDS_PAGES) + 2 * character);
+    if (is_ours(character)) return 0;
 #endif
     return REF(GLOBAL(uint32_t, 0x004D32B8u + 4 * character));
 }
 enum : uint32_t { SKULLS = 0x00506694 };           /* around the PC version's pages */
 #ifdef OMK4_APART
-/* Gold does not tell what Sektor can do, so this page is ours. */
-enum { PAGE_TEXT = 0xA000 };                       /* what menu_text() makes */
-static const char sektors_moves[][2][16] = {
+/* Gold does not tell what Sektor can do, and nobody what ours can. So these pages are new. */
+enum { PAGE_TEXT = 0xA000, MOST_LINES = 13 };      /* what menu_text() makes */
+struct move_line { char what[20], how[16]; };
+static const struct move_line sektors_moves[] = {
     {"SEKTOR", ""}, {"WEAPON", "B.F.HK"}, {"ROCKET", "F.F.LP"}, {"HOMING ROCKET", "F.D.B.HP"}, {"TWO ROCKETS", "B.B.F.LP"},
     {"TELEPORT PUNCH", "F.F.LK"}, {"FATALITY", "F.F.D.F.BLK"}, {"FATALITY II", "F.F.F.B.BLK"}, {"SPIKE FATALITY", "D.F.B.LK"},
     {"FAN FATALITY", "B.F.F.HK"}};
-enum { SEKTORS_LINES = sizeof sektors_moves / sizeof *sektors_moves };
+static const struct move_line smokes_moves[] = {
+    {"SMOKE", ""}, {"WEAPON", "F.F.HK"}, {"HARPOON", "B.B.LP"}, {"BREATHE FIRE", "D.F.LP"}, {"TELEPORT PUNCH", "D.B.HP"}, {"UPPERCUT", "F.F.LK"},
+    {"INVISIBILITY", "BLK+HK"}, {"AIR GRAB", "D.F.BLK, LP"}, {"AIR THROW", "BLK (IN AIR)"}, {"FATALITY", "B.F.F.B.BLK"}, {"FATALITY II", "B.F.D.U.HP"},
+    {"SPIKE FATALITY", "B.F.F.LK"}, {"FAN FATALITY", "F.D.D.LK"}};
+static const struct move_line mans_moves[] = {
+    {"SMOKE", ""}, {"WEAPON", "F.F.HK"}, {"SPEAR", "B.B.LP"}, {"BREATHE FIRE", "D.F.LP"}, {"TELEPORT PUNCH", "D.B.HP"}, {"INVISIBILITY", "BLK+HK"},
+    {"AIR THROW", "BLK (IN AIR)"}, {"FATALITY", "B.F.F.B.BLK"}, {"FATALITY II", "B.F.D.U.HP"}, {"SPIKE FATALITY", "B.F.F.LK"}, {"FAN FATALITY", "F.D.D.LK"}};
+static const struct move_line cybers_moves[] = {
+    {"CYBER SUB-ZERO", ""}, {"WEAPON", "D.F.HK"}, {"ICE", "D.F.LP"}, {"ICE BOMB", "D.B.LP"}, {"SLIDE", "LP+BLK+LK"}, {"UPPERCUT", "F.F.LK"},
+    {"AIR GRAB", "D.F.BLK, LP"}, {"FATALITY", "F.B.F.D.HP"}, {"FATALITY II", "B.B.D.B.HP"}, {"SPIKE FATALITY", "D.D.D.LK"}, {"FAN FATALITY", "D.U.U.U.HK"}};
+static const struct page { uint32_t character; const struct move_line *line; int lines; } our_pages[] = {
+#define LINES(list) list, sizeof(list) / sizeof *(list)
+    {SEKTOR, LINES(sektors_moves)}, {SMOKE, LINES(smokes_moves)}, {HUMAN_SMOKE, LINES(mans_moves)}, {CYBER_SUB_ZERO, LINES(cybers_moves)}};
+#undef LINES
 static void keys_up_to(uint32_t text, fixed x, fixed y) {
     put_aside_too();
     AR1 = REF(text);
@@ -57,25 +73,27 @@ static void keys_up_to(uint32_t text, fixed x, fixed y) {
     text_make_up_to();
     if (!LEAVE) take_back_too();
 }
-static void sektors_page(void) {
+static void our_page(uint32_t character) {
+    const struct page *page = our_pages;
+    while (page->character != character) page++;
     AR1 = REF(SKULLS);
     flat_from_mesh();
     if (LEAVE || FLAGS & ZERO) return;
     AR6 = AR0;
     show_flat(drawn_fe14, AR0, 0xA2);
-    memcpy(&GLOBAL(char, GOLDS_WORDS), sektors_moves, sizeof sektors_moves);
-    for (int i = 0; i < SEKTORS_LINES && !LEAVE; i++) {
-        const uint32_t name = GOLDS_WORDS + (uint32_t)sizeof *sektors_moves * (uint32_t)i, keys = name + (uint32_t)sizeof **sektors_moves;
-        const fixed y = fixed_of(16 * i - 102);
+    memcpy(&GLOBAL(char, GOLDS_WORDS), page->line, (size_t)page->lines * sizeof *page->line);
+    for (int i = 0; i < page->lines && !LEAVE; i++) {
+        const uint32_t name = GOLDS_WORDS + (uint32_t)sizeof *page->line * (uint32_t)i, keys = name + (uint32_t)sizeof page->line->what;
+        const fixed y = fixed_of(16 * i - (page->lines > 11 ? 110 : 102));
         if (!i) {
             menu_centre(name, y);
         } else {
-            menu_text(name, -138.0_f, y);
-            keys_up_to(keys, 130.0_f, y);
+            menu_text(name, -141.0_f, y);
+            keys_up_to(keys, 133.0_f, y);
         }
     }
 }
-static void sektors_page_goes(void) { for (int i = 0; i < 2 * SEKTORS_LINES; i++) object_free_kind(PAGE_TEXT); }
+static void our_page_goes(void) { for (int i = 0; i < 2 * MOST_LINES; i++) object_free_kind(PAGE_TEXT); }
 #endif
 static void list_shown(void) {
     int first = AR4 == fighter_1_process;
@@ -94,9 +112,9 @@ static void list_shown(void) {
         if (!(FLAGS & ZERO)) show_flat(drawn_fe14, AR0, 0xA2);
     }
 #ifdef OMK4_APART
-    else if (from_gold(R1)) {
+    else if (from_gold(R1) || is_ours(R1)) {
         AR5 = AR6 = 0;
-        sektors_page();
+        our_page(R1);
         if (LEAVE) return;
     }
 #endif
@@ -108,7 +126,7 @@ static void list_goes(void) {
     AR0 = AR6;
     object_free(AR0);
 #ifdef OMK4_APART
-    sektors_page_goes();
+    our_page_goes();
 #endif
 }
 static void lists_read(void) {

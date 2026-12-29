@@ -47,6 +47,7 @@ Started 23 December 2026. [`src/port/`](../src/port) holds routines of `MK4.EXE`
 | `install.cpp`, `install.h`, `outside_exe.cpp` | The port inside of MK4.EXE: it takes the place of the original's code, and the original answers | |
 | `extras.cpp`, `extras.h` | [What OpenMK4 adds](#what-openmk4-adds), each with a switch of its own | |
 | `gold.cpp`, `gold.h` | [The Dreamcast game's graphics](dreamcast-graphics.md): which of Gold's meshes stands for which of these, and its arenas. Only in the engine's build | |
+| `roster.cpp`, `roster.h`, `roster_tables.h`, `wings.cpp`, `ours.cpp` | [Gold's fighters](gold-fighters.md): how their data gets from Gold's program into the game's memory, their places on the board, and Smoke, Cyber Sub-Zero, human Smoke and Meat. Only in the engine's build | |
 
 Not ported is what only Windows needs: the window, its menus, films, sound cards, three ways to get triangles onto a screen, and the C library.
 
@@ -168,7 +169,7 @@ Nothing, unless somebody turns it on (Options, NEW IN OPENMK4). The comparison r
 - **[Arcade effects](arcade-effects.md)**: what the arcade machine showed and the PC version does not. Most of it hangs on a few numbers in routines that are there anyway. Steam and lanterns are processes of their own, and a process needs an address. They have free ones, `0x004CFEC0` and `0x004CFED0`, behind the original's last routine, and the comparison leaves these out. The flash is not drawn as the square it is: whatever it falls on carries a mark (`OMK4_PORT_FLASHED`), and the picture says what colour and light such things get. So they keep their places in front of and behind each other.
 - **The Skull**, the arena that 1998 left out, comes after the ten others wherever the game goes on to the next arena, and practice can choose it. It has no floor of its own. The game reads two models for an arena, but The Skull names its own twice. So the second one can be the Well's, whose ground becomes the floor. With that there are more pages of textures than the original has room for, and a fighter would lose his. The engine's build has sixteen more, which are only used when the original's fifteen are full.
 - **[The Dreamcast game's graphics](dreamcast-graphics.md)**, from the player's own disc. Where the port is about to turn a mesh into triangles, `gold.cpp` looks for its twin among Gold's models, and the engine gets that one instead. The game goes on reading its own models, and whatever it takes from them is what it was.
-- **[Gold's fighters](gold-fighters.md)**, from the same disc: their data in a place of their own in the game's memory, their moves as routines with Gold's addresses.
+- **[Gold's fighters](gold-fighters.md)**, from the same disc: their data in a place of their own in the game's memory, their moves as routines with Gold's addresses. Smoke, Cyber Sub-Zero and human Smoke, whom no disc has, are put together from the same data, and Meat is one more costume.
 
 ### Where the 1998 program stops
 
@@ -221,12 +222,12 @@ What the C++ has to respect:
 | Part | Compared | Differences |
 | --- | --- | ---: |
 | The two fights | all 2,950 frames, with the original's code, with the port, and with the port alone in 64 bits | 0 |
-| Call by call | 508,471 calls to 4,176 routines | 0 |
+| Call by call | 508,126 calls to 4,177 routines | 0 |
 | Moves | 2,160, a quarter of them finishing moves | 0 |
 | Call by call within moves | 53,166 calls to 43 routines, those that still had code left to see | 0 |
 | Random keys | five sessions, 100,000 frames in all | 0 |
 
-148,964 of the 152,691 instructions of the original routines ran in one of these comparisons, 97.6%. Twenty more sessions of random keys, 400,000 frames, agreed as well.
+149,047 of the 152,691 instructions of the original routines ran in one of these comparisons, 97.6%. Twenty more sessions of random keys, 400,000 frames, agreed as well.
 
 **What no comparison has reached** has been read beside the original instead, all of it: 54 routines, and the branches in others that `unseen.txt` lists. Much of that can't happen. The PC version's compiler left the code behind tests whose answer is always the same (`0x00405420`, `0x004A1C10`). One routine ends the game (`0x004A2780`), and with two others the original itself crashes in every trial. The rest needs something that nothing has hit upon, such as a certain part of a certain model.
 
@@ -253,7 +254,7 @@ The tests that need no game are `python3 -B tools/port test` and `tests/test_por
 
 ## Next
 
-- **The [options](game-plan.md#andreis-goals)** of 28 December are there: The Skull, the arcade effects, the Dreamcast game's graphics and its other characters. OpenMKGold's own additions to the roster (Smoke, Cyber Sub-Zero and others) are left. All of them are off by default, and the comparison runs without them.
+- **The [options](game-plan.md#andreis-goals)** of 28 December are there: The Skull, the arcade effects, the Dreamcast game's graphics, its other characters, and OpenMKGold's additions to them (Smoke, Cyber Sub-Zero, human Smoke and Meat). All of them are off by default, and the comparison runs without them.
 - **Online.** Rollback needs the game's memory kept and put back several times in a frame. With the port that is one block, but a big one.
 - **GOG's `mk4.exe`**, with a table that says where each piece of its data belongs.
 - **Use it in the 1998 game on Windows.** The hook DLL ([replacements](replacements.md)) could call `port_install`. It is C and built with Microsoft's compiler, which has not seen this code yet. 16 of the hook's 66 replacements stand at addresses the port has as well.

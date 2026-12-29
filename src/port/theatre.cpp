@@ -31,7 +31,7 @@ void golds_films_recall(const uint8_t from[GOLDS_FIGHTERS]) { for (int i = 0; i 
 static const uint8_t golds_places[GOLDS_FIGHTERS] = {2, 4, 1, 0, 3, 21};                  /* on Gold's own list of pictures */
 static bool is_longer(void) { return roster_on; }
 static int8_t &earned(int32_t i) { return i < THERE ? GLOBAL(int8_t, 0x004F1F28u + (uint32_t)i) : golds_earned[i - THERE]; }        /* 0, 1, or NONE */
-static uint32_t face_of(int32_t i) { return i < THERE ? (uint32_t)GLOBAL(int8_t, 0x004F1AC8u + (uint32_t)i) : golds_fighters[i - THERE]; }
+static uint32_t face_of(int32_t i) { return i < THERE ? (uint32_t)GLOBAL(int8_t, 0x004F1AC8u + (uint32_t)i) : more_fighters[i - THERE]; }
 #else
 static constexpr bool is_longer(void) { return false; }
 static int8_t &earned(int32_t i) { return GLOBAL(int8_t, 0x004F1F28u + (uint32_t)i); }

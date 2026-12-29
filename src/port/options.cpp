@@ -89,15 +89,15 @@ enum { PRACTISE = 15, LEVELS = 5, OPPONENTS = 3 };
 static void one_back(uint32_t &value, uint32_t count) { if (--value == 0xFFFFFFFFu) value = count - 1; }
 static void one_on(uint32_t &value, uint32_t count) { if (++value == count) value = 0; }
 #ifdef OMK4_APART
-/* Gold's six (roster.h) come after the others. */
+/* Gold's six and ours (roster.h) come after the others. */
 static uint32_t place_of(uint32_t fighter) {
-    for (uint32_t i = 0; i < GOLDS_FIGHTERS; i++) if (golds_fighters[i] == fighter) return PRACTISE + i;
+    for (uint32_t i = 0; i < MORE_FIGHTERS; i++) if (more_fighters[i] == fighter) return PRACTISE + i;
     return fighter;
 }
-static uint32_t fighter_at(uint32_t place) { return place < PRACTISE ? place : golds_fighters[place - PRACTISE]; }
+static uint32_t fighter_at(uint32_t place) { return place < PRACTISE ? place : more_fighters[place - PRACTISE]; }
 static void next_fighter(uint32_t &who, void (*step)(uint32_t &value, uint32_t count)) {
     uint32_t place = place_of(who);
-    step(place, PRACTISE + (roster_on ? GOLDS_FIGHTERS : 0));
+    step(place, PRACTISE + (roster_on ? (uint32_t)MORE_FIGHTERS : 0));
     who = fighter_at(place);
 }
 static uint32_t name_of_fighter(uint32_t who) {
@@ -105,7 +105,7 @@ static uint32_t name_of_fighter(uint32_t who) {
     return place < PRACTISE ? GLOBAL(uint32_t, 0x004F11D8u + 4 * who) : GOLDS_NAMES + LONGEST_NAME * (place - PRACTISE);
 }
 /* They may have been chosen the last time, and not be there today. */
-static void must_be_there(uint32_t &who) { if (who >= PRACTISE && !(roster_on && from_gold(who))) who = 0; }
+static void must_be_there(uint32_t &who) { if (who >= PRACTISE && !(roster_on && (from_gold(who) || is_ours(who)))) who = 0; }
 #else
 static void next_fighter(uint32_t &who, void (*step)(uint32_t &value, uint32_t count)) { step(who, PRACTISE); }
 static uint32_t name_of_fighter(uint32_t who) { return GLOBAL(uint32_t, 0x004F11D8u + 4 * who); }

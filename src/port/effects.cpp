@@ -512,10 +512,11 @@ void ring_there(void) {
 }
 PORT(0040bcf0) { ring_there(); }
 /* A picture where the missile is, bright, with a size if one is given, and how much of its speed it keeps. */
-static void picture_there(ref script, fixed size, fixed keeps) {
+static void picture_there(ref script, fixed size, fixed keeps, uint32_t tint = 0) {
     ref ar1 = AR1, ar4 = AR4, ar6 = AR6;
     AR4 = AR6;
     if (object_from_script(script)) {
+        if (tint) MOTION(PART(OBJECT(AR6)->parts)->motion)->flags |= tint;
         if (size != 0.0_f) sized(size);
         if (keeps != 0.0_f) {
             F1 = keeps;
@@ -536,6 +537,26 @@ void orange_flash(void) {
     picture_there(REF(0x004D3E40u), 0.0_f, 0.0_f);
 }
 PORT(0040bde0) { orange_flash(); }
+#ifdef OMK4_APART
+static void splinter_flies(struct object *it);
+void bursts_into_ice(void) {                       /* Cyber Sub-Zero's bomb AR6 (ours.cpp): a flash, fog, and splinters all around */
+    struct pointers kept = POINTERS;
+    glow(0x1040A0);
+    not_busy();
+    picture_there(flash_of_ice(), 0.0_f, 0.0_f, FROSTY);
+    if (!LEAVE) picture_there(cloud_of_smoke(), 2.0_f, 0.0_f);
+    for (int i = 0; i < 8 && !LEAVE; i++) {
+        if (!object_from_script(REF(0x004D4600u))) break;
+        struct object *it = OBJECT(AR6);
+        it->kind = 89;
+        it->light = effect_light;
+        object_go_to(AR6, kept.ar[6]);
+        it->velocity = vector{random_around(0.07_f), random_around(0.03_f) - 0.11_f, random_around(0.07_f)};
+        splinter_flies(it);
+    }
+    if (!LEAVE) POINTERS = kept;
+}
+#endif
 void large_flash(void) {
     glow(0x806000);
     not_busy();
@@ -683,7 +704,30 @@ PORT(0040ca70) { spark_near(); }
 
 /* ---- what else flies about ------------------------------------------------------------------------------------- */
 
-/* A splinter off each of the parts in a list: it flies away from the middle of the fighter AR6, turning, and bounces. */
+/* A splinter, AR6 at its place: it flies off, turning, and bounces. In fact there are five close together. */
+static void splinter_flies(struct object *it) {
+    it->spin.z = random_around(0.8_f);
+    it->spin.y = random_around(0.2_f);
+    AR0 = it->parts;
+    AR1 = PART(AR0)->motion;
+    MOTION(AR1)->draw = 0x0040D110u;
+    PART(AR0)->flags |= EACH;
+    many(5);
+    if (!(FLAGS & ZERO)) {
+        AR1 = REF(0x004D4A90u);                    /* for each its velocity and its place */
+        for (;;) {
+            particle_throw(AR0, AR1);
+            AR1 += 3;
+            particle_place(AR0, AR1);
+            AR1 += 3;
+            AR0 = *VIEW(ref, AR0);
+            set_flag(ZERO, !AR0);
+            if (!AR0) break;
+        }
+    }
+    show_in_world();
+}
+/* One off each of the parts in a list, away from the middle of the fighter AR6. */
 static void splinters(void) {
     motions_start_over();
     if (LEAVE) return;
@@ -717,26 +761,7 @@ static void splinters(void) {
             vector_scale();
             AR2 = ar2;
             it->velocity.y = random_around(0.03_f) - 0.09_f;
-            it->spin.z = random_around(0.8_f);
-            it->spin.y = random_around(0.2_f);
-            AR0 = it->parts;
-            AR1 = PART(AR0)->motion;
-            MOTION(AR1)->draw = 0x0040D110u;
-            PART(AR0)->flags |= EACH;
-            many(5);
-            if (!(FLAGS & ZERO)) {
-                AR1 = REF(0x004D4A90u);                  /* for each its velocity and its place */
-                for (;;) {
-                    particle_throw(AR0, AR1);
-                    AR1 += 3;
-                    particle_place(AR0, AR1);
-                    AR1 += 3;
-                    AR0 = *VIEW(ref, AR0);
-                    set_flag(ZERO, !AR0);
-                    if (!AR0) break;
-                }
-            }
-            show_in_world();
+            splinter_flies(it);
             if (LEAVE) return;
         }
         if (LEAVE) return;

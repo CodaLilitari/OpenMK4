@@ -30,9 +30,11 @@ The Tomb with the [Dreamcast graphics](docs/dreamcast-graphics.md), from the pla
 | --- | --- |
 | ![Raiden and Shinnok in the Tomb, with Gold's models](docs/screenshots/dreamcast-tomb-on.png) | ![The same moment as the PC version drew it](docs/screenshots/dreamcast-tomb-off.png) |
 
-[Gold's fighters](docs/gold-fighters.md) stand on both sides of the board, and fight with everybody else:
+[Gold's fighters](docs/gold-fighters.md) stand on both sides of the board, with OpenMKGold's Smoke and Cyber Sub-Zero below them, and fight with everybody else:
 
-![The board where the fighters are chosen, with three more on each side](docs/screenshots/gold-fighters-choose.png)
+| The board | Smoke against Cyber Sub-Zero |
+| --- | --- |
+| ![The board where the fighters are chosen, with four more on each side](docs/screenshots/gold-fighters-choose.png) | ![Smoke fires his harpoon at Cyber Sub-Zero](docs/screenshots/our-fighters-harpoon.png) |
 
 The engine's own fight, rendered from the 1998 CD's `FILESYS.DAT` (zero hardcoded placeholder art):
 
@@ -77,7 +79,7 @@ No game assets are bundled with OpenMK4. On first launch — or anytime by press
 With the 1998 CD's `MK4.EXE` beside `FILESYS.DAT` (a disc image is enough, see above) you play Mortal Kombat 4's own rules, not an imitation:
 - **`Esc` or Start** pauses a fight: continue, moves list, options, quit, and restarting the match, which the 1998 version can do but doesn't offer. Outside of a fight `Esc` opens the options: controls for both players, graphics, sound, and the original's game-play settings.
 - **`F2`** changes the look: *Software* (320×240, as the original without a 3D card), *3dfx card* (640×480, smoothed) and *Enhanced* (as many pixels as your window has, corners that don't jitter, textures in perspective, and more of the arena on a wide screen, up to 21:9).
-- **New in OpenMK4**, in the options, all of it off until you turn it on: the [**arcade effects**](docs/arcade-effects.md) that the PC version lost, such as the flash of an explosion, organs, and lanterns and steam in the Prison (some of it flashes brightly), **The Skull**, an arena that is in the 1998 game's files but can't be reached, the [**Dreamcast graphics**](docs/dreamcast-graphics.md): fighters, weapons and arenas from your own disc of Mortal Kombat Gold (US V1.006, a `.chd` or `.gdi` image), in the same fights, and [**Gold's fighters**](docs/gold-fighters.md): Kitana, Baraka, Mileena, Cyrax, Kung Lao and Sektor, from the same disc.
+- **New in OpenMK4**, in the options, all of it off until you turn it on: the [**arcade effects**](docs/arcade-effects.md) that the PC version lost, such as the flash of an explosion, organs, and lanterns and steam in the Prison (some of it flashes brightly), **The Skull**, an arena that is in the 1998 game's files but can't be reached, the [**Dreamcast graphics**](docs/dreamcast-graphics.md): fighters, weapons and arenas from your own disc of Mortal Kombat Gold (US V1.006, a `.chd` or `.gdi` image), in the same fights, and [**Gold's fighters**](docs/gold-fighters.md): Kitana, Baraka, Mileena, Cyrax, Kung Lao and Sektor, from the same disc, and with them [Smoke, Cyber Sub-Zero, human Smoke and a Meat costume for everybody](docs/gold-fighters.md#smoke-cyber-sub-zero-and-meat), which come from [OpenMKGold](https://github.com/CodaLilitari/OpenMKGold).
 - `--no-port` brings the engine's own fight back. Online play needs that for now.
 
 ### Modern GPU & NVIDIA RTX Enhancements (`F7`)
@@ -165,7 +167,7 @@ Needs `g++-multilib` and Python's `capstone`. [docs/port.md](docs/port.md) expla
 
 | Module | Target | Responsibility |
 | --- | --- | --- |
-| `src/core/` | `omk4_core` | Portable C11 decoders: `FILESYS.DAT` + loose overrides (`omk4_fsys`), ESF + CD 89-entry IMA-ADPCM (`omk4_esf`), ECM 15fps EDL+MPC video & audio (`omk4_ecm`), `.TGA`/`.GEO`/`.AP0`+`.AP1` + 18-fighter/12-stage/UI manifests (`omk4_assets`), `openmk4.cfg` (`omk4_config`), Red Book `.cue`/`.bin` + `.wav`/`.ogg` streaming (`omk4_cdmusic`), ISO-9660 + MODE1/MODE2 `.cue`/`.bin` + folder asset importer (`omk4_importer`), Mortal Kombat Gold's `.chd`/`.gdi` images and models (`omk4_gold`) |
+| `src/core/` | `omk4_core` | Portable C11 decoders: `FILESYS.DAT` + loose overrides (`omk4_fsys`), ESF + CD 89-entry IMA-ADPCM (`omk4_esf`), ECM 15fps EDL+MPC video & audio (`omk4_ecm`), `.TGA`/`.GEO`/`.AP0`+`.AP1` + 18-fighter/12-stage/UI manifests (`omk4_assets`), `openmk4.cfg` (`omk4_config`), Red Book `.cue`/`.bin` + `.wav`/`.ogg` streaming (`omk4_cdmusic`), ISO-9660 + MODE1/MODE2 `.cue`/`.bin` + folder asset importer (`omk4_importer`), Mortal Kombat Gold's `.chd`/`.gdi` images and models (`omk4_gold`), and what is made from them for Smoke, Cyber Sub-Zero and Meat (`omk4_gold_ours`) |
 | `src/platform/` | `omk4_platform` | SDL3 window + GL 3.3 Core (Linux/Windows/macOS) + 60 Hz pacer + native OS file/folder dialogs + drag-and-drop + pref paths (`omk4_platform`), keyboard/mouse/gamepad + rebinding + trace/rollback input override (`omk4_input`), 32-voice ESF/ECM/CD-DA audio mixer + headless fallback (`omk4_audio`) |
 | `src/render/` | `omk4_render` | Dynamic GL 3.3 loader (`omk4_gl`), pure-C11 PNG/PPM codec (`omk4_png`), 3D `.GEO` + 2D HUD/ECM renderer with Classic/Glide/Enhanced modes & 64-bit hash texture packs (`omk4_renderer`) |
 | `src/net/` | `omk4_net` | Controller-only UDP rollback netcode (0–6f delay, up to 12f rollback, snapshot re-sim, checksum desync detection) + lightweight UDP relay/lobby |

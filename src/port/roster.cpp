@@ -22,7 +22,7 @@ static bool is_ported(uint32_t routine) {
 #endif
 
 bool roster_there, roster_on;
-const uint8_t golds_fighters[GOLDS_FIGHTERS] = {KITANA, BARAKA, MILEENA, CYRAX, KUNG_LAO, SEKTOR};
+const uint8_t more_fighters[MORE_FIGHTERS] = {KITANA, BARAKA, MILEENA, CYRAX, KUNG_LAO, SEKTOR, SMOKE, CYBER_SUB_ZERO, HUMAN_SMOKE};
 
 /* ---- Gold's program ---------------------------------------------------------------------------------------------------------- */
 
@@ -401,10 +401,12 @@ static void everything(void) {
         if (*n.what == 'd') convert(n.what[1], n.gold);
         else record(n.gold, n.what);
     }
-    static const char names[GOLDS_FIGHTERS][LONGEST_NAME] = {"KITANA", "BARAKA", "MILEENA", "CYRAX", "KUNG LAO", "SEKTOR"};
+    static const char names[MORE_FIGHTERS][LONGEST_NAME] = {"KITANA", "BARAKA", "MILEENA", "CYRAX", "KUNG LAO", "SEKTOR", "SMOKE", "CYBER SUB-ZERO", "HUMAN SMOKE"};
     memcpy(&GLOBAL(char, GOLDS_NAMES), names, sizeof names);
     scenes_get_ready();                            /* the PC version puts these addresses in when one of its own fighters begins a fatality */
 }
+/* For those that are made of these data (ours.cpp). */
+uint32_t gold_tree(uint32_t address) { return tree_at(address, 0) - address; }
 
 /* ---- for the others ------------------------------------------------------------------------------------------------------------------------ */
 
@@ -412,12 +414,19 @@ static const struct table *golds_table(uint32_t table) {
     for (const auto &t : tables) if (t.pc == table) return &t;
     return nullptr;
 }
+/* A row has more than one word in some tables, and who asks counts one for each character here and adds the others himself. */
 ref by_character(uint32_t table, uint32_t character) {
+    const struct table *t = is_golds(table) ? nullptr : golds_table(table);
+    if (is_ours(character)) {
+        const uint32_t words = t ? (uint32_t)strlen(t->row) : 1;
+        const ref his = ours_row(table, character, words);
+        return (his ? his : REF(table) + words * original_of(character)) - (words - 1) * character;
+    }
     if (!from_gold(character) || is_golds(table)) return REF(table) + character;
-    const struct table *t = golds_table(table);
     return t ? golds_ref(t->gold) + character : REF(table);
 }
 ref in_table(uint32_t table, uint32_t row) {
+    if (row == FREEZES && roster_there) return freezing_blow();
     const struct table *t = roster_there ? golds_table(table) : nullptr;
     return t && row >= t->first && row < t->end ? golds_ref(t->gold) + row : REF(table) + row;
 }
@@ -451,9 +460,8 @@ uint32_t golds_sound_2(uint32_t which) {
 }
 
 uint32_t any_fighter(uint32_t among) {
-    static const uint8_t six[] = {KITANA, BARAKA, MILEENA, CYRAX, KUNG_LAO, SEKTOR};
-    random_below(R0 = among + (roster_on ? sizeof six : 0));
-    if (R0 >= among) R0 = six[R0 - among];
+    random_below(R0 = among + (roster_on ? (uint32_t)MORE_FIGHTERS : 0));
+    if (R0 >= among) R0 = more_fighters[R0 - among];
     return R0;
 }
 uint32_t costume_now(uint32_t place) { return (place & 1 ? costume_2 : costume_1) & 1; }
@@ -469,7 +477,9 @@ void roster_take(void) {
     if (extras.roster && program && !roster_there) {
         everything();
         roster_there = true;
+        ours_made();
     }
     roster_on = extras.roster && roster_there && program;
+    if (roster_there) wants_meat(0) = wants_meat(1) = 0;                                /* there are games without the board */
 }
 #endif

@@ -307,7 +307,7 @@ void move_from_list(uint32_t list) {
     AR0 = REF(list);
     R0 = moves_like(SELF->character);
     if (R0 < 16 || from_gold(R0)) {
-        AR0 = by_character(list, R0);
+        AR0 = by_character(list, is_ours(SELF->character) ? SELF->character : R0);
         R4 = *VIEW(uint32_t, AR0);
         if (R4) {
             do_move();

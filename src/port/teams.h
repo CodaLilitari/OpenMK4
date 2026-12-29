@@ -20,13 +20,13 @@ static_assert(sizeof(struct entrant) == 24, "an entrant is six words");
 #define entrants (&GLOBAL(struct entrant, 0x00541520u))
 #define a_place  GLOBAL(fixed, 0x0053FD0Cu)        /* where the next picture goes */
 
-/* The mesh of a portrait, and all fifteen characters by the places of their portraits. Gold's six (roster.h) have places from MORE_FACES on. */
+/* The mesh of a portrait, and all fifteen characters by the places of their portraits. Gold's six and ours (roster.h) have places from MORE_FACES on. */
 static constexpr int32_t ALL_FACES = 15, MORE_FACES = 32;
 #ifdef OMK4_APART
-static inline uint32_t gold_at(int32_t which) { return which >= MORE_FACES && which < MORE_FACES + (int32_t)GOLDS_FIGHTERS ? golds_fighters[which - MORE_FACES] : 0; }
+static inline uint32_t gold_at(int32_t which) { return which >= MORE_FACES && which < MORE_FACES + (int32_t)MORE_FIGHTERS ? more_fighters[which - MORE_FACES] : 0; }
 static inline bool face_turns(int8_t &face, int by) {                                   /* to the next one, if there are more than the fifteen */
     if (!roster_on) return false;
-    const int32_t all = ALL_FACES + (int32_t)GOLDS_FIGHTERS, now = face < MORE_FACES ? face : face - MORE_FACES + ALL_FACES, next = (now + by + all) % all;
+    const int32_t all = ALL_FACES + (int32_t)MORE_FIGHTERS, now = face < MORE_FACES ? face : face - MORE_FACES + ALL_FACES, next = (now + by + all) % all;
     face = (int8_t)(next < ALL_FACES ? next : next - ALL_FACES + MORE_FACES);
     return true;
 }

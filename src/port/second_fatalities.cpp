@@ -71,6 +71,7 @@ static void scene(void) {
 #ifdef OMK4_APART
     const bool sektors = R1 == SEKTOR;
     if (from_gold(R1)) R1 = sektors ? SCORPION : TANYA;                                  /* Sektor and Kitana. The others have none like this */
+    R1 = original_of(R1);
 #endif
     if (R1 == NOOB_SAIBOT) R1 = REIKO;
     if (R1 > CAGE) R1 = CAGE;                      /* nobody behind him has one (Goro) */

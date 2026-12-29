@@ -156,6 +156,7 @@ add_library(omk4_core STATIC
     src/core/omk4_importer.c
     src/core/omk4_gold.c
     src/core/omk4_gold_film.c
+    src/core/omk4_gold_ours.c
 )
 
 target_include_directories(omk4_core PUBLIC

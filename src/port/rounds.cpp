@@ -650,6 +650,7 @@ static void arena_and_everybody(void) {
     }
     port_call(0x004223D0u);
     if (LEAVE) { return; }
+    meat_comes();
     if (plays_in_pairs()) nobody_is_meat();
     if (kode_in_force(KODE_CHANGELINGS)) nobody_is_meat();
 

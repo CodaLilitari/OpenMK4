@@ -74,6 +74,7 @@ PORT(0048a380) { play_one_of(0x004ED8F0); }
 void play_voice(void) {
     uint32_t character = SELF->character;
 #ifdef OMK4_APART
+    if (is_ours(character)) character = character == HUMAN_SMOKE ? (uint32_t)SCORPION : (uint32_t)SEKTOR;
     if (from_gold(character)) {
         uint32_t number = golds_voice(character, R0);
         if (number) play_sound((int32_t)number);

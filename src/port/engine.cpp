@@ -186,18 +186,41 @@ static void golds_sounds(uint32_t bank, uint32_t from) {
     if (host.gold_bank) host.gold_bank(host.user, bank);
     for (uint32_t i = 0; golds_sound_in(bank, i, &s); i++) if (s.number >= from) sound_is_there((int32_t)s.number, (int32_t)s.loud);
 }
+/* One of ours has the names, and the sounds of those from whom he has his moves (ours.cpp). */
+static void ours_speech(void) {
+    enum { LOUD = 120 };
+    if (host.gold_bank) host.gold_bank(host.user, OURS_SPEECH);
+    for (uint32_t number : {SAYS_SMOKE, SMOKE_WINS, SAYS_CYBER, CYBER_WINS}) sound_is_there((int32_t)number, LOUD);
+}
+static void ours_sounds(uint32_t character) {
+    ours_speech();
+    if (character == HUMAN_SMOKE) return;
+    for (uint32_t other : {SEKTOR, CYRAX}) golds_sounds(other + GOLDS_FIRST_CHARACTER, 0);
+}
+static void bank_is_there(uint32_t bank) {
+    enum { BANKS = 0x004F5D48, BANK_COUNT = 47, IN_A_BANK = 170 };
+    struct sound { int16_t number, loud; };
+    if (bank >= BANK_COUNT) return;
+    const struct sound *s = &GLOBAL(struct sound, BANKS + sizeof(struct sound) * IN_A_BANK * bank);
+    for (int i = 0; i < IN_A_BANK && s[i].number != -1; i++) sound_is_there(s[i].number, s[i].loud);
+}
 /* What is needed now: a bank has a number and a loudness for each of its sounds. The others can no longer be heard. */
 void outside_banks(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
-    enum { BANKS = 0x004F5D48, BANK_COUNT = 47, IN_A_BANK = 170 };
     enum { FOR_SIGNING_UP = 6, FOR_CHOOSING = 30 };                                     /* with everybody's name */
-    struct sound { int16_t number, loud; };
     memset(ours.loud, 0, sizeof ours.loud);
     for (uint32_t bank : {a, b, c, d}) {
-        if ((bank == FOR_CHOOSING || bank == FOR_SIGNING_UP) && roster_on) golds_sounds(GOLDS_MENU_SOUNDS, GOLDS_FIRST_SOUND);
+        if ((bank == FOR_CHOOSING || bank == FOR_SIGNING_UP) && roster_on) {
+            golds_sounds(GOLDS_MENU_SOUNDS, GOLDS_FIRST_SOUND);
+            ours_speech();
+        }
+        if (bank != 0xFFFFFFFF && bank >= OURS_BANKS) {
+            const uint32_t character = bank - OURS_BANKS;
+            ours_sounds(character);
+            if (smokes(character)) bank_is_there(REPTILE);                               /* he vanishes */
+            bank = original_of(character);
+        }
         if (bank != 0xFFFFFFFF && bank >= GOLDS_BANKS) golds_sounds(bank - GOLDS_BANKS + GOLDS_FIRST_CHARACTER, 0);
-        if (bank >= BANK_COUNT) continue;
-        const struct sound *s = &GLOBAL(struct sound, BANKS + sizeof(struct sound) * IN_A_BANK * bank);
-        for (int i = 0; i < IN_A_BANK && s[i].number != -1; i++) sound_is_there(s[i].number, s[i].loud);
+        bank_is_there(bank);
     }
 }
 

@@ -92,9 +92,9 @@ Added on 28 December 2026. Each gets a switch of its own, and Classic stays as i
 - **The Skull**, an arena that is in the game's files but can't be chosen. Only its floor is missing.
 - **Arcade effects**: the seven that [OpenMKGold has brought back](https://github.com/CodaLilitari/OpenMKGold/blob/main/docs/arcade-effects.md), and [three more](arcade-effects.md) that Gold has and the PC version has lost.
 - **The better graphics of the Dreamcast game**, read from the player's own disc of *Mortal Kombat Gold* at run time. Nothing from the disc comes into the repository.
-- **Gold's characters and OpenMKGold's bonus roster** (Smoke and Cyber Sub-Zero), with their models and voices from the same disc.
+- **Gold's characters and OpenMKGold's bonus roster** (Smoke, Cyber Sub-Zero, human Smoke and Meat), with their models and voices from the same disc.
 
-They belong to the real game and not to the approximation. The Skull, the [arcade effects](arcade-effects.md), the [graphics](dreamcast-graphics.md) and [Gold's six characters](gold-fighters.md) are there (29 December). OpenMKGold's own additions are left.
+They belong to the real game and not to the approximation. All of them are there since 29 December: The Skull, the [arcade effects](arcade-effects.md), the [graphics](dreamcast-graphics.md), and [the characters and the bonus roster](gold-fighters.md).
 
 ## Status summary (16 December 2026)
 

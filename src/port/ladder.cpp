@@ -354,6 +354,9 @@ static void face_show(void) {                      /* AR0, or zero is set */
     R0 = first_human == 1 ? character_1 : character_2;
     AR0 = by_character(0x00540988u, R0);
     AR1 = *VIEW(uint32_t, AR0);
+#ifdef OMK4_APART
+    if (is_ours(R0) || is_meats_turn(first_human != 1)) AR1 = ours_portrait(R0, first_human != 1);
+#endif
     object_from_mesh();
     if (LEAVE) return;
     if (!(FLAGS & ZERO)) {

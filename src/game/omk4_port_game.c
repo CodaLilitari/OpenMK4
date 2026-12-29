@@ -8,6 +8,7 @@
 #include "omk4_ecm.h"
 #include "omk4_gold.h"
 #include "omk4_gold_film.h"
+#include "omk4_gold_ours.h"
 #include "port/engine.h"
 #include "port/extras.h"
 
@@ -16,7 +17,7 @@
 #include <string.h>
 
 enum { TICKS = 60, SOUND_FILES = 2200, VOICES = 32, MOST_CORNERS = 3000 * 6, MENU_CORNERS = 400 * 6, MOST_LINES = 24, LINE_LENGTH = 48 };
-enum { GOLD_FILES = 100, MOST_PIECES = 1400 };
+enum { GOLD_FILES = 140, MOST_PIECES = 1400 };
 enum { SCREEN_W = 640, SCREEN_H = 480 };
 enum { FILM_W = 320, FILM_H = 240 };
 _Static_assert(FILM_W == OMK4_ECM_VIDEO_WIDTH && FILM_H == OMK4_ECM_VIDEO_HEIGHT, "a film of the 1998 game");
@@ -72,7 +73,7 @@ struct Omk4PortGame {
     const char      *gold_why;                 /* a sentence, if there is none */
     bool             gold_for_fighters;        /* it was asked for because of them, and not of the graphics */
     GoldModel        gold[GOLD_FILES];
-    bool             gold_bank_tried[OMK4_GOLD_BANKS];
+    bool             gold_bank_tried[OMK4_GOLD_BANKS + 1]; /* the last one is that of omk4_gold_ours.h */
     Omk4ScreenPiece  piece[MOST_PIECES];
     uint32_t         pieces;
 };
@@ -174,7 +175,7 @@ static bool on_gold(void *user, uint32_t file)
     if (to->tried) return to->shown != NULL;
     to->tried = true;
     Omk4GoldModel m;
-    if (!omk4_gold_model_read(g->gold_disc, name, &m)) return false;
+    if (!omk4_gold_ours_read(g->gold_disc, name, &m)) return false;
     _Static_assert(sizeof(Omk4GoldCorner) == sizeof(Omk4ScreenCorner), "the disc's corners are the renderer's");
     to->shown = omk4_renderer_screen_model(g->parts.renderer, (const Omk4ScreenCorner *)m.corner, m.corners, m.index, m.indices);
     if (to->shown) {
@@ -201,9 +202,10 @@ static void gold_sound(void *user, uint32_t number, const Omk4PcmBuffer *sound)
 static void on_gold_bank(void *user, uint32_t bank)
 {
     Omk4PortGame *g = user;
-    if (!g->parts.audio || !g->gold_disc || bank >= OMK4_GOLD_BANKS || g->gold_bank_tried[bank]) return;
+    if (!g->parts.audio || !g->gold_disc || bank > OMK4_GOLD_BANKS || g->gold_bank_tried[bank]) return;
     g->gold_bank_tried[bank] = true;
-    (void)omk4_gold_bank_read(g->gold_disc, bank, gold_sound, g);
+    if (bank == OMK4_GOLD_BANKS) (void)omk4_gold_ours_speech(g->gold_disc, gold_sound, g);
+    else (void)omk4_gold_bank_read(g->gold_disc, bank, gold_sound, g);
 }
 /* The disc that the settings name is opened as soon as its graphics are wanted. */
 static void gold_open(Omk4PortGame *g)
@@ -392,7 +394,8 @@ static void gold_lines(Omk4PortGame *g)
 {
     const bool later = omk4_port_is_paused() && g->parts.cfg->play.gold_fighters != omk4_port_roster();
     const char *words = g->gold_disc ? later ? "GOLD'S FIGHTERS COME AND GO IN THE MAIN MENU, NOT IN A MATCH."
-                                             : "GRAPHICS AND FIGHTERS COME FROM YOUR DISC OF MORTAL KOMBAT GOLD."
+                                             : "GRAPHICS AND FIGHTERS COME FROM YOUR DISC OF MORTAL KOMBAT GOLD. "
+                                               "SMOKE, CYBER SUB-ZERO AND THE MEAT COSTUME ARE OUR OWN."
                         : g->gold_path[0] && g->gold_why ? g->gold_why
                         : "FOR THE LAST TWO CHOOSE YOUR OWN COPY OF MORTAL KOMBAT GOLD (US), A .CHD OR .GDI IMAGE.";
     enum { WIDEST = 34 };

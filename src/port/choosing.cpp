@@ -182,6 +182,7 @@ static void next_frame(uint32_t which, uint32_t kind, uint32_t place) {
     AR1 = AR0;
     R0 = place;
     put_at_place();
+    frame_fits(place);
     OBJECT(AR1)->position.z = F0 = 0.01_f;
 }
 static void no_first_frame(void) { object_free_kind(NEXT_FRAME_1); }
@@ -301,11 +302,11 @@ static int below(void) {
 static int to_the_left(void) {
     if (is_on_wing(R0)) {
         if (R0 < RIGHT_WING) return 0;
-        R0 = ROW * (R0 - RIGHT_WING + 1);
+        R0 = board_beside(R0);
         return 1;
     }
-    if (is_on_wing(LEFT_WING) && R0 < CHARACTERS && R0 % ROW == 1) {
-        R0 = LEFT_WING + R0 / ROW;
+    if (is_on_wing(LEFT_WING) && R0 <= RANDOM_ONE && R0 % ROW == 1) {
+        R0 = wing_beside(R0);
         return 1;
     }
     if (R0 <= RANDOM_ONE && R0 % ROW == 1) return 0;
@@ -315,11 +316,11 @@ static int to_the_left(void) {
 static int to_the_right(void) {
     if (is_on_wing(R0)) {
         if (R0 >= RIGHT_WING) return 0;
-        R0 = ROW * (R0 - LEFT_WING) + 1;
+        R0 = board_beside(R0);
         return 1;
     }
-    if (is_on_wing(RIGHT_WING) && R0 && R0 <= CHARACTERS && R0 % ROW == 0) {
-        R0 = RIGHT_WING + R0 / ROW - 1;
+    if (is_on_wing(RIGHT_WING) && R0 && ((R0 <= CHARACTERS && R0 % ROW == 0) || R0 == HIDDEN_ONE)) {
+        R0 = R0 == HIDDEN_ONE ? (uint32_t)WINGS_END - 1 : wing_beside(R0);
         return 1;
     }
     if (R0 == HIDDEN_ONE || (R0 && R0 <= CHARACTERS && R0 % ROW == 0)) return 0;
@@ -348,6 +349,7 @@ static void frame_goes(int (*next)(void)) {
             if (FLAGS & CARRY) continue;
             *EDIT(uint32_t, AR0) = R0;
             R1 = IR0;
+            meat_stays_here(IR0);
             frames_show();
             if (LEAVE) return;
             R0 = his->step_sound;
@@ -669,7 +671,7 @@ PORT(004a0db0) {                                   /* for player AR4 */
             const uint32_t wing = R0 < CHARACTERS ? 0 : LEFT_WING + R0 - CHARACTERS;
             if (places_on_wings()) SELF->local[3] = wing;
             if (!wing) R0++;
-            else R0 = wing < RIGHT_WING ? ROW * (wing - LEFT_WING) + 1 : ROW * (wing - RIGHT_WING + 1);        /* on the way there */
+            else R0 = board_beside(wing);          /* on the way there */
             is_closed();
             if (LEAVE) return;
             if (FLAGS & CARRY) continue;

@@ -71,6 +71,9 @@ static void head_goes(void) {
 PORT(00445ec0) { head_goes(); }
 static void mask_made(void) {
     AR1 = REF(0x0050F3C4u);
+#ifdef OMK4_APART
+    if (who_is(AR5) == SMOKE) AR1 = ours_helmet(AR5 != fighter_1);
+#endif
     parts_from_model();
     if (!(FLAGS & ZERO)) SELF->local[NEW_HEAD] = AR0;
 }
@@ -144,11 +147,17 @@ PORT(00443980) {
     if (LEAVE) return;
     own_head_noted();
     head_goes();
-    mask_made();
-    if (!(FLAGS & ZERO)) {
-        mask_plain();
-        mask_in_hand();
-        skull_made();
+#ifdef OMK4_APART
+    if (who_is(AR5) == HUMAN_SMOKE) skull_made();         /* what is on his face can't come off alone */
+    else
+#endif
+    {
+        mask_made();
+        if (!(FLAGS & ZERO)) {
+            mask_plain();
+            mask_in_hand();
+            skull_made();
+        }
     }
     if (FLAGS & ZERO) {
         ends();
@@ -1060,6 +1069,9 @@ static void spine_on(void) {                       /* a head of his own costume,
     AR6 = AR5;
     own_costume();
     AR1 = FLAGS & ZERO ? REF(0x005175ACu) : REF(0x00517A60u);
+#ifdef OMK4_APART
+    if (who_is(AR5) == CYBER_SUB_ZERO) AR1 = ours_spine();           /* the other ones are in Sub-Zero's file, which isn't here */
+#endif
     AR6 = stack_pop();
     parts_from_model();
     if (FLAGS & ZERO) return;

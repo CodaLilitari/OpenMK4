@@ -376,7 +376,7 @@ void winner_is_said(void) {
         F0 = winners_health = AR2 == fighter_1 ? health_1 : health_2;
         R1 = 2 * (AR2 == fighter_1 ? character_1 : character_2);
         AR5 = R1 + WHO_WINS;
-        if (from_gold(R1 / 2)) AR5 = by_character(0x004E0F08u, R1 / 2) + R1 / 2;
+        if (from_gold(R1 / 2) || is_ours(R1 / 2)) AR5 = by_character(0x004E0F08u, R1 / 2) + R1 / 2;
         AR1 = *VIEW(ref, AR5++);
         if (AR1 != 0xFFFFFFFFu) {
             if (!in_middle(-91.0_f)) return;

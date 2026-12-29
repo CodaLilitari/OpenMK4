@@ -133,11 +133,17 @@ PORT(00492cc0) { waves(WAVES_RIGHT, 200.0_f, MIRRORED); }
  * Noob Saibot as Reiko. */
 #define PORTRAITS REF(0x00541008u)                 /* two for each: a model and its picture */
 static uint32_t portrait_of(uint32_t character) {
-    if (from_gold(character)) return character;
+    if (from_gold(character) || is_ours(character)) return character;
     return character == GORO ? 6 : character == KITANA ? 2 : character == NOOB_SAIBOT ? 7 : character;
 }
+enum : uint32_t { FIRST_ONES = 0x07E20000 };
 static void portrait_read(uint32_t character, uint32_t first, uint32_t second) {
 #ifdef OMK4_APART
+    if (is_ours(character) || is_meats_turn(first != FIRST_ONES)) {
+        AR0 = REF(VIEW(uint32_t, *VIEW(ref, ours_picture(character, first != FIRST_ONES)))[1]);
+        model_read();
+        return;
+    }
     if (from_gold(character)) {
         AR0 = *VIEW(ref, golds_ref(GOLDS_PORTRAITS) + character);
         model_read();
@@ -160,7 +166,10 @@ static void scene_ready(void) {
     AR0 = REF(0x005090BCu);
     model_read();
     if (LEAVE) return;
-    portrait_read(character_1, 0x07E20000, 0x07E00000);
+#ifdef OMK4_APART
+    if (is_ours(character_1) || is_ours(character_2)) costumes_differ();                /* now, because their pictures show it */
+#endif
+    portrait_read(character_1, FIRST_ONES, 0x07E00000);
     if (LEAVE) return;
     portrait_read(character_2, 0x07F10000, 0x07E10000);
     if (LEAVE) return;

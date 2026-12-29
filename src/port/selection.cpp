@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
 #include "choosing.h"
+#include "roster.h"
 
 enum { SELECTION = 0x0049DE90u, COUNTDOWN = 0x0049E480u, TILE_TURNS = 0x004A0AF0u, KEYS_REPEAT = 0x00427770u, LADDER = 0x00461C90u, TITLE = 0x004200B0u };
 enum { TIMER = 593, REPEATS = 610, GAME = 0x1000 };            /* ids of processes */
@@ -38,6 +39,7 @@ static void board_opens(void) {
         }
     }
     game_phase = 3;
+    for (uint32_t side = 0; side < 2; side++) meat_stays_here(side);
     GLOBAL(uint32_t, sides[0].not_yet) = GLOBAL(uint32_t, sides[1].not_yet) = 0;
     GLOBAL(uint32_t, 0x00533DC4u) = R0 = 0;
     play_sound(GLOBAL(int16_t, 0x004E0868u));
@@ -138,6 +140,7 @@ static int frame_shown(uint32_t side) {
     list_append(world_objects, AR0);
     R0 = side ? place_2 : place_1;
     put_at_place();
+    frame_fits(side ? place_2 : place_1);
     process_start_once(0x0049EE20u, BLINKS + side);
     return 1;
 }
@@ -242,7 +245,7 @@ PORT(0049fb60) { player_chooses(0); }
 PORT(0049fd40) { player_chooses(1); }
 
 /* Character R3 it is, or somebody hidden: with two buttons held, Shinnok's portrait is Goro's, for one of the two, and
- * Reiko's is Noob Saibot's. */
+ * Reiko's is Noob Saibot's. Smoke's is that of the man he was (ours.cpp). */
 void choice_counts(uint32_t side) {
     uint32_t &who = side ? character_2 : character_1;
     who = R3;
@@ -253,6 +256,7 @@ void choice_counts(uint32_t side) {
             who = GORO;
         }
         if (reiko_has_won && noob_is_known && who == REIKO) who = NOOB_SAIBOT;
+        if (is_ours(who) && who == SMOKE) who = HUMAN_SMOKE;
     }
     choice_settles(side);
 }
@@ -277,13 +281,14 @@ PORT(004a0af0) {
         AR6 = AR0;
         R0 = is_on_wing(R3) ? wing_tile(R3) : R3;
         motion_with(R0);
-        MOTION(AR1)->flags = 2;
+        MOTION(AR1)->flags = is_on_wing(R3) ? SIZED | TURNS : TURNS;
         AR6 = AR1;
         MOTION(AR6)->spin.y = F0 = speed;
         process_sleep(32, TILE_TURNS, 1);
         return;
     case 1:
         MOTION(AR6)->spin.y = F0 = 0.0_f;
+        costume_shows(SELF->id != TURNS_TILE, !(SELF->id != TURNS_TILE ? is_second_2 : is_second_1));
         process_sleep(20, TILE_TURNS, 2);
         return;
     case 2:
@@ -292,14 +297,15 @@ PORT(004a0af0) {
         return;
     }
     MOTION(AR6)->spin.y = 0.0_f;
-    MOTION(AR6)->flags = 0;
+    MOTION(AR6)->flags = is_on_wing(R5) ? SIZED : 0;
     R0 = SELF->id;
     uint32_t side = R0 != TURNS_TILE;
     uint32_t &costume = side ? costume_2 : costume_1;
-    if (!(side ? is_second_2 : is_second_1)) costume = (costume + 1) & 3;
+    if (!(side ? is_second_2 : is_second_1) && !costume_turns(side, R5)) costume = (costume + 1) & 3;
+    costume_shows(side, false);
     uint32_t r2 = R2;
     static const uint16_t sounds[] = {3285, 3255, 3270, 3290};
-    if (costume < 4) R2 = sounds[costume];
+    if (costume < 4) R2 = sounds[is_meats_turn(side) ? 3 : costume];
     play_numbered();
     R2 = r2;
     process_end();

@@ -261,7 +261,7 @@ void film_of_end(void) {
     struct process *self = SELF;
     switch (step_now()) {
     case 0:
-        if ((R4 != GORO && R4 != NOOB_SAIBOT) || from_gold(R4)) {
+        if ((R4 != GORO && R4 != NOOB_SAIBOT && !is_ours(R4)) || from_gold(R4)) {
             all_light = 256;
             process_push(R4);
             patience_over();

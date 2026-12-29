@@ -86,8 +86,8 @@ PORT(00421c10) { nobody_is_meat(); }
 /* The words about how the character R0 looks, eight for each. One who has none looks like the next, the last like the first. */
 void looks_of(void) {
 #ifdef OMK4_APART
-    if (from_gold(R0)) {
-        AR0 = golds_ref(GOLDS_LOOKS) + 8 * R0;
+    if (from_gold(R0) || is_ours(R0)) {
+        AR0 = is_ours(R0) ? ours_looks(R0) : golds_ref(GOLDS_LOOKS) + 8 * R0;
         return;
     }
 #endif
@@ -273,7 +273,9 @@ PORT(004223d0) {
 void own_costume(void) {
     R0 = AR6 == fighter_1 ? look_1 : look_2;
 #ifdef OMK4_APART
-    if (from_gold(AR6 == fighter_1 ? character_1 : character_2)) R0 = costume_now(AR6 != fighter_1);
+    const uint32_t who = AR6 == fighter_1 ? character_1 : character_2;
+    if (from_gold(who)) R0 = costume_now(AR6 != fighter_1);
+    if (is_ours(who)) R0 = AR6 != fighter_1;       /* each player's has his own model (ours.cpp) */
 #endif
     set_flag(ZERO, !R0);
 }

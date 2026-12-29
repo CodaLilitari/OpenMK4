@@ -22,7 +22,7 @@ static_assert(sizeof(struct looks) == 32, "looks are eight words");
 
 /* The textures come in several colours. */
 static uint32_t colours_of(uint32_t character, uint32_t costume) {
-    if (from_gold(character)) return 0;
+    if (from_gold(character) || is_ours(character)) return 0;
     return (uint32_t)GLOBAL(int8_t, 0x004D3718u + 4 * character + costume);
 }
 static uint32_t colours_for(uint32_t place) {      /* 0 and 1 are the fighters, 2 and 3 their partners */
@@ -38,6 +38,7 @@ static uint32_t colours_for(uint32_t place) {      /* 0 and 1 are the fighters, 
 static unsigned model_for([[maybe_unused]] uint32_t character, [[maybe_unused]] uint32_t place, unsigned second) {
 #ifdef OMK4_APART
     if (from_gold(character)) return costume_now(place);
+    if (is_ours(character)) return place & 1;
 #endif
     return second;
 }
@@ -45,19 +46,31 @@ static void textures_read(unsigned model) {        /* of AR0, for place R1 */
     AR0 = REF(VIEW(uint32_t, LOOKS->models[model])[1]);
     port_call_with(0x004BC810u, colours_for(R1));
 }
-static int same_character(void) {
-    if (character_1 == character_2) return 1;
-    if (in_pairs != 1) return 0;
-    return alternate_1 == alternate_2 || character_1 == alternate_2 || alternate_1 == character_2;
+/* What is to be another in the second player's number, so that these two don't look the same. Only Smoke has four costumes (ours.cpp). */
+static uint32_t too_alike(uint32_t one, uint32_t other) {
+    const uint32_t different = costume_1 ^ costume_2;
+    if (one != other) return 0;
+    if (is_ours(one) && one == SMOKE) return different ? 0 : 2;
+    return different & 1 ? 0 : 1;
 }
+static uint32_t too_alike(void) {
+    uint32_t bits = too_alike(character_1, character_2);
+    if (in_pairs == 1) bits |= too_alike(alternate_1, alternate_2) | too_alike(character_1, alternate_2) | too_alike(alternate_1, character_2);
+    return bits & 1 ? 1 : bits;
+}
+
+void costumes_differ(void) { if (costume_1 < 4 && costume_2 < 4) costume_2 ^= too_alike(); }
 
 /* Character R0 is read for place R1. If both play the same one, the second player gets another costume. */
 void body_read(void) {
     if (!body_loads) return;
     look_1 = look_3 = 0;      /* the models of the first and his partner, */
     look_2 = look_4 = 1;      /* and of the second and his */
-    if (same_character() && costume_1 < 4 && costume_2 < 4 && !((costume_1 ^ costume_2) & 1)) costume_2 ^= 1;
+    costumes_differ();
     ref ar0 = AR0;
+#ifdef OMK4_APART
+    if (is_ours(R0)) ours_dressed(R0, R1);
+#endif
     looks_of();
     if (R1 < 4) MODELS_OF[R1] = AR0;
     textures_read(model_for(R0, R1, R1 & 1));
@@ -325,6 +338,9 @@ enum { COLD_RISES = 0x00426D90u, COLD_WISP_DRAW = 0x00427220u };
 /* A wisp where the point AR5 is, a bit nearer to the camera. It goes the way he goes. */
 static void cold_wisp(void) {
     ref ar4 = AR4, ar6 = AR6;
+#ifdef OMK4_APART
+    if (smokes(who_is(AR6)) && OBJECT(AR6)->flags & HIDDEN) return;                      /* it would betray him */
+#endif
     AR4 = AR6;
     if (object_from_script(REF(0x004E0700u))) {
         struct object *wisp = OBJECT(AR6);
@@ -336,6 +352,9 @@ static void cold_wisp(void) {
         m->shade = 255;
         m->with = 25;                              /* the pictures until it fades */
         m->draw = COLD_WISP_DRAW;
+#ifdef OMK4_APART
+        if (smokes(who_is(AR4))) wisp_of_smoke();
+#endif
         const struct vector *from = VIEW(struct vector, AR5);
         wisp->position = vector{from->x, from->y - 0.15_f, from->z};
         AR6 = the_camera;
@@ -397,7 +416,7 @@ PORT(00426d90) {
     }
     process_call(until_he_fights, COLD_RISES, 1);
 }
-static void cold_rises(void) {
+void cold_rises(void) {
     ref ar4 = AR4;
     AR4 = COLD_PARTS;
     process_start(COLD_RISES, 572);
@@ -416,6 +435,9 @@ PORT(00491f00) {
     const uint32_t character = R0;
     R0 = 4 * R0;
     AR2 = by_character(0x004EF300u, character) - character + R0;
+#ifdef OMK4_APART
+    if (is_ours(character) || is_meats_turn(!R1)) AR2 = ours_picture(character, !R1);
+#endif
     AR1 = *VIEW(ref, AR2++);
     object_from_model();
     if (LEAVE || FLAGS & ZERO) return;

@@ -243,7 +243,8 @@ PORT(0040fa90) {
         towards_place();
         F4 = OBJECT(AR4)->position.x + F4;
         F5 = OBJECT(AR4)->position.z + F5;
-        if (!object_from_script(REF(0x004D3ED0u))) goto over;
+        const bool smoke = smokes(who_is(AR4));
+        if (!object_from_script(smoke ? cloud_of_smoke() : REF(0x004D3ED0u))) goto over;
         struct object *it = OBJECT(AR6);
         it->position = vector{F4, -0.3_f, F5};
         it->kind = 70;
@@ -251,18 +252,20 @@ PORT(0040fa90) {
         AR1 = PART(AR0)->motion;
         struct motion *m = MOTION(AR1);
         m->flags |= SIZED;
-        m->size = 0.1_f;
+        if (smoke) m->flags |= SMOKY;
+        m->size = smoke ? 1.0_f : 0.1_f;
         m->shade = 255;
         m->draw = 0x0040FDE0u;
         show_picture();
-        if (!object_from_script(REF(0x004D4610u))) goto over;
+        if (!object_from_script(smoke ? cloud_of_smoke() : REF(0x004D4610u))) goto over;
         it = OBJECT(AR6);
         it->kind = 70;
         R0 = 192;
         object_plain();
         it->position = vector{F4, 1.5_f, F5};
         it->velocity.y = -0.068_f;
-        sized(1.4_f);
+        sized(smoke ? 4.2_f : 1.4_f);
+        if (smoke) MOTION(AR1)->flags |= SMOKY;
         AR5 = 13;
     }
     show_picture();
@@ -1683,6 +1686,10 @@ void mask_off(void) {
     AR2 = AR0;
     own_costume();
     AR1 = FLAGS & ZERO ? REF(0x0050F3C4u) : REF(0x0050F3E0u);
+#ifdef OMK4_APART
+    if (who_is(AR6) == HUMAN_SMOKE) return;                /* what is on his face can't come off alone */
+    if (who_is(AR6) == SMOKE) AR1 = ours_helmet(AR6 != fighter_1);
+#endif
     parts_from_model();
     if (FLAGS & ZERO) return;
     struct part *mask = PART(AR0);

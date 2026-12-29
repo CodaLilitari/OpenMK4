@@ -92,22 +92,26 @@ static constexpr const char *roster_names[] = {
     /* names, portraits for the ladder and for choosing, and what is between them before a match */
     "MK4FONTN", "LADDER_G", "SELECT_G", "VS_KI_GE", "VS_BA_GE", "VS_MI_GE", "VS_CY_GE", "VS_KL_GE", "VS_SE_GE",
     /* faces for the theatre, and pages with the moves of five of them */
-    "THEATRE_", "KI_M_GEO", "BA_M_GEO", "MI_M_GEO", "CY_M_GEO", "KL_M_GEO"};
+    "THEATRE_", "KI_M_GEO", "BA_M_GEO", "MI_M_GEO", "CY_M_GEO", "KL_M_GEO",
+    /* and what is on no disc (ours.cpp, omk4_gold_ours.h): bodies and pictures in other colours, portraits, and names */
+    "SE_GEO:CHARCOAL", "SE_GEO:PURPLE", "SE_GEO:SILVER", "SE_GEO:VIOLET", "SE_GEO:BLUE", "SE_A_GEO:BLUE", "SZ_GEO:GRAY", "SZ_G_GEO:GRAY",
+    "VS_CY_GE:CHARCOAL", "VS_CY_GE:PURPLE", "VS_CY_GE:SILVER", "VS_CY_GE:VIOLET", "VS_SE_GE:BLUE", "VS_SE_GE:ICE", "VS_SZ_GE:GRAY", "VS_SZ_GE:GRAYER",
+    "OURS_FOR", "OURS_BOM", "OURS_NAM", "OURS_MEA", "OURS_LAD"};
 enum { TWINS = sizeof twins / sizeof *twins, FIRST_OF_ROSTER = FIRST_TWIN + TWINS, FILES = FIRST_OF_ROSTER + sizeof roster_names / sizeof *roster_names };
 
 /* On the ladder a portrait lies on stone. The PC version puts it there by the order in which it draws. On the Dreamcast it is a little nearer,
  * but not enough for corners that are as coarse as the PC version's. */
 enum { PORTRAITS = 16 };
 static_assert(roster_names[PORTRAITS][0] == 'L' && roster_names[PORTRAITS][7] == 'G');
-float gold_nearer(uint32_t file) { return file == (uint32_t)FIRST_OF_ROSTER + PORTRAITS ? 4 : 0; }
+float gold_nearer(uint32_t file) { return file == (uint32_t)FIRST_OF_ROSTER + PORTRAITS || file == (uint32_t)FILES - 1 ? 4 : 0; }
 
 const char *omk4_port_gold_file(uint32_t file) {
     return file < FIRST_TWIN ? own_names[file] : file < FIRST_OF_ROSTER ? twins[file - FIRST_TWIN].name : file < FILES ? roster_names[file - FIRST_OF_ROSTER] : nullptr;
 }
-static bool same_name(const char *a, const char *b) {                                    /* up to where b ends, and there a has a point */
+static bool same_name(const char *a, const char *b) {                                    /* up to where b ends, and there a may have a point */
     size_t n = 0;
     while (b[n] && (a[n] & ~('a' - 'A')) == (b[n] & ~('a' - 'A'))) n++;
-    return !b[n] && a[n] == '.';
+    return !b[n] && (!a[n] || a[n] == '.');
 }
 uint32_t gold_file_named(const char *name) {
     uint32_t file = 0;

@@ -23,13 +23,14 @@ static_assert(golds(GOLDS_TO) == 0x00400000);
 /* A little more room below that. drawing.cpp: what stands for the head of a mesh that only Gold has. buttons.cpp: a list. fighters.cpp: when
  * something happened last. */
 enum : uint32_t { GOLDS_MESH = 0x0016F000, GOLDS_BUTTONS = 0x0016F020, GOLDS_TIMES = 0x0016F040 };
-static inline bool is_golds(uint32_t address) { return address - GOLDS_PLACE < GOLDS_TO - GOLDS_FROM; }
+/* Those whom no disc has (below) are in the same format. */
+enum : uint32_t { OURS_PLACE = 0x00160000, OURS_END = GOLDS_MESH };
+static inline bool is_golds(uint32_t address) { return address - OURS_PLACE < golds(GOLDS_TO) - OURS_PLACE; }
 
 /* A routine that only Gold has is called by the address it has there, without the highest byte. None of MK4.EXE's is as low. */
 enum : uint32_t { GOLDS_CODE = 0x0005D000, GOLDS_CODE_END = 0x00170000 };
 
-extern bool roster_there;                          /* Gold's data have been read, */
-extern bool roster_on;                             /* and the player wants the six */
+/* roster_there: Gold's data have been read. roster_on: and the player wants the six. */
 void roster_take(void);                            /* extras.roster counts from now on */
 
 /* Is this one of the six? The PC version has a Kitana, too. She moves like Sonya, and nobody can choose her. */
@@ -37,8 +38,8 @@ static inline bool from_gold(uint32_t character) {
     return roster_there && ((character > NOOB_SAIBOT && character <= SEKTOR) || (character == KITANA && roster_on));
 }
 
-enum { GOLDS_FIGHTERS = 6 };
-extern const uint8_t golds_fighters[GOLDS_FIGHTERS];                                     /* in the order of their numbers */
+enum { GOLDS_FIGHTERS = 6, MORE_FIGHTERS = GOLDS_FIGHTERS + 3 };
+extern const uint8_t more_fighters[MORE_FIGHTERS];                                       /* in the order of their numbers, and then ours (below) */
 
 /* A row of a table that has one for each character, and of others that are longer in Gold. What the PC version does not have is Gold's. */
 ref by_character(uint32_t table, uint32_t character);
@@ -62,7 +63,7 @@ void golds_films_keep(uint8_t to[GOLDS_FIGHTERS]), golds_films_recall(const uint
 enum : uint32_t { GOLDS_PAGES = 0x8C3366C8 };
 
 /* Their names as text (options.cpp), and room for other words (pause.cpp). */
-enum : uint32_t { GOLDS_NAMES = 0x0016F100, LONGEST_NAME = 12, GOLDS_WORDS = 0x0016F200 };
+enum : uint32_t { GOLDS_NAMES = 0x0016F100, LONGEST_NAME = 16, GOLDS_WORDS = 0x0016F200 };
 
 /* What a blow does to the opponent has a number (blows.cpp), and Gold has 14 more. */
 enum { REACTIONS_HERE = 216, FIRST_NEW_REACTION = 193 };
@@ -70,16 +71,55 @@ enum : uint32_t { GOLDS_REACTIONS = 0x8C32AF18 };
 constexpr uint32_t reaction(uint32_t in_gold) { return in_gold < FIRST_NEW_REACTION ? in_gold : REACTIONS_HERE + in_gold - FIRST_NEW_REACTION; }
 constexpr uint32_t reaction_in_gold(uint32_t number) { return FIRST_NEW_REACTION + number - REACTIONS_HERE; }
 
-/* For chance: one of the first characters, so many, or of these six. It is in R0. */
+/* For chance: one of the first characters, so many, or of all these. It is in R0. */
 uint32_t any_fighter(uint32_t among);
 
 /* Which of the two costumes. The PC version's fighters have a model for each player, and different colours. These have a model for each
  * costume, and two who are the same never wear the same one. */
 uint32_t costume_now(uint32_t place);
 
+/* ---- three who are on no disc ---------------------------------------------------------------------------------------------- */
+
+/* Smoke, Cyber Sub-Zero and human Smoke are Coda's, from OpenMKGold (ours.cpp). They have Sektor's body or Sub-Zero's in other colours, and
+ * they move as Scorpion or Sub-Zero, but for a few moves. So where a table has nothing of their own, by_character() leads to the row of
+ * the one they come from. */
+void ours_made(void);                              /* when Gold's data are there */
+ref ours_row(uint32_t table, uint32_t character, uint32_t words);                        /* 0: there is none */
+ref ours_looks(uint32_t character);
+void ours_dressed(uint32_t character, uint32_t place);                                   /* he will wear what this player has chosen, */
+ref ours_portrait(uint32_t character, uint32_t side), ours_picture(uint32_t character, uint32_t side);           /* and so do his pictures */
+
+/* On the board of portraits a costume more comes after everybody's own: Meat, whom the 1998 game has for somebody who has won very often. It
+ * is no number of the game's, but a note for each player. */
+enum : uint32_t { MEAT_COSTUME = 4, OURS_TURNS = GOLDS_TIMES + 16, OURS_MEATS = OURS_TURNS + 8 };
+#define wants_meat(side) GLOBAL(uint32_t, OURS_MEATS + 4 * (side))
+static inline bool is_meats_turn(uint32_t side) { return roster_on && wants_meat(side); }
+void meat_comes(void);                             /* when a match begins */
+/* Our own portraits: which one that is, and the whole of it or a half. */
+enum part_of_face { WHOLE, LEFT_HALF, RIGHT_HALF };
+enum : uint32_t { MEATS_FACE = 8, OUR_FACES };
+uint32_t ours_face_of(uint32_t character, uint32_t costume);
+ref ours_face(uint32_t face, enum part_of_face part);
+/* Pictures that have other colours for them: a flag of the picture's motion says which (drawing.cpp). */
+enum : uint32_t { ITS_TINT = 0xFu << 16, SMOKY = 1u << 16, FROSTY = 2u << 16 };
+/* What only they do. */
+void wisp_of_smoke(void);                          /* the wisp whose motion is AR1 */
+ref cloud_of_smoke(void), flash_of_ice(void);      /* scripts */
+enum : uint32_t { FREEZES = 64 };                  /* a blow from afar: Cyber Sub-Zero's bomb */
+ref freezing_blow(void);
+void harpoon_begins(void);                         /* the spear AR0 is cyborg Smoke's */
+extern struct rope { uint32_t mesh; float longer; } rope_now;                            /* behind the piece that is drawn now. 0: there is none */
+ref freeze_bomb(void);
+ref ours_helmet(uint32_t side);                    /* what Smoke has in his hand where Scorpion has his mask */
+ref ours_spine(void);                              /* what hangs from the head that Cyber Sub-Zero has torn off */
+/* Four sounds that the engine makes (omk4_gold_ours.h): the names, and who has won. They are one more bank. */
+enum : uint32_t { SAYS_SMOKE = 10500, SMOKE_WINS = 10505, SAYS_CYBER = 10510, CYBER_WINS = 10515, OURS_SPEECH = 25 };
+uint32_t gold_tree(uint32_t address);              /* roster.cpp: a model in Gold's program is wanted here, too. It has so many bytes */
+uint32_t own_script(uint32_t script);              /* for the fighter whose process this is: his own one instead of that of the PC version */
+
 /* Their sounds. The two games have the same numbers for those that both have. A call of banks_read() has GOLDS_BANKS and the character. */
-enum : uint32_t { GOLDS_BANKS = 100, GOLDS_FIRST_SOUND = 7100 };
-static inline uint32_t bank_of(uint32_t character) { return from_gold(character) ? GOLDS_BANKS + character : character; }
+enum : uint32_t { GOLDS_BANKS = 100, GOLDS_FIRST_SOUND = 7100, OURS_BANKS = 200 };
+static inline uint32_t bank_of(uint32_t character) { return is_ours(character) ? OURS_BANKS + character : from_gold(character) ? GOLDS_BANKS + character : character; }
 struct golds_sound { uint32_t number, loud; };
 enum { GOLDS_MENU_SOUNDS = 1, GOLDS_FIRST_CHARACTER = 2 };                                /* of the banks on the disc */
 bool golds_sound_in(uint32_t bank, uint32_t which, struct golds_sound *found);            /* false: there are no more */
@@ -98,12 +138,19 @@ void into_right_hand(void), lets_copies_go(void), bare_head(void), hat_again(voi
 void other_light(void);                            /* effects_moves.cpp */
 void tears(void);                                  /* own_moves.cpp */
 void pieces_burn(void);                            /* effects.cpp */
+void bursts_into_ice(void);                        /* effects.cpp */
 void screen_gets_light(void);                      /* credits.cpp */
 void finish_him_again(void);                       /* fatalities.cpp */
 #else
 static inline bool from_gold(uint32_t) { return false; }
+static inline bool is_golds(uint32_t) { return false; }
 static inline ref by_character(uint32_t table, uint32_t character) { return REF(table) + character; }
 static inline uint32_t golds_name(uint32_t) { return 0; }
+static inline bool is_meats_turn(uint32_t) { return false; }
+static inline uint32_t own_script(uint32_t script) { return script; }
+enum : uint32_t { SMOKY };
+static inline ref cloud_of_smoke(void) { return 0; }
+static inline void meat_comes(void) {}
 static inline ref in_table(uint32_t table, uint32_t row) { return REF(table) + row; }
 static inline uint32_t bank_of(uint32_t character) { return character; }
 static inline uint32_t any_fighter(uint32_t among) { return random_below(R0 = among); }

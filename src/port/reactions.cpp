@@ -44,7 +44,7 @@ static void edge_pushes_back(void) {
     if (R1 & 16) return;
     AR0 = SELF->opponent_process;
     R0 = VIEW(struct process, AR0)->character;
-    if (R0 == REPTILE) {
+    if (R0 == REPTILE || smokes(R0)) {
         AR0 = SELF->opponent;
         R0 = OBJECT(AR0)->flags;
         if (R0 & HIDDEN) {                         /* and stays unseen */

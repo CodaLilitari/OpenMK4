@@ -58,7 +58,12 @@ Research that guides this project:
   code (Red and Coda), the moves of Gold's fighters included. The reader of
   disc images in src/core/omk4_gold.c comes from its toolkit
   (katana-recomp/runtime/src/kr_disc.c), and the decoders for Gold's films in
-  src/core/omk4_gold_film.c are Coda's (engine/movie.c).
+  src/core/omk4_gold_film.c are Coda's (engine/movie.c). Smoke, Cyber Sub-Zero,
+  human Smoke and the Meat costume are Coda's as well. src/port/ours.cpp and
+  src/core/omk4_gold_ours.c take their colours, portraits, names, buttons,
+  harpoon, ice bomb and spoken names from native/mkg_roster.c, mkg_cyber.h,
+  mkg_hud_labels.h, mkg_meat_art.h, mkg_robot_speech.h, mkg_fork.h,
+  mkg_harpoon.h and mkg_freeze_bomb.h there.
 
 Third-party code in this repository, with its licences beside it:
 

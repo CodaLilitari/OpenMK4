@@ -357,7 +357,8 @@ PORT(0045bb60) {
     if (!step) R5 = number();
     both_play(frame_play);
     if (LEAVE) return;
-    const bool there = (int32_t)R0 >= (int32_t)R5 || (from_gold(SELF->character) && (int32_t)R1 >= (int32_t)R5);          /* in Gold, either's */
+    const bool in_gold = from_gold(SELF->character) || (is_ours(SELF->character) && is_golds(ADDRESS(SELF->script)));
+    const bool there = (int32_t)R0 >= (int32_t)R5 || (in_gold && (int32_t)R1 >= (int32_t)R5);            /* there, either's */
     process_sleep(1, 0x0045BB60u, there ? 2 : 1);
 }
 PORT(0045bc10) {                            /* backwards, and only his own counts */

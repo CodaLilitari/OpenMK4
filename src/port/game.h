@@ -413,20 +413,27 @@ static inline void parts_find_places(void) { port_call(0x004B8380u); }
 enum : uint32_t {                                  /* characters, as in the list of names at 004F11D8 */
     SCORPION, RAIDEN, SONYA, LIU_KANG, SUB_ZERO, FUJIN, SHINNOK, REIKO, QUAN_CHI, TANYA, REPTILE, KAI,
     JAREK, JAX, CAGE, GORO, KITANA, NOOB_SAIBOT,
-    BARAKA, MILEENA, CYRAX, KUNG_LAO, SEKTOR, BELOKK, GOLDS_CHARACTERS        /* these are Mortal Kombat Gold's (roster.h) */
+    BARAKA, MILEENA, CYRAX, KUNG_LAO, SEKTOR, BELOKK, GOLDS_CHARACTERS,       /* these are Mortal Kombat Gold's (roster.h) */
+    SMOKE = GOLDS_CHARACTERS, CYBER_SUB_ZERO, HUMAN_SMOKE, ALL_CHARACTERS     /* and these are OpenMKGold's (ours.cpp) */
 };
 /* Weapons are objects of the kinds from 96 on (weapons.cpp). One of these has a motor: Sonya's. The other is nobody's, and
  * lies about (guess: the rocks that some arenas have). */
 enum { WITH_MOTOR = 98, A_ROCK = 108 };
 /* Two are hidden, and have the animations and sounds of others. */
 #ifdef OMK4_APART
-extern bool roster_on;                             /* but with Mortal Kombat Gold's fighters Kitana has her own (roster.h) */
+extern bool roster_there, roster_on;               /* but with Mortal Kombat Gold's fighters Kitana has her own (roster.h) */
+static inline bool is_ours(uint32_t character) { return roster_there && character - SMOKE < ALL_CHARACTERS - SMOKE; }
 #else
 enum { roster_on = 0 };
+static inline bool is_ours(uint32_t) { return false; }
 #endif
+/* Smoke fights as Scorpion does, and Cyber Sub-Zero like the one that he was. */
+static inline uint32_t original_of(uint32_t character) { return !is_ours(character) ? character : character == CYBER_SUB_ZERO ? SUB_ZERO : SCORPION; }
 static inline uint32_t as_another(uint32_t character, uint32_t kitana, uint32_t noob_saibot) {
-    return character == KITANA && !roster_on ? kitana : character == NOOB_SAIBOT ? noob_saibot : character;
+    return character == KITANA && !roster_on ? kitana : character == NOOB_SAIBOT ? noob_saibot : original_of(character);
 }
+static inline uint32_t who_is(ref fighter) { return fighter == fighter_1 ? character_1 : fighter == fighter_2 ? character_2 : (uint32_t)ALL_CHARACTERS; }
+static inline bool smokes(uint32_t character) { return is_ours(character) && character != CYBER_SUB_ZERO; }
 static inline uint32_t moves_like(uint32_t character) { return as_another(character, SONYA, REIKO); }
 static inline uint32_t throws_like(uint32_t character) { return as_another(character, SONYA, SUB_ZERO); }
 static inline int is_woman(uint32_t character) {
@@ -880,6 +887,7 @@ void sprays(void);
 void mask_off(void);                               /* Scorpion's */
 void mask_on(void);
 void breathes_fire(void);
+void cold_rises(void);                             /* from AR6, as long as he fights (looks.cpp) */
 void light_rises(void);                          /* it grows and rises between AR6 and the camera */
 void mouth_closed(void);
 void smoke_rises(void);                            /* from AR6 */
@@ -931,6 +939,7 @@ void winner_is_said(void);                    /* messages.cpp. For process_call:
 
 void body_make(void);                         /* AR6 for place R1: character R0 in costume R2; zero is set if there is no room */
 void body_read(void);                         /* the model of character R0 for place R1 is read */
+void costumes_differ(void);                    /* the second player gets another one if both would look the same */
 void textures_read(void);
 
 /* ---- text (texts.cpp) ------------------------------------------------------------------------------------ */

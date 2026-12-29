@@ -1245,9 +1245,9 @@ PORT(00499fe0) { bolt_at_angle(1.0_f, -0.2_f); }
 enum { TIP_OF_ROPE = 0, SPEED_X = 1, SPEED_Z = 2, ROPE_1 = 4, ROPE_2 = 5, ROPE_3 = 6 };       /* of the spare words */
 #define ROPE_PIECE REF(0x005093FCu)
 #define SHORT_PIECE REF(0x00509434u)
-PORT(0049a680) { throws_as(768, 0x004F0430u); }
+PORT(0049a680) { throws_as(768, own_script(0x004F0430u)); }
 #define PULLS 0x0049A6C0u
-PORT(0049a6c0) { do_script(0x004F0490u); }
+PORT(0049a6c0) { do_script(own_script(0x004F0490u)); }
 PORT(0049a6d0) { happens_now(19); move_over(); }
 
 static void free_spear(void) { AR0 = AR6; object_free(AR0); }
@@ -1521,6 +1521,9 @@ static int spear_begins(void) {
     F0 = it->spin.z = 0.6_f;
     F0 = it->velocity.x = SELF->number[8 + SPEED_X] * 0.2_f;
     F0 = it->velocity.z = SELF->number[8 + SPEED_Z] * 0.2_f;
+#ifdef OMK4_APART
+    if (who_is(AR6) == SMOKE) harpoon_begins();
+#endif
     object_show_world(AR0);
     if (LEAVE) return 0;
     AR6 = AR0;
@@ -2464,7 +2467,7 @@ static void bomb(void) {
         self->local[BOUNCES] = R5 == FAR ? FAR_BOUNCES : NEAR_BOUNCES;
         self->local[WHOSE] = AR6;
         self->local[WHICH] = R5;
-        AR1 = golds_ref(0x8C570A4C);
+        AR1 = who_is(AR6) == CYBER_SUB_ZERO ? freeze_bomb() : golds_ref(0x8C570A4C);
         port_call(0x00407030u);
         if (LEAVE) return;
         BOMBS++;
@@ -2506,15 +2509,19 @@ static void bomb(void) {
     }
     default:
         if (time_is_up()) {
-            notes_direction();
-            R0 = TICKS;
-            port_call(0x0049C860u);
-            if (LEAVE) return;
+            const bool freezes = PART(OBJECT(AR6)->parts)->mesh == freeze_bomb();
+            if (!freezes || game_phase != 11) {            /* nobody can be frozen while he is finished off */
+                notes_direction();
+                R0 = freezes ? (uint32_t)FREEZES : (uint32_t)TICKS;
+                port_call(0x0049C860u);
+                if (LEAVE) return;
+            }
             R2 = 0x1CBB;
             play_numbered();
-            orange_flash();
+            if (freezes) bursts_into_ice();
+            else orange_flash();
             if (LEAVE) return;
-            pieces_bounce();
+            if (!freezes) pieces_bounce();
             if (LEAVE) return;
             BOMBS--;
             object_free_quietly(AR6);

@@ -156,7 +156,7 @@ void weapon_by_character(void) {
     if (chosen == 2) AR0 = REF(0x005411D0u);
     if (chosen == 3) AR0 = REF(0x00541220u);
 #ifdef OMK4_APART
-    if (from_gold(R0)) AR0 = by_character(0x00541180u, R0) - R0;                         /* it is always their own */
+    if (from_gold(R0) || is_ours(R0)) AR0 = by_character(0x00541180u, R0) - R0;          /* it is always their own */
 #endif
     has_weapon();
 }

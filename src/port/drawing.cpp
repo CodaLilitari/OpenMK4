@@ -274,6 +274,18 @@ enum { FIXED = 2, FLAT_ONES = 0x60, FALLS_APART = 0x4000, HAS_LETTERS = 0x20000,
 
 static int32_t grey_level(void) { return light_used < 16 ? 0 : light_used / 8 - 1; }
 static uint16_t grey(int32_t level) { return (uint16_t)((level << 5 | level) << 5 | level); }
+#ifdef OMK4_APART
+/* Smoke's vapour, Cyber Sub-Zero's frost and so on are pictures that others have, in other colours (ours.cpp): so many 256ths of red, green
+ * and blue. */
+static uint32_t tint_now;                          /* of the picture that is drawn */
+static uint16_t coloured(int32_t level) {
+    static constexpr uint16_t tints[][3] = {{256, 256, 256}, {154, 128, 102}, {40, 140, 256}};
+    const uint16_t *by = tints[tint_now >> 16 < sizeof tints / sizeof *tints ? tint_now >> 16 : 0];
+    return (uint16_t)((level * by[0] >> 8 << 5 | level * by[1] >> 8) << 5 | level * by[2] >> 8);
+}
+#else
+static constexpr auto coloured = grey;
+#endif
 
 static void push_back(int32_t by) {
     static const int16_t more[8] = {0, 512, 1024, 1408, 1664, 1824, 1920, 1984};
@@ -380,6 +392,7 @@ static void gold_twins_add(void) {
         Omk4PortPiece *p = gold_piece(gold_now[i]);
         if (!p) return;
         for (int k = 0; k < 9; k++) p->turn[k] = (float)P.turn.m[k] / 16;
+        if (i && rope_now.mesh) for (int k = 2; k < 9; k += 3) p->turn[k] *= rope_now.longer;
         memcpy(p->place, &fine_at, sizeof p->place);
         p->place[2] -= gold_nearer(gold_now[i].file);
         p->depth = order_of(fine_at.z);
@@ -531,7 +544,7 @@ static void picture_add(uint32_t picture, ref above) {
     projector_at(&part_place, AR6 & 0x60 ? 16 : 7, 7);
     uint8_t right = (uint8_t)(m->u + m->wide), low = (uint8_t)(m->v + m->high);
     struct triangle a = {}, b = {};
-    a.colour[0] = b.colour[0] = grey(grey_level());
+    a.colour[0] = b.colour[0] = coloured(grey_level());
     a.how = b.how = (uint16_t)(mixing_of(m) | page_now(model_data(AR1), m->page));
     const uint8_t first[3][2] = {{m->u, m->v}, {right, m->v}, {right, low}}, second[3][2] = {{m->u, m->v}, {right, low}, {m->u, low}};
     memcpy(a.texture, first, sizeof first);
@@ -936,6 +949,7 @@ static uint32_t mesh_only_golds(uint32_t model, uint32_t number) {
     }
     GLOBAL(struct mesh_head, GOLDS_MESH) = {(uint16_t)(kind == LIT_BY_LAMPS || kind == LIT_TOO), 1, 1, 0, 0};
     gold_count = 1;
+    if (rope_now.mesh) gold_now[gold_count++] = {gold_now[0].file, (uint16_t)rope_now.mesh};
     return GOLDS_MESH;
 }
 #endif
@@ -1109,6 +1123,9 @@ static bool part_draw(ref part, ref above, const struct vector *from, uint32_t s
             }
             if (shows) {
                 R0 = MOTION(AR1)->flags;
+#ifdef OMK4_APART
+                if (roster_there) tint_now = R0 & ITS_TINT;
+#endif
                 AR2 = turn;
                 if (R0 & SIZED) part_size(MOTION(AR1), turn);
                 if (big_heads) part_big_head(part, turn);
@@ -1118,6 +1135,10 @@ static bool part_draw(ref part, ref above, const struct vector *from, uint32_t s
             if (FLAGS & NEW_TURN) turn_use(VIEW(struct turn, turn));
             part_mesh_draw(part, above);
         }
+#ifdef OMK4_APART
+        tint_now = 0;
+        rope_now = {};
+#endif
     }
 
     AR0 = part;

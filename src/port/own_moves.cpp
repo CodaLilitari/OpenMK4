@@ -419,7 +419,7 @@ PORT(00469b20) { R0 = KAI; becomes(); }
 PORT(00469900) {                           /* he glows, and turns to the other side */
     switch (step_now()) {
     case 0:
-        glow_add(0x8000);
+        glow_add(smokes(who_is(AR6)) ? 0x303030 : 0x8000);
         glow_from(AR6);
         light_rises();
         R5 = 40;
@@ -503,7 +503,8 @@ PORT(004694b0) {
     play_numbered();
     wanted_begin();
     R0 = self->character;
-    if (R0 != GORO && R0 != KITANA && R0 != NOOB_SAIBOT) play_from_list(SOUNDS_4, R0 = R0 + 38);
+    if (golds_name(R0)) play_sound((int32_t)golds_name(R0));
+    else if (R0 != GORO && R0 != KITANA && R0 != NOOB_SAIBOT) play_from_list(SOUNDS_4, R0 = R0 + 38);
     OBJECT(AR6)->flags &= ~(uint32_t)HIDDEN;
     state_clear(0x40);
     F0 = 0.009_f;

@@ -436,7 +436,7 @@ void bodies_read(void) {
     if (!LEAVE) body_loads = 0;
 }
 static void shaft_begins(void) {
-    enum { SMOKE = 0x00509194 };                   /* a model (guess: what it is) */
+    enum { SMOKE_MODEL = 0x00509194 };             /* (guess: what it is) */
     scene_clear();
     if (LEAVE) return;
     AR0 = the_camera;
@@ -459,7 +459,7 @@ static void shaft_begins(void) {
     R0 = r0;
     R1 = r1;
     for (int i = 0; i < 2 && !LEAVE; i++) {
-        AR0 = REF(SMOKE);
+        AR0 = REF(SMOKE_MODEL);
         model_read();
     }
 }
@@ -631,10 +631,11 @@ static void hits_the_ground(void) {
 static bool next_in_line(uint32_t &character) {
     character++;
 #ifdef OMK4_APART
-    if (roster_on) {                               /* then Gold's six come (roster.h) */
+    if (roster_on) {                               /* then Gold's six come, and two of ours (roster.h) */
         if (character == GORO) character = KITANA;
         else if (character == NOOB_SAIBOT) character = BARAKA;
-        else if (character > SEKTOR) character = GORO;
+        else if (character == BELOKK) character = SMOKE;
+        else if (character > CYBER_SUB_ZERO) character = GORO;
     }
 #endif
     return character != GORO;

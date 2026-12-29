@@ -8,6 +8,7 @@
  */
 #include "omk4_gold.h"
 #include "omk4_gold_film.h"
+#include "omk4_gold_ours.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -348,6 +349,30 @@ static void film_look(Omk4GoldDisc *d)
     CHECK(!omk4_gold_film_open(d, "long") && !omk4_gold_film_open(d, "none.sfd"));
 }
 
+/* ---- what is on no disc (omk4_gold_ours.h) -------------------------------------------------------------------------------------- */
+
+/* The one texel of the made up model is as orange as armour. What is made of files that this disc doesn't have is not there, and does no harm. */
+static void ours_look(Omk4GoldDisc *d)
+{
+    static const char *const missing[] = {"OURS_LAD", "OURS_NAM", "OURS_MEA", "OURS_FOR", "OURS_BOM", "OURS", "TOAST:BLUE", "TEST:", "TEST:PINK", "TEST:CHARCOALS",
+                                          "A_NAME_THAT_IS_TOO_LONG:BLUE", ""};
+    Omk4GoldModel m;
+    CHECK(omk4_gold_ours_read(d, "TEST", &m) && m.meshes == 3 && m.page[0].rgba[0] == 255 && m.page[0].rgba[2] == 8);
+    omk4_gold_model_free(&m);
+    CHECK(omk4_gold_ours_read(d, "TEST:CHARCOAL", &m) && m.meshes == 3);
+    CHECK(m.page[0].rgba[0] == m.page[0].rgba[1] && m.page[0].rgba[0] < 128 && m.page[0].rgba[2] < 128 && m.page[0].rgba[3] == 255);
+    omk4_gold_model_free(&m);
+    CHECK(omk4_gold_ours_read(d, "TEST:BLUE", &m) && m.page[0].rgba[2] > m.page[0].rgba[1] && m.page[0].rgba[1] > m.page[0].rgba[0]);
+    omk4_gold_model_free(&m);
+    CHECK(omk4_gold_ours_read(d, "TEST:GRAY", &m) && m.page[0].rgba[0] == 255 && m.page[0].rgba[2] == 8);        /* only what is blue is cloth */
+    omk4_gold_model_free(&m);
+    for (size_t i = 0; i < sizeof missing / sizeof *missing; i++) {
+        memset(&m, 0xAA, sizeof m);
+        CHECK(!omk4_gold_ours_read(d, missing[i], &m) && !m.mesh && !m.page[0].rgba);
+    }
+    CHECK(!omk4_gold_ours_speech(d, sound_met, &heard));
+}
+
 /* ---- discs ------------------------------------------------------------------------------------------------------------------- */
 
 enum { SECTOR = 2048, AREA = 45000, SECTORS = 24 + FILM_SECTORS, DIRECTORY = 18, PROGRAM = 19, GEO = 20, IMG = 21, LONG = 22, LONG_BYTES = SECTOR + 100, FILM = 24 };
@@ -415,6 +440,7 @@ static void disc_look(const char *path)
     CHECK(omk4_gold_model_read(d, "TEST", &m) && m.meshes == 3 && m.pages == 1);
     omk4_gold_model_free(&m);
     CHECK(!omk4_gold_model_read(d, "TOAST", &m) && !m.mesh);
+    ours_look(d);
     film_look(d);
     omk4_gold_close(d);
 }
@@ -542,6 +568,16 @@ static void test_own(const char *path)
     }
     printf("%s: %d models read\n", path, found);
     CHECK(found == (int)(sizeof names / sizeof *names));
+    static const struct { const char *name; uint32_t meshes; } ours[] = {
+        {"OURS_LAD", 3 * OMK4_OURS_PORTRAITS}, {"OURS_NAM", 2}, {"OURS_MEA", 2}, {"OURS_FOR", 2 + OMK4_OURS_COILS}, {"OURS_BOM", 1}};
+    for (size_t i = 0; i < sizeof ours / sizeof *ours; i++) {
+        Omk4GoldModel m;
+        CHECK(omk4_gold_ours_read(d, ours[i].name, &m) && m.meshes == ours[i].meshes && m.pages == 1);
+        for (uint32_t k = 0; k < m.indices; k++) if (m.index[k] >= m.corners) CHECK(!"an index without a corner");
+        omk4_gold_model_free(&m);
+    }
+    heard.sounds = 0;
+    CHECK(omk4_gold_ours_speech(d, sound_met, &heard) && heard.sounds == OMK4_OURS_SOUNDS && heard.number[0] == OMK4_OURS_FIRST_SOUND);
     omk4_gold_close(d);
 }
 
