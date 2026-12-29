@@ -146,7 +146,7 @@ static void throw_begins(uint32_t frames, uint32_t script) {
     if (LEAVE) return;
     take_hold();
     if (LEAVE) return;
-    R0 = finish_timer = frames;
+    R0 = may_touch = frames;
     do_script(script);
 }
 PORT(0046a9e0) { doing(1282); throw_begins(60, 0x004E8DC0u); }
@@ -154,7 +154,7 @@ PORT(0046aad0) { doing(1282); throw_begins(64, 0x004E8E10u); }
 static void throw_facing(uint32_t frames, uint32_t script) {
     doing(1282);
     face_opponent();
-    R0 = finish_timer = frames;
+    R0 = may_touch = frames;
     R0 = 8;
     opponent_suffers();
     if (LEAVE) return;
@@ -190,7 +190,7 @@ PORT(0046ace0) { script(0x004E8E98u); }
 void jump_back_after(void) {
     switch (step_now()) {
     case 0:
-        R0 = GLOBAL(uint32_t, 0x005383ACu) = 20;
+        R0 = (uint32_t)(keep_side = 20);
         R0 = 105;
         opponent_begins();
         if (LEAVE) return;
@@ -199,7 +199,7 @@ void jump_back_after(void) {
         process_call(play_from_here, THROWN, 1);
         return;
     case 1:
-        R0 = finish_timer = 0;
+        R0 = may_touch = 0;
         AR1 = SOMERSAULT;
         R0 = 0;
         object_animate(AR6, AR1, 0);
@@ -333,7 +333,7 @@ static void until_fight(void) {
     default:
         R0 = game_phase;
         if (game_phase != 2) {
-            R0 = GLOBAL(uint32_t, 0x0053FD48u);
+            R0 = fights_go_on;
             if (!R0) {
                 break;
             }
@@ -394,7 +394,7 @@ PORT(0046a4c0) {
     face_opponent();
     state_set(8);
     find_winner();
-    if (R0 == GLOBAL(uint32_t, 0x004F1608u)) becomes_dizzy();
+    if (R0 == rounds_to_win) becomes_dizzy();
     else falls_down();
 }
 

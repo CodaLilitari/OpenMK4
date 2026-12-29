@@ -112,7 +112,7 @@ static void drop_smokes(int on_ground) {
     if (smoke_off()) {
         struct object *puff = OBJECT(AR6);
         if (on_ground) {
-            R0 = GLOBAL(uint32_t, 0x0053C2DCu) >> 16 & MIRRORED;
+            R0 = old_random >> 16 & MIRRORED;
             puff->flags |= R0;
             puff->velocity.y = random_float(0.02_f) - 0.055_f;
         } else {
@@ -182,7 +182,7 @@ PORT(0040f380) {
             }
         }
     }
-    drop->velocity.y = F1 = drop->velocity.y + 0.004000000189989805_f;
+    drop->velocity.y = F1 = drop->velocity.y + 0.004_f;
     if (!(0.0_f > F1)) {
         F0 = drop->position.y + 0.1_f;
         if (!(0.0_f > F0)) {
@@ -413,7 +413,7 @@ PORT(00410d90) {
     if (paused_by) return;
     ref ar6 = AR6;
     AR6 = part_object(AR0);
-    OBJECT(AR6)->velocity.y = F0 = OBJECT(AR6)->velocity.y + 0.003500000108033418_f;
+    OBJECT(AR6)->velocity.y = F0 = OBJECT(AR6)->velocity.y + 0.0035_f;
     AR6 = ar6;
     part_step_particles(AR0);
 }
@@ -546,6 +546,27 @@ static void dwindles(uint32_t routine, fixed size, uint32_t frames, fixed by) {
 PORT(00412170) { dwindles(0x00412170u, 0.35_f, 10, 0.03_f); }
 PORT(00412340) { dwindles(0x00412340u, 0.25_f, 11, 0.02_f); }
 
+/* It is made from the script R0 at the place AR1, as large as F2. The original can also begin here, with AR1 and AR6 on the
+ * arcade's stack. */
+static void pool_made(void) {
+    if (!object_from_script(R0)) return;
+    struct object *pool = OBJECT(AR6);
+    pool->kind = 164;
+    pool->position = *VIEW(struct vector, AR1);
+    AR0 = pool->parts;
+    AR1 = PART(AR0)->motion;
+    MOTION(AR1)->flags |= SIZED;
+    MOTION(AR1)->size = F2;
+    show_in_world();
+    if (!LEAVE) AR0 = AR6;
+}
+PORT(004124c0) {
+    pool_made();
+    if (LEAVE) return;
+    AR6 = stack_pop();
+    AR1 = stack_pop();
+}
+
 /* A pool of it at the place AR0, as large as R0 says: AR0 is that then. Zero is set if there is none. */
 void pool_there(void) {
     if (!blood_is_on) {
@@ -555,18 +576,9 @@ void pool_there(void) {
     ref ar1 = AR1, ar6 = AR6;
     AR1 = AR0;
     F2 = F0;
-    if (object_from_script(REF(0x004D3888u))) {
-        struct object *pool = OBJECT(AR6);
-        pool->kind = 164;
-        pool->position = *VIEW(struct vector, AR1);
-        AR0 = pool->parts;
-        AR1 = PART(AR0)->motion;
-        MOTION(AR1)->flags |= SIZED;
-        MOTION(AR1)->size = F2;
-        show_in_world();
-        if (LEAVE) return;
-        AR0 = AR6;
-    }
+    R0 = REF(0x004D3888u);
+    pool_made();
+    if (LEAVE) return;
     AR6 = ar6;
     AR1 = ar1;
 }
@@ -694,7 +706,24 @@ PORT(00412ad0) {
 
 /* ---- light in the hands ---------------------------------------------------------------------------------------- */
 
-/* A picture that fades where that part of AR6 is: AR0 is it then, and AR1 its motion. */
+/* A picture that fades where part R0 of AR6 is: AR0 is it then, and AR1 its motion. */
+static void light_made(void) {
+    motion_with(R0);
+    if (FLAGS & ZERO) return;
+    AR2 = AR1;
+    if (!object_from_script(REF(0x004D4758u))) return;
+    OBJECT(AR6)->kind = 152;
+    OBJECT(AR6)->position = VIEW(struct motion, AR2)->place;
+    glow(0x100020);
+    struct motion *m = picture(0, SIZED, 0.65_f);
+    m->shade = 255;
+    m->draw = 0x004131F0u;
+    show_picture();
+}
+PORT(004130c0) {                                   /* with AR6 on the arcade's stack */
+    light_made();
+    if (!LEAVE) AR6 = stack_pop();
+}
 static void light_at(uint32_t part) {
     ref ar6 = AR6;
     if (part == 10) {
@@ -702,21 +731,9 @@ static void light_at(uint32_t part) {
         parts_find_places();
         if (LEAVE) return;
     }
-    motion_with(R0 = part);
-    if (!(FLAGS & ZERO)) {
-        AR2 = AR1;
-        if (object_from_script(REF(0x004D4758u))) {
-            OBJECT(AR6)->kind = 152;
-            OBJECT(AR6)->position = VIEW(struct motion, AR2)->place;
-            glow(0x100020);
-            struct motion *m = picture(0, SIZED, 0.65_f);
-            m->shade = 255;
-            m->draw = 0x004131F0u;
-            show_picture();
-        }
-        if (LEAVE) return;
-    }
-    AR6 = ar6;
+    R0 = part;
+    light_made();
+    if (!LEAVE) AR6 = ar6;
 }
 PORT(00413070) { light_at(10); }
 PORT(00413040) { light_at(9); }
@@ -1333,7 +1350,7 @@ PORT(00416280) {
         AR0 = AR6 + offsetof(struct object, position) / 4;
         AR1 = AR0 + 6;
         drops_there();
-        R1 = GLOBAL(uint32_t, 0x0053C2DCu) & 1;
+        R1 = old_random & 1;
         play_from_list(SOUNDS_2, R0 = R1 + 19);
         object_free_quietly(AR6);
         AR0 = 0;

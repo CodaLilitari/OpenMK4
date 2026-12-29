@@ -20,7 +20,7 @@
 #define R(n)       (0x53FFECu + 4u * (n))
 #define FIGHTERS   0x5360D8u
 #define PROCESSES  0x535FB8u                       /* theirs, in the same order */
-#define RUN_LIST   0x528ABCu                       /* the first process that runs */
+#define RUN_LIST   0x528ABCu                       /* the address of the first process that runs. In it, at E4, is the next one's */
 #define LEAVES     0x53FDECu                       /* set when a process gives up the CPU */
 #define LISTS      0x53FE04u                       /* the first object of each of seven lists */
 #define WEAPONS    0x541180u                       /* a list of what each is; its first word is the kind of the object */
@@ -39,7 +39,7 @@ static int points_into_data(uint32_t v) { return v << 2 >= DATA_START && v << 2 
 /* ---- what is known of each routine ------------------------------------------------------------------------------- */
 
 struct poke { uint32_t address, value; };
-struct start { int count; struct poke poke[40]; };             /* the changes a trial begins with */
+struct start { int count; struct poke poke[64]; };             /* the changes a trial begins with */
 struct fact {
     struct routine *routine;
     int blocks, variables, fields, numbers, compared, cases, starts;       /* cases: of its switch, which goes by the process's step */
@@ -142,7 +142,7 @@ static struct start now;
 static void poke(uint32_t address, uint32_t value) {
     /* Now and then a call with nonsense writes over what is noted here, too. */
     if (!((address >= DATA_START && address < DATA_END) || (address >= HEAP_START && address < HEAP_END))) return;
-    if (now.count < 40) now.poke[now.count++] = (struct poke){address, value};
+    if (now.count < 64) now.poke[now.count++] = (struct poke){address, value};
     WORD(address) = value;
 }
 enum { SPARE = 512 };
@@ -232,8 +232,87 @@ static void in_a_scene(uint32_t process) {
         if (dice() % 4u) poke(process + d, what);
     }
 }
+/* Variables that some routines go by, and how many values each can have. */
+struct choice { uint32_t address, count; };
+#define CHOICES(list) make_choices(list, sizeof (list) / sizeof *(list))
+static void make_choices(const struct choice *list, unsigned count) {
+    for (unsigned i = 0; i < count; i++) if (dice() & 1u) poke(list[i].address, dice() % list[i].count);
+}
+
+/* While the characters are being chosen there are no fighters yet, but a board with portraits, frames that go from place to
+ * place, and some variables for each player. */
+enum { PHASE = 0x528A44, CHOOSING = 3, BOARD_FROM = 0x49DE90, BOARD_TO = 0x4A1AA0 };
+static int is_of_the_board(uint32_t routine) { return routine >= BOARD_FROM && routine < BOARD_TO; }
+int someone_chooses(void) { return WORD(PHASE) == CHOOSING && !WORD(FIGHTERS) && WORD(RUN_LIST); }
+static void at_the_board(void) {
+    static const struct choice variables[] = {     /* mostly one for each player */
+        {0x535F08, 19}, {0x535E10, 19}, {0x53FD08, 2}, {0x535E28, 2}, {0x53FD54, 2}, {0x538268, 2}, {0x53813C, 2}, {0x5382D4, 2},
+        {0x538388, 3}, {0x535E08, 3}, {0x53FE44, 5}, {0x53FE48, 5}, {0x538694, 16}, {0x536028, 16}, {0x53FF84, 2}, {0x536064, 12},
+        {0x536010, 2}, {0x538340, 2}, {0x5416A4, 2}, {0x5416A8, 2}, {0x5416AC, 2}, {0x5416B0, 2}};
+    CHOICES(variables);
+    for (uint32_t a = 0x4D30A4; a < 0x4D30B4; a += 4) if (dice() & 1u) poke(a, dice());        /* the buttons */
+    if (dice() & 1u) poke(PHASE, CHOOSING);
+    if (dice() & 1u) poke((WORD(AR(7)) << 2) + 0x0C, (uint32_t[]){21, 22, 559, 560, 568, 569, 573, 574, 578, 579, 594, 595}[dice() % 12u]);
+}
+static void without_fighters(uint32_t steps) {
+    uint32_t process = WORD(RUN_LIST);
+    while (dice() & 3u && WORD(process + 0xE4)) process = WORD(process + 0xE4);
+    poke(AR(7), process >> 2);
+    for (uint32_t r = 0; r < 7; r++) poke(AR(r), dice() % 3u ? some_object() : dice() % 3u);
+    for (uint32_t r = 0; r < 8; r++) poke(R(r), dice() % 3u ? dice() % 20u : a_number());
+    poke(process + 0x84, steps ? dice() % steps : dice() & 1u ? 0 : dice() % 5u);
+}
+/* After a match the loser falls down a shaft: its walls are on a list, and he and the ground are found by their kinds. */
+enum { AFTER_FROM = 0x42D230, AFTER_TO = 0x42F830, WALLS = 0x53FF3C };
+static void a_kind(uint32_t kind) {                /* some object is of this one */
+    uint32_t object = some_object();
+    if (object) poke((object + 12) << 2, kind);
+}
+static void after_a_match(void) {
+    static const struct choice variables[] = {
+        {0x535F14, 3}, {0x538298, 3}, {0x538388, 2}, {0x535E08, 2}, {0x541514, 3}, {0x5414E4, 3}, {0x528A3C, 3}, {0x53FD58, 2},
+        {0x535F0C, 2}, {0x53841C, 2}, {0x533D60, 2}, {0x535EC8, 18}, {0x536060, 18}, {0x541694, 2}, {0x5414E8, 2}, {0x541510, 3},
+        {0x5414EC, 2}, {0x538340, 9}, {0x5417B4, 2}, {0x541690, 2}, {0x5414DC, 2}, {0x538360, 5}, {0x538680, 5}, {PHASE, 13}};
+    static const uint32_t kinds[] = {568, 569, 570, 571, 572, 616};
+    uint32_t walls = WORD(WALLS), count = dice() % 4u, he = WORD(AR(6)), animation = word(he + 9);
+    CHOICES(variables);
+    if (dice() & 1u) {                             /* mostly nothing but a match against the computer */
+        poke(0x5417B4, 0);
+        poke(0x541690, 0);
+        poke(0x5414DC, 0);
+    }
+    for (uint32_t i = 0; i < count; i++) poke((walls + i) << 2, some_object());
+    poke((walls + count) << 2, 0);
+    for (unsigned i = 0; i < sizeof kinds / sizeof *kinds; i++) if (dice() & 1u) a_kind(kinds[i]);
+    if (dice() & 1u) poke(AR(4), dice() & 1u ? some_object() : 1);
+    if (dice() & 1u) poke(AR(5), 1 + (dice() & 1u));
+    if (dice() & 1u) poke(AR(0), walls ? word(walls) : 0);
+    if (dice() & 1u && animation) poke((he + 10) << 2, word(animation + 1) - 1);            /* his last picture */
+}
+/* The ladder: a tower's highest block is found by its kind, and each block has the next one's object. */
+enum { LADDER_FROM = 0x461C90, LADDER_TO = 0x4647F0, TOWERS = 0x53FF38, TOWER = 0x53FF30, TURNED = 0x53FF34, FACE = 621 };
+static void on_a_ladder(void) {
+    static const struct choice variables[] = {
+        {0x53FF30, 5}, {0x538340, 8}, {0x535EF4, 2}, {0x5386B4, 2}, {0x5382D0, 2}, {0x535EA8, 2}, {0x538388, 2}, {0x535E08, 2},
+        {0x5414EC, 2}, {0x541510, 3}, {0x538360, 5}, {0x538680, 5}, {0x535EC8, 18}, {0x536060, 18}};
+    CHOICES(variables);
+    if (dice() & 3u) poke(PHASE, 9);
+    uint32_t block = 0, tower = WORD(TOWER) % 5u;
+    for (uint32_t i = dice() % 4u; i; i--) {
+        uint32_t object = some_object();
+        if (!object || object == block) break;
+        poke((object + 16) << 2, block);
+        block = object;
+    }
+    if (block) poke((block + 12) << 2, WORD((WORD(TOWERS) + 4 * tower) << 2));
+    if (dice() & 1u) a_kind(FACE);
+    if (dice() & 1u) poke((WORD(TURNED) + tower) << 2, dice() & 3u);
+    if (dice() & 1u) poke(AR(4), 1 + dice() % 3u);
+    if (dice() & 1u) poke(AR(5), dice() & 1u ? block : 1);
+}
 static void give_registers(uint32_t steps) {
     uint32_t side = dice() & 4u, object = WORD(FIGHTERS + side), process = WORD(PROCESSES + side), other = word(process + 15);
+    if (someone_chooses()) without_fighters(steps);
     if (!process || !object) return;
     poke(AR(7), process);
     poke(AR(6), dice() % 5u ? object : some_object());
@@ -325,19 +404,71 @@ static void other_values(const struct fact *x) {
     }
 }
 
+/* The process of a menu has a line that is lit, and the texts of all: objects, which can be given back. */
+static const uint32_t menus[] = {0x4F1830, 0x4F1250, 0x4F1B38, 0x4F1C10, 0x4F1930, 0x4F1E28};       /* of those whose lines are settings */
+/* Matches of teams and tournaments: who takes part, how far each side is, and which match it is. */
+static void with_entrants(void) {
+    static const struct choice variables[] = {
+        {0x4F1AE4, 6}, {0x4F1AE8, 6}, {0x4F1AEC, 2}, {0x4F1AF0, 2}, {0x541374, 3}, {0x54151C, 5}, {0x541348, 5}, {0x5413C0, 3},
+        {0x541344, 3}, {0x541340, 3}, {0x533D64, 24}, {0x5417B0, 2}, {0x541780, 2}, {0x535F14, 3}, {0x538388, 2}, {0x535E08, 2},
+        {0x4F1928, 2}, {0x4F1404, 2}, {0x541510, 3}, {0x541350, 2}, {0x541688, 2}, {0x535EC8, 18}, {0x536060, 18},
+        {0x5417BC, 16}, {0x5417B8, 16}, {0x538418, 16}, {0x5413C4, 5}};
+    CHOICES(variables);
+    if (dice() & 1u) poke(0x541338, 4u << (dice() & 1u));                  /* four or eight in a tournament */
+    if (dice() & 1u) poke(0x5417AC, dice() % (WORD(0x541338) == 8 ? 7u : 3u));             /* so many matches */
+    if (dice() & 1u) poke(0x54134C, some_object());
+    for (uint32_t i = 0; i < 15; i++) {
+        uint32_t entrant = 0x541520 + 24 * i;
+        if (dice() & 1u) poke(entrant, dice() % 15u | dice() % 9u << 8 | dice() % 2u << 16 | dice() % 2u << 24);
+        if (dice() & 1u) poke(entrant + 4, dice() % 5u);
+        if (!(dice() & 3u)) for (uint32_t d = 8; d < 24; d += 4) poke(entrant + d, some_object());
+    }
+    for (uint32_t a = 0x4D30A4; a < 0x4D30C4; a += 4) if (!(dice() & 3u)) poke(a, dice() & dice());                /* the buttons */
+    if (dice() & 1u) poke(R(5), (uint32_t[]){0, 8, 9, 58, 59, 284, 298, 299}[dice() & 7u]);
+    if (dice() & 1u) poke(0x54137C, 1799 + (dice() & 1u));
+    if (!(dice() & 3u)) poke(AR(4), 0);
+    if (!(dice() & 3u)) poke(AR(5), 0);
+    if (dice() & 1u) poke(AR(6), some_object());
+}
+static void in_a_menu(void) {
+    uint32_t process = WORD(AR(7)) << 2;
+    poke(process + 0x30, dice() % 8u);
+    for (uint32_t d = 0x34; d < 0x84; d += 4) poke(process + d, some_object());
+    poke(0x541770, some_object());                 /* the cursor */
+}
+enum { WITH_ENTRANTS = 0x4A50B0 };                 /* from here on */
+static int is_of_a_menu(uint32_t routine) { return routine >= 0x4A2790 && routine < 0x4AA000; }
+
 /* What some can't do without. On top of what is in use, those that build something would only make nonsense. */
 static void what_it_needs(uint32_t routine) {
     if (routine == 0x406DD0 || routine == 0x407330) {                                      /* a model */
         uint32_t model = word(some_object() + 14);
         poke(AR(1), model ? model : word(WORD(FIGHTERS) + 14));
-    } else if (routine == 0x4090E0) {
+    } else if (routine == 0x4090E0 || (routine >= 0x48D100 && routine <= 0x48D330)) {     /* and the costumes, which go on in it */
         poke(AR(0), some_object());                /* an object, and nothing else */
+    } else if (routine == 0x48BCE0 || routine == 0x48BFE0 || routine == 0x4231E0 || routine == 0x423260) {
+        poke(R(1), dice() % 4u);                   /* one of the four in a match */
+    } else if (routine == 0x429B60) {              /* one of the ten arenas */
+        poke(AR(5), (0x4E0948 + 64 * (dice() % 10u)) >> 2);
+    } else if (is_of_a_menu(routine) && dice() & 3u) {
+        in_a_menu();
+        if (routine >= WITH_ENTRANTS && dice() & 7u) with_entrants();
+    } else if (is_of_the_board(routine) && dice() & 7u) {
+        at_the_board();
+    } else if (routine >= AFTER_FROM && routine < AFTER_TO && dice() & 7u) {
+        after_a_match();
+    } else if (routine >= LADDER_FROM && routine < LADDER_TO && routine != 0x463860 && dice() & 7u) {
+        on_a_ladder();
     } else if (routine == 0x409740 || routine == 0x4AB310) {                               /* room for a list of objects in a row: */
         poke(AR(3), spare_words);                  /* the list, */
         poke(AR(0), spare_words + 16);             /* the first object, */
         poke(AR(1), dice() % 8u);                  /* where in it the links are, */
         poke(AR(2), 11 + dice() % 8u);             /* how far it is to the next, */
         poke(AR(4), dice() % 6u);                  /* and how many there are */
+    } else if (routine == 0x4AA920 || routine == 0x4AA950) {
+        poke(R(0), dice() % 20u);                  /* a face */
+    } else if (routine >= 0x469A50 && routine <= 0x469B30) {
+        poke(0x540A34, dice() % 18u);              /* a character */
     } else if (routine == 0x425DA0) {
         poke(AR(0), word(WORD(FIGHTERS + (dice() & 4u)) + 7));                             /* a block of the heap to give back */
     } else if (routine == 0x45C6B0) {              /* the buttons held in the last two frames and now, and what they start */
@@ -353,8 +484,19 @@ static void what_it_needs(uint32_t routine) {
 /* ---- trials --------------------------------------------------------------------------------------------------------------- */
 
 static struct fact *choose(void) {                 /* mostly one that has not been seen as a whole */
-    struct fact *x = &facts[dice() % (uint32_t)fact_count];
-    for (int again = 0; again < 40 && x->routine->compared >= 30 && !unseen_block(x); again++) x = &facts[dice() % (uint32_t)fact_count];
+    static int first, last = -1;                   /* those that a board is good for: they stand next to each other */
+    int from = 0, count = fact_count;
+    if (last < 0) {
+        while (first < fact_count && !is_of_the_board(facts[first].routine->address)) first++;
+        for (last = first; last < fact_count && is_of_the_board(facts[last].routine->address);) last++;
+    }
+    if (someone_chooses()) {
+        if (first == last) return NULL;
+        from = first;
+        count = last - first;
+    }
+    struct fact *x = &facts[from + (int)(dice() % (uint32_t)count)];
+    for (int again = 0; again < 40 && x->routine->compared >= 30 && !unseen_block(x); again++) x = &facts[from + (int)(dice() % (uint32_t)count)];
     return x;
 }
 static void one_trial(struct fact *x) {
@@ -371,6 +513,7 @@ static void one_trial(struct fact *x) {
     if (on || dice() & 1u) other_values(x);
     what_it_needs(x->routine->address);
     for (int i = 0; i < 8; i++) arguments[i] = dice() % 3u ? (dice() & 1u ? some_pointer() : 0x4E9000u + (dice() % 0x4000u & ~3u)) : a_number();
+    if (x->routine->address == 0x4A3230 || x->routine->address == 0x4A3290) arguments[0] = menus[dice() % (sizeof menus / sizeof *menus)];
     if (check_one_with(x->routine, arguments) >= 0 && last_fresh && x->starts < 64) {
         x->start = realloc(x->start, sizeof *x->start * (size_t)(x->starts + 1));
         x->start[x->starts++] = now;
@@ -389,17 +532,20 @@ static uint32_t waiting_command(void) {            /* the word for the script co
     return number << 24;
 }
 void trials_now(int rounds) {
-    if (!fact_count || !WORD(FIGHTERS) || !WORD(PROCESSES)) return;
+    static int ready;
+    int fight = WORD(FIGHTERS) && WORD(PROCESSES);
+    if (!fact_count || !(fight || someone_chooses())) return;
     while (replant.count) plant(replant.at[--replant.count]);
-    if (!spare_words) {
-        spare_words = (uint32_t)(uintptr_t)heap_take(4 * SPARE) >> 2;
+    if (!spare_words) spare_words = (uint32_t)(uintptr_t)heap_take(4 * SPARE) >> 2;
+    if (fight && !ready) {
+        ready = 1;
         original(SCENES_GET_READY);                /* or there is nothing in their scripts */
         for (uint32_t side = 0; side < 8; side += 4) if (dice() & 1u) one_takes_weapon(side);
     }
     for (uint32_t i = 0; i < SPARE; i++) WORD((spare_words + i) << 2) = i < WAITS_FROM ? a_number() : waiting_command();
     while (rounds--) {
         struct fact *x = choose();
-        for (int again = 0; again < 6; again++) {
+        for (int again = 0; x && again < 6; again++) {
             world_keep();
             one_trial(x);
             world_back();

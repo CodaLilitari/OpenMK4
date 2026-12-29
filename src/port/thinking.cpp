@@ -332,7 +332,7 @@ static void rocks(void) {                     /* two arenas have something to th
 }
 PORT(00439b70) { rocks(); }
 static void think_of_weapon(void) {
-    R0 = difficulty;
+    R0 = rung;
     if (R0 == 1) return;
     R0 = SELF->weapon;
     if (R0) {
@@ -490,8 +490,8 @@ PORT(0043a420) {
     }
 }
 static void give_an_opening(void) {
-    if (GLOBAL(uint32_t, 0x005414ECu) || GLOBAL(uint32_t, 0x00538170u) == 5) return;
-    if (GLOBAL(uint32_t, 0x005414DCu) && !first_human && !second_human) return;
+    if (is_ultimate || difficulty == 5) return;
+    if (is_series && !first_human && !second_human) return;
     drone_answers();
     if (FLAGS & CARRY) return;
     if ((int32_t)R0 <= 1) R0 = 600;
@@ -565,7 +565,7 @@ static void close_and_hard(void) {
     else one_of(0x004E24D8u);
 }
 static void close(void) {
-    R0 = difficulty;
+    R0 = rung;
     if ((int32_t)R0 > 3) close_and_hard();
     else one_of(0x004E24C0u);
 }
@@ -593,7 +593,7 @@ void thinks(void) {
         process_call(keep_away, THINKS, 1);
         return;
     case 1:
-        R0 = difficulty;
+        R0 = rung;
         if ((int32_t)R0 > 2) break;
         if (random_chance(500)) {                  /* when it is easy, he often waits a second or more */
             R0 = random_below(180) + 1 + 60;

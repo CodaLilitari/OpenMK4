@@ -43,19 +43,29 @@ PORT(0048c3f0) { places_for_two(); }
 /* What the group of models with this number takes up is free again. */
 void models_go(uint32_t group) { port_call_with(0x004BC9C0u, group); }
 
+/* Some models are only noted down when they are asked for. Now they are read. */
+void models_read_now(void) { port_call(0x004BC980u); }
+
+/* The sound banks for a scene (guess): numbers of up to four, or -1. */
+void banks_read(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    ((void (*)(uint32_t, uint32_t, uint32_t, uint32_t))0x004BD920)(a, b, c, d);
+}
+/* What belongs to two characters, and to the arena. */
+void characters_read(uint32_t first, uint32_t second) { banks_read(first, second, (uint32_t)the_arena + 18, 29); }
+
 /* Both fighters are read again for a finishing move. The routine that does it only works while this byte is set. */
 void fighters_read(void) {
     uint32_t r0 = R0, r1 = R1;
-    GLOBAL(uint8_t, 0x0054169Cu) = 1;
+    body_loads = 1;
     R0 = character_1;
     R1 = 0;
-    port_call(0x0048BCE0u);
+    body_read();
     if (LEAVE) return;
     R1 = 1;
     R0 = character_2;
-    port_call(0x0048BCE0u);
+    body_read();
     if (LEAVE) return;
-    GLOBAL(uint8_t, 0x0054169Cu) = 0;
+    body_loads = 0;
     R0 = r0;
     R1 = r1;
 }
@@ -77,13 +87,15 @@ void model_read_into(void) {
     if (!LEAVE) R1 = r1;
 }
 PORT(0048c1a0) { model_read_into(); }
-PORT(004647f0) {
+/* What every fight needs. */
+void models_for_fight(void) {
     AR0 = REF(0x0050908Cu);
     model_read();
     if (LEAVE) return;
     AR0 = REF(0x0050F290u);
     model_read();
 }
+PORT(004647f0) { models_for_fight(); }
 PORT(00464820) {
     AR0 = REF(0x0050F2CCu);
     model_read();

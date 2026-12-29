@@ -283,7 +283,7 @@ PORT(00418170) {
         fighters_read();
         if (LEAVE) return;
         process_kill_all_of(35);
-        finish_timer = R0 = 1;
+        may_touch = R0 = 1;
         bars_away();
         stops_113();
         places_for_two();
@@ -331,7 +331,7 @@ PORT(00418170) {
     case 3:
         play_from_list(SOUNDS_2, R0 = 106);
         if (LEAVE) return;
-        AR0 = GLOBAL(ref, 0x0053FD78u);
+        AR0 = camera_process;
         AR1 = 0x00417200u;
         process_restart();
         EDIT(struct process, AR0)->ar4 = AR6;
@@ -381,7 +381,7 @@ PORT(004185d0) {
     switch (step) {
     case 0:
         he->angles.z = F0 = 4.8_f;
-        AR0 = GLOBAL(ref, 0x0053FD78u);
+        AR0 = camera_process;
         AR1 = 0x00418990u;
         process_restart();
         EDIT(struct process, AR0)->ar4 = AR6;
@@ -514,7 +514,7 @@ PORT(00418c40) {
             }
         }
         if (!step) {
-            GLOBAL(uint8_t, 0x004D3714u) = 0;
+            notes_height = 0;
             port_call(0x004B8290u);
             port_call_with(0x004BC9C0u, 7);        /* models 7 and 8 are no longer needed (guess) */
             port_call_with(0x004BC9C0u, 8);
@@ -550,7 +550,7 @@ PORT(00418f80) {
     parts_from_model();
     if (LEAVE || FLAGS & ZERO) return;
     ref part = AR0;
-    PART(part)->angles = vector{5.9_f, -1.5707963_f, 0.3_f};
+    PART(part)->angles = vector{5.9_f, -1.5708_f, 0.3_f};
     PART(part)->position.x = -0.082_f;
     AR1 = part_with(AR6, R0 = HAND);
     AR0 = part;

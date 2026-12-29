@@ -821,6 +821,7 @@ PORT(0041a8c0) {
     object_show(drawn_fe0c, AR0);
     picture_any(0.4_f, 0.6_f, 0.4_f);
 }
+PORT(0041d930) { picture_any(0.5_f, 0.7_f, 0.4_f); }
 PORT(0041da90) {                            /* for 30 frames */
     if (!step_now()) {
         picture(ALONE, SIZED, 0.35_f);
@@ -1087,7 +1088,7 @@ PORT(0041ea50) {                            /* another model in his place */
 PORT(0041ebd0) {
     play_one_of(0x004ED868u);
     if (LEAVE) return;
-    finish_timer = R0 = 1000;
+    may_touch = R0 = 1000;
     AR0 = 0x004903A0u;
     for_opponent(AR0);
     if (LEAVE) return;

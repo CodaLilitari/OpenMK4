@@ -117,6 +117,19 @@ static void note_press(history of, uint32_t button) {
     process_end();
 }
 
+/* The same for button R0, with the two lists at AR0 and AR1. */
+static void note_press_there(void) {
+    uint32_t button = R0;
+    history_shift(AR1, frames_passed);
+    history_shift(AR0, button);
+    process_end();
+}
+PORT(0045d950) { note_press_there(); }
+PORT(0045d8d0) { note_press(STICK_1, R0); }
+PORT(0045d910) { note_press(STICK_2, R0); }
+PORT(0045d8f0) { note_press(HANDS_1, R0); }
+PORT(0045d930) { note_press(HANDS_2, R0); }
+
 /* No button was pressed, and nothing is in the queue. */
 #define pressed_at(address) GLOBAL(uint32_t, address)  /* when each of the other buttons was pressed last */
 void buttons_reset(void) {

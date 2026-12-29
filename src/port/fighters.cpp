@@ -9,7 +9,6 @@
 
 /* ---- first or second ------------------------------------------------------------------------------------- */
 
-
 /* One of two words in the program's data: the first is the first player's. */
 ref of_player(uint32_t where) {
     AR3 = REF(where);
@@ -627,6 +626,38 @@ void fighter_ready_kept(void) {
 }
 PORT(0045dc50) { fighter_ready_kept(); }
 
+/* A ring of dust where the process says. */
+PORT(00426b90) {
+    never_busy();
+    if (FLAGS & ZERO && object_from_script(REF(0x004E06D0u))) {
+        struct object *dust = OBJECT(AR6);
+        dust->kind = 610;
+        motion_with(R0 = 1);
+        MOTION(AR1)->flags |= SIZED;
+        MOTION(AR1)->size = 0.5_f;
+        F2 = 0.0_f;
+        F3 = SELF->number[0];
+        F4 = SELF->number[1];
+        F5 = 0.75_f;
+        on_circle();
+        dust->position = vector{F6 = F0, 0.0_f, F7 = F1};
+        PART(dust->parts)->angles.x = 0.75_f;
+        AR0 = AR6;
+        R0 = 255;
+        object_plain();
+        list_append(drawn_fe0c, AR0);
+    }
+    if (!LEAVE) process_end();
+}
+PORT(00426af0) {                                   /* a sound half a second later */
+    if (!step_now()) {
+        process_sleep(30, 0x00426AF0u, 1);
+        return;
+    }
+    port_call(0x0048A260u);
+    if (!LEAVE) process_end();
+}
+
 /* He comes down on the ground, with a cloud of dust, a shake and a sound. */
 void dust_at(void) {
     process_start(0x00426B90u, 562);
@@ -775,7 +806,7 @@ PORT(0048e230) { shinnok_again(); }
 /* Running takes R0 off his meter, which begins to fill again after R1 frames. One of the kodes makes it endless. */
 void empty_run_meter(void) {
     R2 = kodes;
-    if (R2 & ENDLESS_RUN) return;
+    if (R2 & KODE_ENDLESS_RUN) return;
     of_player(0x00540F20u);
     *EDIT(uint32_t, AR0) = R1;
     of_player(0x00540F28u);
@@ -830,7 +861,7 @@ void find_winner(void) {
     AR3 = first ? fighter_1_process : fighter_2_process;
     AR1 = first ? REF(0x00538660u) : AR0;
     R0 = *VIEW(uint32_t, AR1);
-    if (GLOBAL(uint32_t, 0x00541694u)) R0 = GLOBAL(uint32_t, 0x004F1608u);
+    if (is_endurance) R0 = rounds_to_win;
 }
 PORT(0048fbe0) { find_winner(); }
 
@@ -888,8 +919,8 @@ void take_hold(void) {
     direction_to_opponent();
     along_line.x = F4;
     along_line.z = F5;
-    GLOBAL(fixed, 0x00538128u) = OBJECT(AR6)->position.x;
-    F0 = GLOBAL(fixed, 0x00538124u) = OBJECT(AR6)->position.z;
+    held_at_x = OBJECT(AR6)->position.x;
+    F0 = held_at_z = OBJECT(AR6)->position.z;
 }
 PORT(0048fa40) { take_hold(); }
 
@@ -903,8 +934,9 @@ void opponent_in_front(void) {
     AR2 = SELF->toward_z;
     F2 = F0 * *VIEW(fixed, AR1);
     F3 = F0 * *VIEW(fixed, AR2);
+    F1 = F3 + o->position.z;
     other->position.x = F0 = F2 + o->position.x;
-    other->position.z = F1 = F3 + o->position.z;
+    other->position.z = F1;
 }
 PORT(0048ff30) { opponent_in_front(); }
 void before_opponent(void) { opponent_calls(0x004EF2ACu /* 0048FF30 */); }
@@ -1024,7 +1056,7 @@ void finish_music(void) {
     camera_does(0x004EF2F8u /* 0048E3B0 */);
     R2 = 60;
     play_numbered();
-    if (!LEAVE) R0 = finish_timer = 4095;
+    if (!LEAVE) R0 = may_touch = 4095;
 }
 PORT(0048e370) { finish_music(); }
 PORT(0048e3b0) { port_call(0x00431350u); if (!LEAVE) wait_forever(); }

@@ -7,7 +7,7 @@
 #include "game.h"
 
 enum { FLASH = 114 };                              /* a kind of object */
-#define GRAVITY     0.0035000001080334187_f
+#define GRAVITY     0.0035_f
 
 /* ---- drops ---------------------------------------------------------------------------------------------- */
 
@@ -133,7 +133,7 @@ PORT(00411530) {
     object_sized();
     MOTION(AR1)->size = 0.5_f;
     MOTION(AR1)->draw = 0x0049D1F0u;               /* only its particles move */
-    OBJECT(AR6)->velocity.y = F0 = -0.004999999888241291_f;
+    OBJECT(AR6)->velocity.y = F0 = -0.005_f;
     process_end();
 }
 
@@ -260,7 +260,7 @@ void flash_begin(void) {
     MOTION(AR1)->size = 0.7_f;
     struct object *o = OBJECT(AR6);
     o->kind = FLASH;
-    o->flags |= GLOBAL(uint32_t, 0x0053C2DCu) >> 16 & MIRRORED;
+    o->flags |= old_random >> 16 & MIRRORED;
     object_go_to(AR6, AR4);
     o->position.y = OBJECT(AR4)->position.y - 0.6_f;
     const struct flat back = towards[AR4 == fighter_2];

@@ -22,9 +22,9 @@ static void begins(uint32_t routine, uint32_t id) {
 #define FIRST_ONES  0x004E2E78u                     /* by character */
 
 void fatality_counts(void) {                       /* a player alone counts them */
-    int8_t alone = GLOBAL(int8_t, 0x00541510u);
-    if (alone == 1 && round_winner == 1) GLOBAL(uint32_t, 0x00541368u)++;
-    if (alone == 2 && round_winner == 2) GLOBAL(uint32_t, 0x00541368u)++;
+    int8_t alone = (int8_t)active_player;
+    if (alone == 1 && round_winner == 1) fatalities_done++;
+    if (alone == 2 && round_winner == 2) fatalities_done++;
 }
 /* The 1998 program keeps some of its data's addresses apart from the data. It puts them in their places by a list: a
  * place and an address, which is a word address there. The scenes' are put in when a fatality begins. */
@@ -45,7 +45,7 @@ static void finish_him(uint32_t list) {
     finishing_move = R0;
     sway();
     if (game_phase == 2) GLOBAL(int8_t, 0x005360C8u) = 1;
-    GLOBAL(ref, 0x005383E4u) = round_winner == 1 ? fighter_2_process : fighter_1_process;
+    the_loser = round_winner == 1 ? fighter_2_process : fighter_1_process;
     port_go_on(GLOBAL(uint32_t, list + 4 * SELF->character));
 }
 PORT(0043bdc0) { finish_him(FIRST_ONES); }
@@ -267,7 +267,7 @@ PORT(0043c870) {
         return;
     }
     if (step == 1) {
-        GLOBAL(uint32_t, 0x00535E84u) = R0 = 1;
+        finish_is_over = R0 = 1;
         AR4 = SELF->opponent;
         process_start(0x0043CA20u, THINGS);
         process_start(0x0043CA50u, THINGS);
@@ -400,7 +400,7 @@ PORT(00464d50) {                           /* it thunders, and he falls to the g
     }
 }
 /* Is the character R0 a woman? Carry is set if so. */
-static void is_woman(void) {
+void is_woman(void) {
     ref ar0 = AR0;
     AR0 = REF(0x004E63D0u);
     for (;;) {
@@ -558,7 +558,7 @@ PORT(00467700) {
 static void in_front(void) {                        /* the two are drawn before everything else */
     R0 = 0;
     picture_set_layer(R0);
-    GLOBAL(uint32_t, 0x005383ACu) = R0 = 500;
+    keep_side = R0 = 500;
 }
 PORT(00464f80) {
     if (!step_now()) {
@@ -614,6 +614,27 @@ PORT(004652c0) {                                   /* two of the blows can be he
 
 /* ---- Johnny Cage (and Goro, who has none of his own) -------------------------------------------------------------------- */
 
+/* A row of sounds that nothing starts any more. */
+PORT(004653e0) {
+    static const struct { uint32_t sound; uint8_t wait; } row[] = {
+        {0, 45}, {1, 12}, {1, 8}, {0x004E08E8u, 20}, {0x004E08ECu, 23}, {0x004E08F0u, 13}, {0x004E08D4u, 15}, {0x004E08E8u, 20},
+        {0x004E08E8u, 33}, {0x004E08D0u, 0}};
+    enum { STEPS = sizeof row / sizeof *row };
+    uint32_t step = step_now();
+    if (step >= STEPS) step = STEPS - 1;
+    if (row[step].sound == 1) {
+        play_random_step();
+    } else if (row[step].sound) {
+        ref ar0 = AR0;
+        R0 = REF(row[step].sound);
+        play_at();
+        if (LEAVE) return;
+        AR0 = ar0;
+    }
+    if (LEAVE) return;
+    if (step == STEPS - 1) process_end();
+    else process_sleep(row[step].wait, 0x004653E0u, step + 1);
+}
 PORT(004657e0) {
     if (!step_now()) {
         process_call(finish_in_middle, 0x004657E0u, 1);

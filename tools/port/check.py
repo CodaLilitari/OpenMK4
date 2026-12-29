@@ -36,8 +36,9 @@ from record_original_traces import SCENARIOS                                # th
 RECORDED = {"arcade": "bf5ff83130e25c4909c8269de9b807b82769d0fc3eb84d453254c9f50aafe7fc",
             "versus": "08ed60cb7a4e948ca27bf92ed328b3853a012c94dc1783fbe65ca4c426f548fd"}
 
-# 32 bits, because the game's pointers are addresses. No optimisation that would make a crash hard to read.
-FLAGS = ["-m32", "-fno-pie", "-O1", "-g", "-Wall", "-Wextra", "-Wshadow"]
+# 32 bits, because the game's pointers are addresses. No optimisation that would make a crash hard to read. And no -fdse:
+# with it, GCC (13.3 at least) forgets a write to a fixed address if only its upper half is read again, as in `R0 >> 16`.
+FLAGS = ["-m32", "-fno-pie", "-O1", "-fno-dse", "-g", "-Wall", "-Wextra", "-Wshadow"]
 C_FLAGS = [*FLAGS, "-std=gnu11", "-Wstrict-prototypes", "-Wmissing-prototypes", "-Wno-pointer-to-int-cast"]
 CXX_FLAGS = [*FLAGS, "-std=c++20", "-Wpedantic", "-Wno-missing-braces", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
 # MK4.EXE wants the addresses from 0x400000 on, where Linux would put the lab itself.
@@ -103,7 +104,7 @@ class Lab:
                 "--stop", str(keys["stop_frame"]), *map(str, options)]
 
     def play(self, fight, *options):
-        result = subprocess.run(self.command(fight, *options), capture_output=True, text=True)
+        result = subprocess.run(self.command(fight, *options), capture_output=True, text=True, errors="replace")
         if result.returncode:
             raise SystemExit(f"{shlex.join(self.command(fight, *options))}\nended with {result.returncode}: {result.stderr[-2000:]}")
         return result.stdout

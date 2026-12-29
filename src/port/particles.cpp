@@ -282,6 +282,28 @@ PORT(0049d420) { particles_lie_down(); }
 PORT(0049d140) { part_drop_particle(); }
 PORT(0049d370) { particles_scatter(AR1); }
 PORT(0049d670) { particles_burst(AR0, AR1); }
+/* All of them on the list AR0 are moved by the vector AR1, or their velocities are multiplied by it. Nothing in the game asks for
+ * it any more. */
+PORT(0049d440) {
+    for (; (R1 = AR0); AR0 = EDIT(struct particle, AR0)->next) {
+        struct particle *it = EDIT(struct particle, AR0);
+        const struct vector *by = VIEW(struct vector, AR1);
+        it->position.x = by->x + it->position.x;
+        it->position.y = by->y + it->position.y;
+        it->position.z = F0 = by->z + it->position.z;
+        MATCHES = it->next != 0;
+    }
+}
+PORT(0049d540) {
+    R1 = AR0;
+    for (; AR0; AR0 = EDIT(struct particle, AR0)->next) {
+        struct particle *it = EDIT(struct particle, AR0);
+        const struct vector *by = VIEW(struct vector, AR1);
+        it->velocity.x = it->velocity.x * by->x;
+        it->velocity.y = it->velocity.y * by->y;
+        it->velocity.z = F0 = it->velocity.z * by->z;
+    }
+}
 PORT(0049d8d0) { object_place_by_process(AR6); }
 PORT(0040a7e0) { process_place_at(AR0, AR4); }
 PORT(0040a870) { process_place(AR0, AR4); }

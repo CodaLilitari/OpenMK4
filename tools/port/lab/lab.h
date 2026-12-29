@@ -41,6 +41,7 @@ void change_mirror(uint32_t address, uint8_t to);  /* one byte of the code in it
 
 /* win32.c */
 void *win32_find(const char *name);
+void *windows_state(size_t *bytes);                /* what the stand-ins keep outside of the game's memory */
 extern uint64_t clock_us;                          /* the game's time: it only passes when the game asks or sleeps */
 extern int (*key_is_down)(int key);
 extern void (*picture_shown)(int width, int height, int bits, const void *pixels, const void *header);

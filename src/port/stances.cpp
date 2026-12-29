@@ -151,12 +151,13 @@ void allow_if_held(uint32_t list) {
     if (any_buttons_do) allow(1);
 }
 PORT(0045f300) { allow_if_held(c->argument[0]); }
-PORT(0045f460) {
-    ref list = REF(c->argument[0]);
+static void only_these_held(uint32_t address) {    /* whatever the cheat says */
+    ref list = REF(address);
     AR0 = fighter_1;
     AR3 = list + 8;
     test_held(VIEW(struct held, AR6 == AR0 ? list : list + 4));
 }
+PORT(0045f460) { only_these_held(c->argument[0]); }
 PORT(0045eaa0) { allow_if_held(0x004E7180u); }
 PORT(0045ebd0) { allow_if_held(0x004E71A0u); }
 PORT(0045f2b0) { allow_if_held(0x004E7210u); }
@@ -251,24 +252,76 @@ void may_finish(void) {
     allow(AR0 == DIZZY);
 }
 PORT(0045e630) { may_finish(); }
-PORT(0045e5f0) {                               /* only in arena 8 */
-    R0 = (uint32_t)the_arena;
-    if (the_arena == 8) {
-        F0 = apart;
-        if (!(F0 > 1.0_f)) {
-            may_finish();
-            return;
-        }
-    }
-    allow(0);
+static void near_to_finish(void) {
+    F0 = apart;
+    if (F0 > 1.0_f) allow(0);
+    else may_finish();
 }
+static void only_in_arena(int32_t which) {
+    R0 = (uint32_t)the_arena;
+    if (the_arena == which) near_to_finish();
+    else allow(0);
+}
+PORT(0045e5c0) { near_to_finish(); }
+PORT(0045e5f0) { only_in_arena(8); }
+PORT(0045e540) { only_in_arena(0); }
+
+/* What goes with a character's buttons for a finishing move asks one of these: how far away the loser stands, and mostly what
+ * else is held down. */
+static void further_to_finish(fixed least) {
+    F0 = apart;
+    if (F0 < least || F0 > 3.0_f) allow(0);
+    else may_finish();
+}
+PORT(0045e500) { further_to_finish(1.0_f); }
+PORT(0045e580) { further_to_finish(1.8_f); }
+#define finishing_is_easy GLOBAL(uint32_t, 0x00541A00u)        /* the cheat */
+static void and_held(uint32_t list) {              /* carry: so far it is right */
+    if (LEAVE || !(FLAGS & CARRY)) return;
+    any_buttons_do = finishing_is_easy;
+    allow_if_held(list);
+    any_buttons_do = 0;
+}
+static void near_and_held(uint32_t list) {
+    near_to_finish();
+    and_held(list);
+}
+PORT(0045e270) {
+    near_to_finish();
+    if (!LEAVE && FLAGS & CARRY) allow_if_held(0x004E70A0u);
+}
+PORT(0045e2a0) { near_and_held(0x004E70C0u); }
+PORT(0045e2f0) { near_and_held(0x004E70E0u); }
+PORT(0045e3b0) { near_and_held(0x004E7100u); }
+PORT(0045e4b0) { near_and_held(0x004E7160u); }
+PORT(0045e460) {
+    further_to_finish(1.8_f);
+    and_held(0x004E7140u);
+}
+PORT(0045e400) {                                   /* the fourteenth time it is asked, all of them held */
+    further_to_finish(1.8_f);
+    if (LEAVE || !(FLAGS & CARRY)) return;
+    only_these_held(0x004E7120u);
+    if (!(FLAGS & CARRY)) return;
+    GLOBAL(uint32_t, 0x00538678u) = R0 = GLOBAL(uint32_t, 0x00538678u) + 1;
+    allow(R0 == 14);
+}
+static void near_and_low_kick_held(void) {         /* for four seconds */
+    near_to_finish();
+    if (LEAVE || !(FLAGS & CARRY)) return;
+    R0 = AR6 == fighter_1 ? low_kick_pressed_1 : low_kick_pressed_2;
+    R1 = frames_passed - R0;
+    allow((int32_t)R1 > 239);
+}
+PORT(0045e200) { near_and_low_kick_held(); }
+PORT(0045e340) { near_and_low_kick_held(); }
 
 /* ---- a weapon on the ground ----------------------------------------------------------------------------------- */
 
 /* One that lies still within a step of him: AR0, and carry. */
 enum { WEAPONS = 96, WEAPONS_END = 111 };         /* their kinds */
 void find_weapon(void) {
-    AR0 = GLOBAL(ref, 0x00533D70u);
+    AR0 = first_in_world;
     for (;;) {
         const struct object *o = VIEW(struct object, AR0);
         R1 = o->kind;
@@ -327,7 +380,6 @@ PORT(0045f010) {                           /* he ducks, and has none yet */
 /* ---- the stick and the buttons ------------------------------------------------------------------------------------ */
 
 enum { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8 };
-#define nobody_plays GLOBAL(uint32_t, 0x00536014u) /* the players' buttons do nothing */
 uint32_t stick(void) {                      /* those of fighter AR6: R0, with the punches and kicks */
     R0 = nobody_plays;
     if (R0) return R0 = 0;
@@ -374,7 +426,6 @@ static void test_running(void) {
 PORT(00460f10) { test_running(); }
 
 /* The original has two sets of tables for how a fighter looks: with a weapon, he holds it. */
-
 
 /* ---- standing -------------------------------------------------------------------------------------------------------- */
 

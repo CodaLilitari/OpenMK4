@@ -127,14 +127,12 @@ static void any_weapon(void) {
     if (!finishing_move) random_below(R0 = 14);
 }
 PORT(004933a0) { any_weapon(); }
-#define look_1 GLOBAL(uint32_t, 0x0053FE44u)
-#define look_2 GLOBAL(uint32_t, 0x0053FE48u)
 void weapon_by_character(void) {
     enum { ANY_WEAPON = 32 };
     R1 = kodes;
     TESTED = R1 & ANY_WEAPON;
     if (TESTED) any_weapon();
-    uint32_t chosen = finishing_move ? 0 : AR7 == fighter_1_process ? look_1 : look_2;
+    uint32_t chosen = finishing_move ? 0 : AR7 == fighter_1_process ? costume_1 : costume_2;
     if (chosen < 2) AR0 = WEAPONS_OF_ALL;
     if (chosen == 2) AR0 = REF(0x005411D0u);
     if (chosen == 3) AR0 = REF(0x00541220u);

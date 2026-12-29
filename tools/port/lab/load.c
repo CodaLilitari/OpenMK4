@@ -40,16 +40,23 @@ static void *map_at(uint32_t address, uint32_t bytes, int protection) {
 /* An import nobody has written yet: say which one, and stop. */
 static void WINAPI missing(const char *name) { fail("the game calls %s, which has no stand-in yet", name); }
 
-/* Each import gets a few bytes of code: they note that Windows was called, and go on in its stand-in. Two do not count,
- * because the game's sounds need them. */
+/* Each import gets a few bytes of code that go on in its stand-in. Some also leave a note, because a trial has no business
+ * with them: when a routine that is called with nonsense shows a message, it was nonsense. */
 int called_windows;
+static int is_noted(const char *name) {
+    static const char *const noted[] = {"MessageBoxA", "MessageBeep", "WriteFile", "RaiseException", "UnhandledExceptionFilter", "RegisterClassA",
+        "CreateWindowExA", "ShowWindow", "SetWindowPos", "SetWindowLongA", "SetMenu", "PostQuitMessage", "DirectDrawCreate", "DirectSoundCreate",
+        "CreateThread", "TerminateThread", "HeapCreate", "HeapDestroy", "TlsAlloc", "RegSetValueExA", "CreateDIBSection"};
+    for (unsigned i = 0; i < sizeof noted / sizeof *noted; i++) if (!strcmp(noted[i], name)) return 1;
+    return 0;
+}
 static uint32_t stand_in(const char *name) {
     static uint8_t *thunks;
     static int used;
     if (!thunks) thunks = mmap(NULL, 65536, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     uint8_t *t = thunks + 16 * used++;
     uint32_t here = (uint32_t)(uintptr_t)t, known = (uint32_t)(uintptr_t)win32_find(name);
-    if (!strcmp(name, "timeGetTime") || !strcmp(name, "mciSendCommandA")) return known;
+    if (known && !is_noted(name)) return known;
     if (known) {
         uint32_t noted = (uint32_t)(uintptr_t)&called_windows, one = 1, to = known - (here + 15);
         t[0] = 0xC7;                               /* mov dword [called_windows], 1; jmp known */

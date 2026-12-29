@@ -51,7 +51,7 @@ static void becomes(ref numbers) {
     AR0 = scratch_a;
     *VECTOR(AR0) = vector{F4 * f->direction.x, f->direction.y, f->direction.z};
     AR2 = AR0;
-    AR1 = GLOBAL(ref, 0x0053FF08u);
+    AR1 = camera_turn;
     rotate(AR0, AR1, AR2);
     AR1 = AR0;
     F0 = 0.1_f;

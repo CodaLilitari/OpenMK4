@@ -12,7 +12,7 @@ static void play_if_any(uint32_t address) { if (sound_at(address)) play_sound(so
 
 /* The one that the word at R0 names. */
 void play_at(void) {
-    if (GLOBAL(int32_t, 0x0053FD40u) < 0 || (int32_t)R0 < 0) return;
+    if ((int32_t)is_silent < 0 || (int32_t)R0 < 0) return;
     AR0 = R0;
     R0 = *VIEW(uint32_t, AR0);
     play_sound((int32_t)R0);

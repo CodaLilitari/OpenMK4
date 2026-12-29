@@ -492,6 +492,7 @@ PORT(00406bb0) { object_stop(AR0); }
 PORT(00406ba0) { AR0 = AR6; object_stop(AR0); }
 PORT(00408600) { object_number_parts(AR0); }
 PORT(004088b0) { object_add_motions(AR0); }
+PORT(00404ed0) { OBJECT(AR0)->angles = vector{F0 = 0.0_f, 0.0_f, 0.0_f}; }
 PORT(004089c0) { if (object_number_parts(AR0)) object_add_motions(AR0); }
 
 /* The lists objects are drawn from. */
@@ -568,8 +569,10 @@ static void with_kind(void (*what)(ref object)) {
     AR0 = ar0;
     R0 = r0;
 }
-PORT(00427f80) { with_kind(object_free); }
-PORT(00427ed0) { with_kind(object_hide); }
+void object_free_of_kind(void) { with_kind(object_free); }
+PORT(00427f80) { object_free_of_kind(); }
+void object_hide_of_kind(void) { with_kind(object_hide); }
+PORT(00427ed0) { object_hide_of_kind(); }
 void object_free_kind(uint32_t kind) {
     uint32_t r0 = R0;
     R0 = kind;
@@ -737,7 +740,7 @@ void picture_set_layer(uint32_t layer) {
 
 /* Empties all lists and stores. */
 void objects_init(void) {
-    GLOBAL(uint32_t, 0x005413BCu) = 0;
+    be_patient = 0;
     port_call(0x004BC6B0u);                        /* and what the PC keeps for them */
     port_call(0x004BCA00u);
     fill_store(object_store, the_objects, 0, sizeof(struct object) / 4, 200);
@@ -862,15 +865,19 @@ void height_from_part(void) {
 PORT(004092a0) { height_from_part(); }
 
 /* One object, or all on a list, are not drawn any more. */
-static void object_unseen(void) {
+void object_unseen(void) {
     R0 = OBJECT(AR0)->flags |= HIDDEN;
+    set_flag(CARRY, 0);
+}
+void object_seen(void) {
+    OBJECT(AR0)->flags &= ~(uint32_t)HIDDEN;
     set_flag(CARRY, 0);
 }
 void all_unseen(ref list) {
     list_visit(list, 0x00409320u, object_unseen);
 }
 PORT(00409320) { object_unseen(); }
-PORT(00409350) { OBJECT(AR0)->flags &= ~(uint32_t)HIDDEN; set_flag(CARRY, 0); }
+PORT(00409350) { object_seen(); }
 PORT(00409380) { all_unseen(drawn_fe0c); }
 PORT(004093a0) { all_unseen(drawn_fe08); }
 PORT(004093c0) { all_unseen(world_objects); }

@@ -4,30 +4,23 @@
  */
 #include "game.h"
 
-#define alternate_1 GLOBAL(uint32_t, 0x005380F8u)      /* the other fighter of a pair, who takes turns with the first */
-#define alternate_2 GLOBAL(uint32_t, 0x005381D0u)
-#define in_pairs    GLOBAL(uint32_t, 0x0053FF84u)
-
 /* What was chosen for the match, so that a round can begin with it again. */
-#define chosen_1    GLOBAL(uint32_t, 0x00538710u)
-#define chosen_2    GLOBAL(uint32_t, 0x00535E20u)
-#define chosen_other_1 GLOBAL(uint32_t, 0x00535E5Cu)
-#define chosen_other_2 GLOBAL(uint32_t, 0x0053814Cu)
 struct looks { uint32_t of[2]; };
-#define the_looks    GLOBAL(struct looks, 0x0053FE44u)
+#define the_looks    GLOBAL(struct looks, 0x0053FE44u)       /* costume_1 and costume_2 */
 #define chosen_looks GLOBAL(struct looks, 0x0053FE4Cu)
 
 /* ---- the arena --------------------------------------------------------------------------------------------- */
 
 enum { ARENAS = 10 };
-PORT(00422070) {
+void arena_next(void) {
     int32_t next = the_arena + 1;
     the_arena = next >= ARENAS ? 0 : next;
     R0 = (uint32_t)the_arena;
 }
+PORT(00422070) { arena_next(); }
 
 /* Its music. */
-PORT(00422090) {
+void arena_music(void) {
     R0 = (uint32_t)the_arena;
     AR0 = R0 + REF(0x004DDD18u);
     R2 = *VIEW(uint32_t, AR0);
@@ -35,18 +28,21 @@ PORT(00422090) {
     if (game_phase != 2) R1 = round_number - 1 > 1 ? 1 : (uint32_t)(round_number - 1);
     play_sound((int16_t)R2);
 }
+PORT(00422090) { arena_music(); }
 
 /* ---- both fighters ------------------------------------------------------------------------------------------- */
 
 /* Is anybody playing, or are both? Carry. */
-PORT(00427e90) {
+void somebody_plays(void) {
     R0 = first_human ? first_human : second_human;
     set_flag(CARRY, R0 != 0);
 }
-PORT(004282b0) {
+PORT(00427e90) { somebody_plays(); }
+void both_are_players(void) {
     R0 = first_human ? second_human : first_human;
     set_flag(CARRY, R0 != 0);
 }
+PORT(004282b0) { both_are_players(); }
 
 /* The direction from the first to the second: (R4, R5), and R6 is the distance. */
 PORT(004232d0) {
@@ -84,10 +80,10 @@ PORT(004227a0) {
 /* ---- between rounds and matches --------------------------------------------------------------------------------- */
 
 #define MEAT 0x0053FD68u                            /* for each player: he has the body of Meat (OpenMKGold's docs/meat.md) */
-static void nobody_is_meat(void) { R0 = GLOBAL(uint32_t, MEAT) = GLOBAL(uint32_t, MEAT + 4u) = 0; }
+void nobody_is_meat(void) { R0 = GLOBAL(uint32_t, MEAT) = GLOBAL(uint32_t, MEAT + 4u) = 0; }
 PORT(00421c10) { nobody_is_meat(); }
 /* The words about how the character R0 looks, eight for each. One who has none looks like the next, the last like the first. */
-static void looks_of(void) {
+void looks_of(void) {
     AR0 = REF(0x004EE2D0u);
     int32_t at = 8 * (int32_t)R0;
     for (;;) {
@@ -123,7 +119,7 @@ void own_colours(void) {
     change_look(3, 4, 1);
 }
 PORT(0048cf40) { own_colours(); }
-static void which_player(void) { R0 = (OBJECT(AR6)->state & 0x3000) >> 12; }
+void which_player(void) { R0 = (OBJECT(AR6)->state & 0x3000) >> 12; }
 PORT(0048bb30) { which_player(); }
 void is_meat(void) {
     ref ar0 = AR0;
@@ -141,12 +137,12 @@ void until_he_fights(void) {
 }
 PORT(0048d060) { until_he_fights(); }
 
-static void callbacks_reset(void) { R0 = GLOBAL(uint32_t, 0x00533D2Cu) = GLOBAL(uint32_t, 0x00536014u) = 0; }
+static void callbacks_reset(void) { R0 = reads_disc = nobody_plays = 0; }
 PORT(00420090) { callbacks_reset(); }
 
 /* Before the first match. */
 PORT(00422290) {
-    R0 = GLOBAL(uint32_t, 0x0053FD40u) = 0;
+    R0 = is_silent = 0;
     AR2 = 0x004200B0u;
     R2 = 0x1000;
     process_create(AR2);
@@ -163,7 +159,7 @@ PORT(00422290) {
 }
 
 /* At the start of a match. */
-PORT(00422370) {
+void choice_is_kept(void) {
     GLOBAL(uint32_t, 0x0054180Cu) = GLOBAL(uint32_t, 0x00541810u) = 0;
     chosen_1 = character_1;
     chosen_2 = character_2;
@@ -172,6 +168,14 @@ PORT(00422370) {
     chosen_looks = the_looks;
     R0 = 1;
     round_number = 1;
+}
+PORT(00422370) { choice_is_kept(); }
+void choice_comes_back(void) {
+    character_1 = chosen_1;
+    character_2 = chosen_2;
+    alternate_1 = chosen_other_1;
+    alternate_2 = chosen_other_2;
+    the_looks = chosen_looks;
 }
 
 /* In pairs the two take turns: the first of each in odd rounds. */
@@ -185,6 +189,11 @@ static void change_places(void) {
     the_looks = chosen_looks;
 }
 
+PORT(004225e0) {
+    TESTED = (uint32_t)round_number & 1;
+    change_places();
+}
+
 int plays_in_pairs(void) {
     R0 = game_phase;
     if (game_phase != 2) R0 = in_pairs;
@@ -195,10 +204,10 @@ int plays_in_pairs(void) {
 PORT(00423860) { plays_in_pairs(); }
 
 /* A new game starts without kodes, unless they were kept on purpose. */
-static void kodes_reset(void) {
+void kodes_reset(void) {
     R0 = 0;
-    if (!GLOBAL(int8_t, 0x0053FFC0u)) kodes = 0;
-    GLOBAL(uint8_t, 0x0053FFC0u) = 0;
+    if (!(int8_t)kodes_stay) kodes = 0;
+    kodes_stay = 0;
     GLOBAL(uint32_t, 0x00538758u) = GLOBAL(uint32_t, 0x005386C8u) = 0;
 }
 PORT(004238a0) { kodes_reset(); }
@@ -213,12 +222,10 @@ static void refill(fixed *health, fixed *meter) {
 PORT(00422690) { refill(&health_1, &run_meter_1); }
 PORT(004226d0) { refill(&health_2, &run_meter_2); }
 
-#define endurance       GLOBAL(uint32_t, 0x00541694u)
-#define endurance_start GLOBAL(uint32_t, 0x0054136Cu)
 static void refill_both(void) {
-    int goes_on = endurance == 1 && !endurance_start;
+    int goes_on = is_endurance == 1 && !endurance_begins;
     if (!goes_on) {
-        endurance_start = 0;
+        endurance_begins = 0;
         F0 = 1.0_f;
         health_1 = run_meter_1 = health_2 = run_meter_2 = 1.0_f;
         return;
@@ -239,8 +246,8 @@ PORT(004223d0) {
     if (plays_in_pairs()) change_places();
     R0 = game_phase;
     if (game_phase == 2) kodes_reset();
-    GLOBAL(fixed, 0x005383F4u) = GLOBAL(fixed, 0x00538364u) = 1.0_f;
-    if (round_number == 1) GLOBAL(uint32_t, 0x00538660u) = GLOBAL(uint32_t, 0x00535E24u) = 0;
+    part_taken_2 = part_taken_1 = 1.0_f;
+    if (round_number == 1) rounds_1 = rounds_2 = 0;
     static const uint32_t none[] = {
         0x0053FD70u, 0x0053FD74u, 0x00538678u, 0x00538708u, 0x0053C2CCu, 0x0053FD48u, 0x00535E14u, 0x005383ACu, 0x00535E74u,
         0x00535F14u, 0x0052B6A4u, 0x00535F18u, 0x005386B0u, 0x0053FD04u, 0x005383B0u, 0x00535E84u, 0x00538490u, 0x00528A7Cu,
@@ -254,7 +261,7 @@ PORT(004223d0) {
 
 /* Which costume the fighter AR6 has on: R0, and zero is set for the first. */
 void own_costume(void) {
-    R0 = AR6 == fighter_1 ? GLOBAL(uint32_t, 0x00538490u) : GLOBAL(uint32_t, 0x00528A7Cu);
+    R0 = AR6 == fighter_1 ? look_1 : look_2;
     set_flag(ZERO, !R0);
 }
 PORT(004ac0e0) { own_costume(); }

@@ -555,7 +555,7 @@ static void jump_to_left(void) { F0 = opponent_on_right() ? -0.055_f : 0.055_f; 
 PORT(0046fbd0) { jump_to_right(); }
 PORT(0046fc10) { jump_to_left(); }
 static void watch_from_above(void) {
-    R0 = GLOBAL(uint32_t, 0x00538340u);
+    R0 = rung;
     if ((int32_t)R0 > 1) set_hook_at(0x004E98F4u /* 0046FD20 */);
 }
 PORT(0046fd00) { watch_from_above(); }
@@ -670,7 +670,7 @@ PORT(0046fd20) {
 }
 static int drone_jumps(void) {                     /* and it is not the easiest game, and he is high enough */
     if (is_human(AR6)) return 0;
-    R0 = GLOBAL(uint32_t, 0x00538340u);
+    R0 = rung;
     if ((int32_t)R0 <= 1) return 0;
     own_height();
     return !(0.5_f > F0);

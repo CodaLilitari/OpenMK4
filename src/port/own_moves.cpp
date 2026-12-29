@@ -354,13 +354,12 @@ static void say_name(uint32_t character) {
     if (character < 16) play_sound(names[character]);
 }
 static void read_two(uint32_t first, uint32_t second) {     /* what belongs to two characters, from the disc */
-    ((void (*)(uint32_t, uint32_t, uint32_t, uint32_t))0x004BD920)(first, second, the_arena + 18, 29);
+    characters_read(first, second);
 }
 
 /* A picture asks for patience meanwhile, and nothing else moves. */
-#define be_patient GLOBAL(ref, 0x005413BCu)
 #define SHOWS_PATIENCE 0x004AA830u
-static void patience_over(void) {
+void patience_over(void) {
     ref ar0 = AR0;
     AR0 = be_patient;
     object_free(AR0);
@@ -368,7 +367,7 @@ static void patience_over(void) {
     AR0 = ar0;
 }
 PORT(004aa8d0) { patience_over(); }
-static void shows_patience(void) {
+void shows_patience(void) {
     if (step_now()) {
         paused_by = 0;
         process_return();
@@ -381,7 +380,7 @@ static void shows_patience(void) {
     patience_over();
     ((void (*)(uint32_t, uint32_t))0x004A1F70)(0x004D0250u, 100 << 16);
     be_patient = AR0;
-    GLOBAL(uint32_t, 0x005414D0u) = 256;
+    all_light = 256;
     paused_by = SHOWS_PATIENCE;
     process_sleep(4, SHOWS_PATIENCE, 1);
 }
@@ -435,10 +434,6 @@ PORT(00469900) {                           /* he glows, and turns to the other s
 }
 
 /* Fights in pairs: whoever has lost makes room for the other one of his pair, who comes in with a leap. */
-#define partner_1 GLOBAL(ref, 0x005360E0u)
-#define partner_2 GLOBAL(ref, 0x005360E4u)
-#define partner_character_1 GLOBAL(uint32_t, 0x005380F8u)
-#define partner_character_2 GLOBAL(uint32_t, 0x005381D0u)
 #define NEXT_OF_PAIR 0x004694B0u
 PORT(004694b0) {
     uint32_t step = step_now();
@@ -456,7 +451,7 @@ PORT(004694b0) {
             fighter_2_process = AR7;
             fighter_2 = AR5;
             partner_2 = 0;
-            R1 = character_2 = partner_character_2;
+            R1 = character_2 = alternate_2;
             R0 = 2;
             AR0 = fighter_1_process;
             AR1 = fighter_1;
@@ -466,7 +461,7 @@ PORT(004694b0) {
             fighter_1_process = AR7;
             fighter_1 = AR5;
             partner_1 = 0;
-            R1 = character_1 = partner_character_1;
+            R1 = character_1 = alternate_1;
             R0 = 1;
             AR0 = fighter_2_process;
             AR1 = fighter_2;
@@ -495,7 +490,9 @@ PORT(004694b0) {
         process_call(shows_patience, NEXT_OF_PAIR, 3);
         return;
     }
-    read_two(character_1, character_2);
+    uint32_t first = VIEW(struct process, fighter_1_process)->character, second = VIEW(struct process, fighter_2_process)->character;
+    if (first == SHINNOK || second == SHINNOK) read_two(character_1, character_2);          /* he may be somebody else at the moment */
+    else read_two(first, second);
     patience_over();
     R2 = 0x1B58;
     play_numbered();

@@ -135,7 +135,7 @@ static void until_nearly_down(uint32_t then) {
 static void falls(uint32_t then) { stack_push(then); wait_to_fall(); }
 static void both_apart(fixed speed) {
     doing(0x1011);
-    finish_timer = R0 = 5;
+    may_touch = R0 = 5;
     F0 = speed;
     F1 = 0.0_f;
     before_opponent();
@@ -164,7 +164,7 @@ static void slower_ahead(void) { F0 = OBJECT(AR6)->velocity.x = OBJECT(AR6)->vel
 void bounce_off_far(void) {
     doing(0x1010);
     clear_hook();
-    finish_timer = R0 = 5;
+    may_touch = R0 = 5;
     F0 = 0.5_f;
     F1 = 0.0_f;
     before_opponent();
@@ -472,7 +472,7 @@ static void slide_lands(void) {
         return;
     }
     happens_now(2);
-    finish_timer = R0 = 15;
+    may_touch = R0 = 15;
     do_script(0x004EB4E0u);
 }
 static void slide_over(void) { arm_back_and_over(0x0047DE50u); }
@@ -541,7 +541,7 @@ static void picture_and_on(void) {
     AR4 = stack_pop();
     frame_play();
     if (LEAVE) return;
-    finish_timer = R0 = 2;
+    may_touch = R0 = 2;
     process_sleep(1, 0x0047EFE0u, 1);
 }
 PORT(0047efe0) { picture_and_on(); }
@@ -753,7 +753,7 @@ PORT(0047e6a0) {
 /* ---- Sonya: a kick upwards (40006), a grip with the legs (40007), and a cartwheel (40013) ----------------------------------------------- */
 
 PORT(0047e1d0) { R0 = SELF->spare[6] = 1026; doing(513); state_set(0x20); do_script(0x004EB5A8u); }
-static void height_and_wait(void) { finish_timer = R0 = 3; own_height(); }
+static void height_and_wait(void) { may_touch = R0 = 3; own_height(); }
 PORT(0047e680) { height_and_wait(); }
 static void slows_all(void) { speed_up(F4); F0 = OBJECT(AR6)->velocity.y = F4 * OBJECT(AR6)->velocity.y; }
 PORT(0047e630) { slows_all(); }
@@ -1130,7 +1130,7 @@ static void torpedo(void) {
     doing(514);
     go_towards(F0 = 0.15_f);
     put_velocity_aside();
-    finish_timer = R0 = 10;
+    may_touch = R0 = 10;
     he_in_air();
     if (FLAGS & CARRY) do_script(0x004EB428u);
     else torpedo_low();
@@ -1147,7 +1147,7 @@ static void torpedo_over(void) {
 }
 PORT(0047d6d0) { torpedo_over(); }
 PORT(0047d730) {
-    finish_timer = R0 = 2;
+    may_touch = R0 = 2;
     frame_run();
     if (LEAVE) return;
     if (FLAGS & ZERO) OBJECT(AR6)->frame = (int32_t)(R0 = 20);
@@ -1192,7 +1192,7 @@ PORT(0047d840) {                           /* he pushes him to the edge */
         over = F0 > F1;
     }
     if (!over) {
-        finish_timer = R0 = 3;
+        may_touch = R0 = 3;
         process_sleep(1, 0x0047D840u, 1);
         return;
     }
@@ -1328,7 +1328,7 @@ PORT(0047cf80) {
     }
     process_sleep(1, STAMPS, 3);
 }
-PORT(00480f90) { finish_timer = R0 = 1; }
+PORT(00480f90) { may_touch = R0 = 1; }
 #define STAMPS_ON 0x0047D1F0u
 static void stamp_sound(void) {
     uint32_t r4 = R4;
@@ -1701,7 +1701,7 @@ PORT(0047c2f0) {
                     return;
                 }
                 face_opponent();
-                finish_timer = R0 = 90;
+                may_touch = R0 = 90;
                 R0 = 8;
                 opponent_suffers();
                 if (LEAVE) return;
@@ -1796,7 +1796,7 @@ PORT(00478f30) {
     case 0:
         happens_now(17);
         doing(0x2014);
-        R0 = GLOBAL(uint32_t, 0x005383ACu) = 22;
+        R0 = (uint32_t)(keep_side = 22);
         play_from_list(SOUNDS_2, 99);
         if (LEAVE) return;
         animation_runs(REF(0x004FEBC4u));
@@ -2469,3 +2469,81 @@ PORT(00479f50) {
     if (FLAGS & CARRY) shadow_shakes();
     else process_sleep(1, SHADOW_PUNCH, 1);
 }
+
+/* ---- moves that nobody has the buttons for ---------------------------------------------------------------------------------- */
+
+/* He hits every twelve frames for as long as the button is held, and the stick steers him. */
+enum { HITS_ON = 0x00480830u, HITS_ARE_OVER = 0x004809D0u, EVERY = 12 };
+PORT(004807c0) {
+    SELF->spare[6] = 790;
+    doing(1031);
+    do_script(0x004EB838u);
+}
+static void hits_are_over(void) {
+    switch (step_now()) {
+    case 0:
+        state_set(8);
+        if (LEAVE) return;
+        doing(0x100F);
+        go_back(0x004EB850u);
+        if (LEAVE) return;
+        object_stop(AR6);
+        if (!LEAVE) process_sleep(4, HITS_ARE_OVER, 1);
+        return;
+    case 1:
+        fighter_stop(AR6);
+        if (!LEAVE) process_sleep(8, HITS_ARE_OVER, 2);
+        return;
+    }
+    move_over();
+}
+PORT(004809d0) { hits_are_over(); }
+static void hits_again(void) {
+    play_from_list(SOUNDS_2, R0 = 29);
+    if (LEAVE) return;
+    R0 = 22;
+    try_blow(BLOWS_3);
+}
+PORT(004809a0) { hits_again(); }
+static void hits_on(void) {
+    while (step_now()) {
+        if (round_is_over()) return;
+        R5--;
+        MATCHES = !R5;
+        int now = !R5;
+        if ((int32_t)R5 <= 0) R5 = EVERY;
+        uint32_t frames = R5;
+        if (now) {
+            hits_again();
+            if (LEAVE) return;
+        }
+        if (R7 == 1 || (int32_t)opponent_blows() >= 3) {
+            if (!LEAVE) hits_are_over();
+            return;
+        }
+        speed_up(F0 = 0.7_f);
+        if (LEAVE) return;
+        F7 = 0.6_f;
+        steered();
+        if (LEAVE) return;
+        both_ports();
+        R5 = frames;
+        R2 = AR6 == fighter_1 ? 1 : 16;
+        TESTED = R2 & R1;
+        if (!TESTED) {
+            move_over();
+            return;
+        }
+    }
+    process_sleep(1, HITS_ON, 1);
+}
+PORT(00480830) { hits_on(); }
+PORT(00480800) {
+    play_from_list(SOUNDS_2, R0 = 29);
+    if (LEAVE) return;
+    R5 = EVERY;
+    hits_on();
+}
+PORT(0047d6c0) { do_script(0x004EB440u); }
+PORT(00484140) { do_script(0x004EC820u); }
+PORT(0047dc10) { OBJECT(AR6)->velocity.x = F0 = OBJECT(AR6)->velocity.x * 0.6_f; }

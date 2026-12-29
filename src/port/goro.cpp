@@ -75,7 +75,7 @@ static void hop_from_next(void) {
 PORT(0043a620) { hop_from_next(); }
 PORT(0043a660) { hop_if_still(); hop_from_next(); }
 void weapons_hop(void) {
-    AR0 = GLOBAL(ref, 0x00533D70u);
+    AR0 = first_in_world;
     hop_if_still();
     hop_from_next();
 }

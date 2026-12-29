@@ -53,7 +53,7 @@ static void part_turn(ref part, uint32_t packed) {
 }
 
 /* Turns a part and all below it, by the angles that follow one another from AR1 on. */
-static void part_unpack_angles(void) {
+void part_unpack_angles(void) {
     ref part = AR0;
     part_turn(part, *VIEW(uint32_t, AR1++));
     R0 = 0x00407620u;

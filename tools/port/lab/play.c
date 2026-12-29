@@ -152,7 +152,7 @@ static void step(void) {                           /* in the place of GAME_STEP 
     check_new_frame();
     ((void (*)(void))(uintptr_t)(GAME_STEP + MIRROR))();
     if (trace) write_frame();
-    if (FRAME % 50 == 0 && WORD(FIGHTER_1)) {
+    if (FRAME % 50 == 0 && (WORD(FIGHTER_1) || someone_chooses())) {
         if (trial_rounds) trials_now(trial_rounds);
         if (move_frames) moves_now(move_rounds, move_frames);
     }

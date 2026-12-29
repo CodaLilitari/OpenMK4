@@ -331,7 +331,7 @@ static void bounces(void) {
 PORT(00440420) { bounces(); }
 PORT(00440220) {                           /* what comes close enough hits the glass first */
     (void)step_now();
-    for (AR0 = GLOBAL(ref, 0x00533D70u);; AR0 = *VIEW(ref, AR0)) {
+    for (AR0 = first_in_world;; AR0 = *VIEW(ref, AR0)) {
         set_flag(ZERO, !AR0);
         if (!AR0) break;
         struct object *it = OBJECT(AR0);
@@ -867,6 +867,7 @@ static void bit_flies(void) {                 /* the object AR0, from the place 
     it->velocity.z = F0;
     tumbles(0.03_f);
 }
+PORT(00442bb0) { bit_flies(); }
 static void bits_fly(void) {                  /* 16 of four kinds, fewer if the arcade was busy */
     static const struct { ref model; uint8_t many, few; } bits[] = {
         {REF(0x00509354u), 2, 1}, {REF(0x00509370u), 3, 1}, {REF(0x0050938Cu), 4, 2}, {REF(0x005093A8u), 3, 1}};

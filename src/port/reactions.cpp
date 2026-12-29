@@ -306,7 +306,7 @@ PORT(00488b10) {
 
 /* Before any of them: whatever he was doing is over. */
 static void undo_freeze(void);
-static void forgets_all(void) {
+void is_hit(void) {
     OBJECT(AR6)->flags &= ~(uint32_t)HIDDEN;
     AR0 = SELF->weapon;
     if (AR0) {
@@ -363,7 +363,7 @@ static void forgets_all(void) {
     AR1 = SELF->opponent;
     EDIT(struct process, AR0)->opponent = AR1;
 }
-PORT(00481060) { forgets_all(); }
+PORT(00481060) { is_hit(); }
 PORT(00481330) { R0 = 46; opponent_reacts(); if (!LEAVE) process_end(); }
 
 /* Frozen: he shows himself in other colours, shivers and comes to again. A second time it is the other one who freezes. */
@@ -960,7 +960,7 @@ PORT(00482980) { sound_104(); if (!LEAVE) do_script(0x004EC158u); }
 PORT(004829f0) {                                                      /* 30 */
     face_opponent();
     if (LEAVE) return;
-    OBJECT(AR6)->angles.y = F0 = OBJECT(AR6)->angles.y + 3.1428571_f;
+    OBJECT(AR6)->angles.y = F0 = OBJECT(AR6)->angles.y + 3.14286_f;
     do_script(0x004EC188u);
 }
 PORT(00482a30) { script(0x004EC1A8u); }
@@ -1065,8 +1065,8 @@ PORT(00483700) { drops(0x004EC700u); }                           /* 162 */
 
 PORT(00483720) { script(0x004ED2E0u); }                            /* 182 */
 PORT(00483730) {                                                    /* 175 */
-    GLOBAL(ref, 0x005383E4u) = AR7;                /* nothing reads it here */
-    GLOBAL(uint32_t, 0x00535E74u) = R0 = 1800;
+    the_loser = AR7;                /* nothing reads it here */
+    no_edge = R0 = 1800;
     drop_weapon();
     if (!LEAVE) do_script(0x004ED2E8u);
 }
@@ -1216,14 +1216,14 @@ static void hit_as(uint32_t what) {     /* 2013, 1013 */
     do_script(0x004EC7E0u);
 }
 PORT(00483dd0) { hit_as(R0); }
-PORT(00483d90) { forgets_all(); if (!LEAVE) hit_as(0x2013); }                     /* 45 */
-PORT(00483db0) { forgets_all(); if (!LEAVE) hit_as(0x1013); }                     /* 41 */
+PORT(00483d90) { is_hit(); if (!LEAVE) hit_as(0x2013); }                     /* 45 */
+PORT(00483db0) { is_hit(); if (!LEAVE) hit_as(0x1013); }                     /* 41 */
 PORT(00483ca0) {                                                   /* 173 */
     if (step_now()) {
         next_move();
         return;
     }
-    forgets_all();
+    is_hit();
     if (LEAVE) return;
     smoke_rises();
     he_in_air();
@@ -1390,7 +1390,7 @@ PORT(004847b0) {                                                    /* 105 */
     do_script(0x004EC868u);
 }
 PORT(004847f0) {                                                      /* 85 */
-    R0 = finish_timer = 0;
+    R0 = may_touch = 0;
     opponent_ahead(-1.0_f, 1.5_f);
     if (!LEAVE) do_script(0x004EC888u);
 }
@@ -1698,7 +1698,7 @@ PORT(004858b0) {                                                      /* 91 */
     turn_over();
     do_script(0x004ECA08u);
 }
-PORT(004858f0) { R0 = finish_timer = 0; state_clear(0x80); do_script(0x004ECA50u); }         /* 79 */
+PORT(004858f0) { R0 = may_touch = 0; state_clear(0x80); do_script(0x004ECA50u); }         /* 79 */
 PORT(00485920) {
     R0 = 0;
     AR1 = REF(0x004FE618u);
@@ -1769,8 +1769,8 @@ static void along(void) {
     OBJECT(AR6)->position.z = F1;
 }
 static void along_from_throw(void) {
-    F0 = GLOBAL(fixed, 0x00538128u);
-    F1 = GLOBAL(fixed, 0x00538124u);
+    F0 = held_at_x;
+    F1 = held_at_z;
     along();
 }
 static void along_whole(fixed part) { F6 = part; F3 = 1.0_f; along_from_throw(); }
@@ -1913,7 +1913,7 @@ PORT(00486800) {                                                   /* 168 */
     do_script(0x004ECE20u);
 }
 PORT(00487230) {                                                      /* 214 */
-    GLOBAL(uint32_t, 0x005383ACu) = R0 = 120;
+    keep_side = R0 = 120;
     both_same_way();
     slides();
     do_script(0x004ECEC8u);
@@ -2092,7 +2092,7 @@ void on_spiral(void) {
     F2 = angle;
 }
 static void whirl(void) {
-    finish_timer = R0 = 2;
+    may_touch = R0 = 2;
     F5 = F6;
     F2 = F7;
     F3 = OBJECT(AR5)->position.x;
@@ -2397,7 +2397,7 @@ PORT(00488d60) {                                                    /* 172 */
 
 PORT(004813b0) {                                                     /* 176 */
     turn_over();
-    GLOBAL(uint32_t, 0x00535E74u) = R0 = 600;
+    no_edge = R0 = 600;
     animation_runs_at(0x00540B68u);
     AR1 = the_camera;
     F0 = OBJECT(AR1)->position.y += 1.5_f;

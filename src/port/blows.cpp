@@ -17,7 +17,6 @@ struct blow {
 static_assert(sizeof(struct blow) == 6 * 4, "a blow is 6 words");
 enum { LOW = 1, SPECIAL = 2 };                     /* LOW: only who ducks can block it */
 
-
 /* ---- the boxes --------------------------------------------------------------------------------------------- */
 
 #define facing   GLOBAL(fixed, 0x00535E2Cu)        /* 1, or -1 if he looks away from the opponent */
@@ -215,7 +214,7 @@ void take_health(void) {
     uint32_t character = VIEW(struct process, AR2)->character;
     fixed damage = (character == GORO ? 0.5_f : 1.0_f) * F0;
     AR2 = SELF->opponent;
-    fixed part = AR2 == fighter_2 ? GLOBAL(fixed, 0x005383F4u) : GLOBAL(fixed, 0x00538364u);
+    fixed part = AR2 == fighter_2 ? part_taken_2 : part_taken_1;
     if (0.0_f > part || part > 1.0_f) part = 1.0_f;
     F0 = damage = part * damage;
     AR1 = SELF->opponent_process;

@@ -8,9 +8,8 @@
 
 /* ---- how they begin -------------------------------------------------------------------------------------------------- */
 
-#define the_loser  GLOBAL(ref, 0x005383E4u)        /* his process */
-#define place_1    GLOBAL(uint32_t, 0x0052B698u)   /* the two places for models that the scene has (places.cpp) */
-#define place_2    GLOBAL(uint32_t, 0x0052B69Cu)
+#define model_place_1 GLOBAL(uint32_t, 0x0052B698u)   /* the two places for models that the scene has (places.cpp) */
+#define model_place_2 GLOBAL(uint32_t, 0x0052B69Cu)
 
 static void waits_on(uint32_t routine) { process_sleep(100, routine, 1); }
 static void no_place(void) {                       /* nothing comes of it */
@@ -31,7 +30,7 @@ static void others_stop(void) {                    /* the two lose their weapons
 static void no_more_fight(void) {
     R0 = game_phase;
     if (R0 != 2) R0 = game_phase = 11;
-    R0 = finish_timer = 4095;
+    R0 = may_touch = 4095;
 }
 PORT(00446890) {
     no_more_fight();
@@ -56,14 +55,14 @@ static void scene(void) {
         no_place();
         return;
     }
-    place_1 = R1 = R0;
+    model_place_1 = R1 = R0;
     place_keep();
     place_find();
     if ((int32_t)R0 < 0) {
         no_place();
         return;
     }
-    place_2 = R1 = R0;
+    model_place_2 = R1 = R0;
     place_keep();
     R1 = character_1;
     R0 = fighter_1;
@@ -79,11 +78,11 @@ static void scene(void) {
     AR0 = VIEW(ref, AR1)[1];
     set_flag(ZERO, !AR0);
     if (AR0) {
-        R1 = place_1;
+        R1 = model_place_1;
         model_read_into();
         if (LEAVE) return;
     }
-    R1 = place_2;
+    R1 = model_place_2;
     AR0 = REF(0x005091DCu);
     model_read_into();
     if (LEAVE) return;
@@ -593,7 +592,7 @@ PORT(0043d8f0) {                              /* both turn, a little faster ever
 PORT(0043dba0) {                            /* he flies */
     process_kill_id(146);
     process_start(0x0043EBD0u, 146);
-    GLOBAL(uint32_t, 0x00535E74u) = R0 = 4095;
+    no_edge = R0 = 4095;
     OBJECT(AR6)->spin.y = F0 = -0.22_f;
     motions_start_over();
     parts_find_places();

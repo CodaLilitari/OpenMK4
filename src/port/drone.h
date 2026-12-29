@@ -7,7 +7,6 @@
 
 #include "game.h"
 
-#define difficulty   GLOBAL(int32_t, 0x00538340u)      /* as set, from 0 */
 #define decided      GLOBAL(uint32_t, 0x005383F8u)     /* he has thought of something */
 #define fight_began  GLOBAL(uint32_t, 0x00536058u)     /* the frame it did */
 

@@ -63,6 +63,7 @@ extern uint32_t crash_at, crash_on;                /* where the last one that we
 
 void trials_read(FILE *routines);
 void trials_now(int rounds);
+int someone_chooses(void);                         /* characters: there are no fighters, but the board is up */
 void trials_report(const char *path);              /* how much of the originals ran in a comparison; the file gets the rest */
 int  fresh_after(int counted);
 extern int last_fresh;                             /* how many stretches of code the last comparison was the first to reach */
@@ -73,8 +74,7 @@ extern FILE *sums;                                 /* a line for each simulated 
 
 extern uint32_t seed;
 uint32_t dice(void);
-extern int went_outside;                           /* a stand-in for Windows did something that can't be repeated */
-extern int called_windows;                         /* one of its functions was called; a trial has no business there */
+extern int called_windows;                         /* a function of Windows was called with which a trial has no business */
 
 /* ---- looking for a difference -------------------------------------------------------------------------------------------- */
 

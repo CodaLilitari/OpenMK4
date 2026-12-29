@@ -1237,7 +1237,6 @@ static void bolt_at_angle(fixed angle, fixed up) {
 PORT(00499f80) { bolt_at_angle(-1.0_f, 0.2_f); }
 PORT(00499fe0) { bolt_at_angle(1.0_f, -0.2_f); }
 
-
 /* ---- Scorpion: a spear on a rope (20006) ------------------------------------------------------------------------------------------------------------- */
 
 /* The rope is made of the spear's own parts. They are taken off it at first, and put back one after the other as it flies;
@@ -1324,7 +1323,7 @@ static void piece_goes(void) {                     /* one from the third part. Z
     AR0 = part;
     part_free(AR0, AR6);
     AR0 = AR3;
-    F0 = PART(AR0)->position.z = -0.58067799_f;
+    F0 = PART(AR0)->position.z = -0.58068_f;
     AR1 = SELF->spare[ROPE_2];
     if (AR3) list_prepend(AR1, AR0);
     short_piece();

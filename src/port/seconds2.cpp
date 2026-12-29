@@ -319,6 +319,7 @@ static void rises_from_him(void) {
     vector_about();
     AR0 -= 27;
 }
+PORT(00444380) { rises_from_him(); }
 PORT(00444220) {
     if (!step_now()) {
         keep_two();
@@ -596,7 +597,6 @@ PORT(00446b60) { next_flame_as(REF(0x004E40A0u)); }
 PORT(00446b80) { next_flame_as(REF(0x004E40B0u)); }
 PORT(00446ba0) { next_flame_as(REF(0x004E40C0u)); }
 PORT(00446bc0) { next_flame_as(REF(0x004E40D0u)); }
-
 
 /* Flames on him: one hangs from each part that a list names, and grows and shrinks. */
 enum { FLAME_FLAGS = 0x0A001000, NO_FLAGS = 0x0F000000 };

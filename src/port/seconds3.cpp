@@ -184,7 +184,6 @@ PORT(00447460) {
     if (!LEAVE) falls_down(5, 0x004E4278u);
 }
 
-
 /* Drops from where the saw is. */
 static void place_and_way(void) {
     AR6 = AR4;

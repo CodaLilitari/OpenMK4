@@ -33,6 +33,13 @@ static void change_places(void) {
     R0 = r0;
 }
 PORT(0042cd20) { change_places(); }
+PORT(0042ccd0) {                                   /* only at the edge of the arena */
+    uint32_t r0 = R0;
+    test_at_edge();
+    if (LEAVE) return;
+    R0 = r0;
+    if (FLAGS & CARRY) change_places();
+}
 static void change_if_he_is(void) {
     uint32_t r0 = R0;
     test_opponent_at_edge();
@@ -47,7 +54,7 @@ static void change_if_i_am(void) {
 }
 PORT(0042cc80) { change_if_he_is(); }
 
-static void hold_timer(void) { R0 = finish_timer = 2; }
+static void hold_timer(void) { R0 = may_touch = 2; }
 PORT(0042c3c0) { hold_timer(); }
 void hook_timer(void) { OBJECT(AR6)->hook = AR0 = 0x0042C3C0u; }
 PORT(0042c3a0) { hook_timer(); }
@@ -124,7 +131,7 @@ static int has_back_to_edge(uint32_t character) {  /* those who throw over their
     return 0;
 }
 static void punch_throw(void) {
-    R0 = finish_timer = 64;
+    R0 = may_touch = 64;
     doing(1280);
     R0 = 8;
     opponent_suffers();
@@ -274,7 +281,7 @@ PORT(0042c9f0) { blends_and_goes_on(0x0042C9F0u); }
 
 /* One who lifts the opponent. */
 PORT(0042c040) {
-    R0 = finish_timer = 16;
+    R0 = may_touch = 16;
     doing(1281);
     R0 = 1;
     opponent_suffers();
@@ -285,7 +292,7 @@ PORT(0042c040) {
     opponent_in_front();
     do_script(0x004E1398u);
 }
-PORT(0042c0b0) { R0 = finish_timer = 96; do_script(0x004E13F8u); }
+PORT(0042c0b0) { R0 = may_touch = 96; do_script(0x004E13F8u); }
 static void lift_script(void) { do_script(0x004E1410u); }
 PORT(0042c0d0) {
     F0 = 0.7_f;

@@ -29,6 +29,7 @@ static inline fixed operator*(fixed a, fixed b) { return {(int32_t)(((int64_t)a.
 static inline fixed times_constant(fixed a, int32_t factor) { return {(int32_t)((uint32_t)a.bits * (uint32_t)factor) >> 16}; }
 /* Divided by 2, and that goes towards 0. */
 static inline fixed halved(fixed a) { return {a.bits / 2}; }
+static inline fixed operator/(fixed a, int32_t by) { return {a.bits / by}; }               /* the same with other numbers */
 static inline fixed operator+(fixed a, fixed b) { return {(int32_t)((uint32_t)a.bits + (uint32_t)b.bits)}; }
 static inline fixed operator-(fixed a, fixed b) { return {(int32_t)((uint32_t)a.bits - (uint32_t)b.bits)}; }
 constexpr fixed operator-(fixed a) { return {(int32_t)(0u - (uint32_t)a.bits)}; }

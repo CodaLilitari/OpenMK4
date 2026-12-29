@@ -114,10 +114,10 @@ static void missile_on_list(void) {
 }
 PORT(004396f0) { missile_on_list(); }
 void missile_comes(void) {
-    AR5 = GLOBAL(ref, 0x00533D70u);
+    AR5 = first_in_world;
     missile_on_list();
     if (FLAGS & CARRY) return;
-    AR5 = GLOBAL(ref, 0x00538240u);
+    AR5 = first_in_7174;
     missile_on_list();
 }
 PORT(004396b0) { missile_comes(); }
@@ -508,7 +508,6 @@ void back_off_until(uint32_t list) {
 }
 PORT(00438210) { back_off_until(c->argument[0]); }
 
-
 /* He runs through under an opponent in the air, until they are farther apart than R6 (for process_call). */
 #define RUNS_THROUGH 0x00439400u
 void run_through(void) {
@@ -529,6 +528,5 @@ void run_through(void) {
     process_sleep(1, RUNS_THROUGH, 1);
 }
 PORT(00439400) { run_through(); }
-
 
 /* He goes there: runs, or walks either way (for process_call). */

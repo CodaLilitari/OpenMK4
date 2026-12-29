@@ -9,14 +9,8 @@ enum { ON_HIS_OWN = 0x80 };                        /* a state: thrown, say. Then
 
 #define one_side    FLAT_APART(0x00533D68u, 0x0052B6A0u)     /* the places on the two sides */
 #define other_side  FLAT_APART(0x0052B6B8u, 0x00528AD0u)
-#define swapped     GLOBAL(uint32_t, 0x005386B0u)      /* the first fighter stands to the right on the screen */
 #define comes_1     GLOBAL(fixed, 0x0052B6CCu)     /* for each: 1 if he walks towards the other, -1 away, or 0 */
 #define comes_2     GLOBAL(fixed, 0x00535FE8u)
-
-/* Frames for which these are left alone, for moves that need it. */
-#define hold_side     GLOBAL(int32_t, 0x005383ACu)
-#define hold_edge     GLOBAL(int32_t, 0x00535E74u)
-#define hold_apart    GLOBAL(int32_t, 0x00535E14u)
 
 /* ---- the edge ----------------------------------------------------------------------------------------------- */
 
@@ -186,7 +180,7 @@ static void find_order(void) {
         F5 = eye->z - F3;
         F4 = F0 * (eye->x - F2);
     }
-    swapped = R0 = F5 > F4;
+    sides_swapped = R0 = F5 > F4;
 }
 
 /* Does a fighter walk towards the other? What counts is x, or z if he does not move along x. */
@@ -293,16 +287,16 @@ PORT(00489230) {
         towards[1].z = -towards[0].z;
         R1 = b->state;
         R0 = R1 | a->state;
-        over(&hold_side);
-        R0 = (uint32_t)hold_side;
-        if (!hold_side) choose_side();
+        over(&keep_side);
+        R0 = (uint32_t)keep_side;
+        if (!keep_side) choose_side();
     }
     find_order();
     comes_1 = find_way(AR0, towards[0]);
     comes_2 = find_way(AR1, towards[1]);
 
-    int free_edge = over(&hold_edge);
-    R0 = (uint32_t)hold_edge;
+    int free_edge = over(&no_edge);
+    R0 = (uint32_t)no_edge;
     if (free_edge) {
         hold_both_inside();
         F0 = apart;
@@ -312,8 +306,8 @@ PORT(00489230) {
     F2 = b->position.y - a->position.y;
     if (0.0_f > F2) F2 = -F2;
     if (!(F2 > 0.7_f)) {
-        int free = over(&hold_apart);
-        R2 = (uint32_t)hold_apart;
+        int free = over(&may_touch);
+        R2 = (uint32_t)may_touch;
         if (free) {
             F0 = apart;
             if (0.5_f > apart) hold_off();

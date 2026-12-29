@@ -291,11 +291,26 @@ void vector_negate(ref at) {
     *v = {-v->x, -v->y, -v->z};
 }
 PORT(00425350) { vector_negate(AR0); }
+PORT(00425960) { vector_vary(); }
 PORT(00425370) { rotate(AR0, AR1, AR2); AR1 += 7; }
 PORT(004255a0) { rotate_and_add(VECTOR(AR0), ROTATION_IN(AR1), IN(AR2), IN(AR3)); AR1 += 7; }
 PORT(00425a70) { vector_limit(VECTOR(AR0), IN(AR1), F0); }
 
+PORT(00404af0) { c->result = (uint32_t)(fixed{(int32_t)c->argument[0]} * fixed{(int32_t)c->argument[1]}).bits; }     /* a product */
 PORT(004ab230) { divide_of(F0, F1); }
 PORT(004ab290) { R0 = R1 ? (uint32_t)((int32_t)R0 / (int32_t)R1) : 0; }      /* whole numbers */
 PORT(004ab2b0) { inverse_of(F0); }
 PORT(004ab2e0) { root_of(F2); }
+/* F0 and F1: F5 from the point F3 and F4, at the angle F2. */
+void on_circle(void) {
+    fixed angle = F2;
+    F1 = cosine_of(angle);
+    F2 = angle;
+    F0 = sine_of(angle);
+    F1 = F1 * F5;
+    F0 = F0 * F5;
+    F0 = F3 + F0;
+    F1 = F4 + F1;
+    F2 = angle;
+}
+PORT(00426a20) { on_circle(); }

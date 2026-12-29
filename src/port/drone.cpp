@@ -96,11 +96,11 @@ PORT(004339b0) { look_and_go_on(); }
 /* Does he answer? Carry says so. The odds grow with each fight a player has won, and with the difficulty set. */
 void drone_answers(void) {
     int32_t step = GLOBAL(int32_t, 0x004F1818u);
-    int32_t odds = GLOBAL(int32_t, 0x00538340u) * GLOBAL(int32_t, 0x004F181Cu) + GLOBAL(int32_t, 0x004F1814u);
-    if (GLOBAL(uint32_t, 0x005414DCu))
-        odds += (AR7 == fighter_1_process ? GLOBAL(int32_t, 0x00541370u) : GLOBAL(int32_t, 0x005413C4u)) * step;
-    odds += GLOBAL(int32_t, 0x0053FF30u) * step;
-    odds += GLOBAL(int32_t, 0x00538170u) * GLOBAL(int32_t, 0x004F1820u);
+    int32_t odds = (int32_t)rung * GLOBAL(int32_t, 0x004F181Cu) + GLOBAL(int32_t, 0x004F1814u);
+    if (is_series)
+        odds += (AR7 == fighter_1_process ? skill_1 : skill_2) * step;
+    odds += (int32_t)tower_chosen * step;
+    odds += difficulty * GLOBAL(int32_t, 0x004F1820u);
     random_chance((uint32_t)(odds > 975 ? 975 : odds));
 }
 PORT(00439910) { drone_answers(); }
@@ -236,6 +236,17 @@ void run_at_opponent(void) {
     start_to_run();
 }
 PORT(00438680) { run_at_opponent(); }
+PORT(00437c00) {                                   /* he runs up to the other one and throws him */
+    if (step_now()) {
+        port_go_on(0x004390A0u);
+        return;
+    }
+    process_forget_callers();
+    if (LEAVE) return;
+    F6 = 0.7_f;
+    R5 = 30;
+    process_call(run_at_opponent, 0x00437C00u, 1);
+}
 
 /* ---- what he does when a move is over ---------------------------------------------------------------------------------- */
 

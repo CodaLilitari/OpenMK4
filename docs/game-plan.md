@@ -70,9 +70,11 @@ Behind an **SDL3** platform layer, switched on one at a time inside the hooked g
 - Replay the traces from Phase 1 and match the original on every frame. A fighting game's simulation is small and deterministic, which makes this checkable.
 - Builds for Windows, Linux and macOS.
 
-## Phase 5: the game's own fight
+## Phase 5: the game itself
 
-Added 23 December 2026. The standalone engine of Phase 4 has a fight of its own making, so it can't match the traces frame by frame. The [port](port.md) (`src/port/`) rewrites MK4.EXE's own code instead, routine by routine, each compared with the original call by call. When it has the whole fight, it takes the place of `omk4_sim`, and Phase 4's check against the traces can be made. OpenMKGold writes the same routines for the Dreamcast game, so each batch serves both.
+Added 23 December 2026. The standalone engine of Phase 4 has a fight of its own making, so it can't match the traces frame by frame. The [port](port.md) (`src/port/`) rewrites MK4.EXE's own code instead, routine by routine, each compared with the original call by call. Since 29 December it has all of the code that came from the arcade game, menus and endings included. OpenMKGold has the same routines for the Dreamcast game.
+
+What is left is to put it into the engine, in the place of `omk4_sim`: the port asks for [27 routines](port.md#what-the-port-asks-for) that draw, read files, and play sounds and films. When they are ours, the engine plays the real game, and Phase 4's check against the traces can be made.
 
 ## Andrei's goals
 
@@ -84,6 +86,15 @@ Set on 16 December 2026. Some arrive in Phase 3 inside the hooked game; all of t
 - **Custom textures**: dump the game's textures and replace them by hash, at any size.
 - **Mouse and keyboard**, with rebinding, alongside gamepads and arcade sticks.
 - Also likely, not yet set: modding (new fighters, arenas and moves from loose files) and HD sound packs, as for OpenOutwars.
+
+Added on 28 December 2026. Each gets a switch of its own, and Classic stays as it was in 1998:
+
+- **The Skull**, an arena that is in the game's files but can't be chosen. Only its floor is missing.
+- **Arcade effects**: the seven that [OpenMKGold has brought back](https://github.com/CodaLilitari/OpenMKGold/blob/main/docs/arcade-effects.md), as far as the PC version has lost them too.
+- **The better graphics of the Dreamcast game**, read from the player's own disc of *Mortal Kombat Gold* at run time. Nothing from the disc comes into the repository.
+- **Gold's characters and OpenMKGold's bonus roster** (Smoke and Cyber Sub-Zero), with their models and voices from the same disc.
+
+They belong to the real game and not to the approximation, so this is the order: The Skull and the arcade effects in the port, then the port as a game you can play, then the graphics, and the roster last.
 
 ## Status summary (16 December 2026)
 
@@ -101,7 +112,7 @@ Since then, 23 December 2026:
 
 | Phase | Scope | Verified receipt |
 | --- | --- | --- |
-| Phase 5 — The game's own fight | 3,442 routines in C++ (`src/port/`), 76.7% of the code that came from the arcade game: nearly the whole fight with special moves, weapons, effects and fatalities, without the menus, the way from match to match and the drawing. Nothing playable uses them yet. | Both traces reproduced frame by frame with the port in the original's place; every move and finishing move ends the same; nearly every routine compared call by call ([port.md](port.md#how-it-is-checked)) |
+| Phase 5 — The game itself | All 4,136 routines that came from the arcade game, in C++ (`src/port/`, 29 December). Nothing playable uses them yet. | Both traces reproduced frame by frame with the port in the original's place; every move and finishing move ends the same; nearly every routine compared call by call ([port.md](port.md#how-it-is-checked)) |
 
 ## Relationship to OpenMKGold
 

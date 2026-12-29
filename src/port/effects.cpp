@@ -744,7 +744,7 @@ PORT(0040d110) {
     part_step_particles(AR0);
     AR6 = part_object(AR0);
     struct object *it = OBJECT(AR6);
-    it->velocity.y = F0 = it->velocity.y + 0.004000000189989805_f;
+    it->velocity.y = F0 = it->velocity.y + 0.004_f;
     if (!(0.0_f > F0)) {
         F1 = it->position.y;
         if (!(0.0_f > F1)) it->velocity.y = F0 = -0.6_f * F0;
@@ -948,7 +948,7 @@ static void burst_flies(fixed up) {
     F0 = random_around(0.02_f);
     OBJECT(AR6)->velocity.y = F0 = F0 + up;
     AR0 = OBJECT(AR6)->parts;
-    PART(AR0)->angles.z = F0 = random_float(6.2831855_f);
+    PART(AR0)->angles.z = F0 = random_float(6.283186_f);
     AR1 = PART(AR0)->motion;
     MOTION(AR1)->draw = R0 = 0x0040DE50u;
     process_end();

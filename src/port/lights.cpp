@@ -78,12 +78,14 @@ void lights_init(void) {
 PORT(00464340) { lights_init(); }
 
 /* Object AR0 is lit by the effects' light, which stands close behind the camera. */
-PORT(00403c20) {
+void lit_from_camera(void) {
     OBJECT(effect_light)->position = vector{0.0_f, 0.0_f, -9.5_f};
     R0 = (-9.5_f).bits;
     OBJECT(AR0)->light = effect_light;
 }
-PORT(00429ee0) { AR0 = effect_light; R0 = OBJECT(AR0)->flags |= 8; }
+PORT(00403c20) { lit_from_camera(); }
+void lamp_on(void) { AR0 = effect_light; R0 = OBJECT(AR0)->flags |= 8; }
+PORT(00429ee0) { lamp_on(); }
 
 /* ---- shades -------------------------------------------------------------------------------------------- */
 
@@ -92,6 +94,6 @@ void part_shade(ref motion) {
     int32_t shade = (int32_t)(GLOBAL(uint32_t, 0x00AB2D2Cu) * MOTION(motion)->shade) >> 8;
     shade = shade < 0 ? 0 : shade > 256 ? 256 : shade;
     GLOBAL(int32_t, 0x00AB2D1Cu) = shade;
-    GLOBAL(uint32_t, 0x00AB2D20u) = GLOBAL(uint32_t, 0x005414D0u);
+    GLOBAL(uint32_t, 0x00AB2D20u) = all_light;
 }
 PORT(004b94c0) { part_shade(AR1); }

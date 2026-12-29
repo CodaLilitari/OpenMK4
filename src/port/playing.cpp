@@ -60,6 +60,7 @@ void play_back(void) {                        /* all of it */
     back_from();
 }
 PORT(004293a0) { back_from(); }
+PORT(00429380) { play_back_from_here(); }
 PORT(00429460) { play_back(); }
 
 /* ---- for R5 frames ------------------------------------------------------------------------------------------- */
@@ -538,3 +539,36 @@ static void one_unless_moved(void) {
 PORT(004288d0) { one_unless_moved(); }
 void play_unless_moved(void) { animation_hold(); OBJECT(AR6)->frame = (int32_t)R1; one_unless_moved(); }
 PORT(004288a0) { play_unless_moved(); }
+
+/* Unlike blend_into, this takes its starting pose from another animation.
+ * Keep the animation and frame in the object, and pass just the pose in AR3. */
+PORT(00428980) {
+    if (!step_now()) {
+        struct object *body = OBJECT(AR6);
+        const ref animation = body->animation;
+        const int32_t frame = body->frame;
+        R0 = 0;
+        AR1 = AR4;
+        object_animate(AR6, AR1, 0);
+        if (LEAVE) return;
+        body->frame = frame;
+        body->animation = R0 = animation;
+        R4 = body->pose;
+        animation_hold();
+        if (LEAVE) return;
+        AR0 = body->animation;
+    } else {
+        F7 = F6 + F7;
+        if (F7 > 1.0_f) {
+            process_return();
+            return;
+        }
+    }
+    R0 = R7;
+    R1 = R5;
+    AR3 = R4;
+    port_call(0x00407D50u);
+    if (LEAVE) return;
+    if (AR5) port_call(AR5);
+    if (!LEAVE) process_sleep(1, 0x00428980u, 1);
+}

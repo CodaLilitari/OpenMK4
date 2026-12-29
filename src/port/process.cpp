@@ -186,7 +186,7 @@ void process_replace(uint32_t routine, uint32_t id) {
 }
 
 /* Starts a process unless there is one with its id already. */
-static void process_start_once(uint32_t routine, uint32_t id) {
+void process_start_once(uint32_t routine, uint32_t id) {
     R0 = id;
     R1 = 0xFFFF;
     through(process_find);
@@ -213,7 +213,7 @@ void process_kill_id(uint32_t id) { process_kill_like(id, 0xFFFFFFFFu); }
 
 /* ---- the running process's stack ----------------------------------------------------------------- */
 
-static void process_push(uint32_t value) {
+void process_push(uint32_t value) {
     struct process *self = EDIT(struct process, AR7);
     *EDIT(uint32_t, self->stack) = value;
     AR0 = ++self->stack;
@@ -283,6 +283,8 @@ static void process_find_own(void) {
     AR0 = 0;
     FLAGS = (FLAGS & ~(uint32_t)CARRY) | ZERO;
 }
+PORT(0041f9c0) { process_find_own(); }
+PORT(0049cc00) { R0 = R0 & R1; process_find_own(); }
 void process_kill_own(uint32_t id) {
     ref ar0 = AR0;
     R2 = id;
@@ -325,13 +327,15 @@ void process_forget_callers(void) {
     R0 = SELF->stack = AR7 + offsetof(struct process, stack_words) / 4;
 }
 PORT(0048e4c0) { process_forget_callers(); }
+PORT(0041f550) { c->result = SELF->tag = c->argument[0]; }
 
 /* Its registers go on its own stack, and come back. */
-PORT(004266c0) {
+void registers_aside(void) {
     const uint32_t kept[] = {R0, R1, R2, R3, R4, R5, AR1, AR2, AR3, IR0, IR1};
     for (unsigned i = 0; i < sizeof kept / 4; i++) process_push(kept[i]);
 }
-PORT(00426770) {
+PORT(004266c0) { registers_aside(); }
+void registers_back(void) {
     IR1 = process_pop();
     IR0 = process_pop();
     AR3 = process_pop();
@@ -344,6 +348,7 @@ PORT(00426770) {
     R1 = process_pop();
     R0 = process_pop();
 }
+PORT(00426770) { registers_back(); }
 
 /* AR1 goes on the process's stack and the others on the arcade's, around a routine that makes an object. Whatever that
  * one leaves on the arcade's stack stays there. Zero is set if there is no object in AR0. */
@@ -356,13 +361,14 @@ static void give_ar1_back(void) {
     AR1 = *VIEW(uint32_t, --SELF->stack);
     set_flag(ZERO, !AR0);
 }
-PORT(00427460) {
+void put_aside_too(void) {
     keep_ar1();
     stack_push(R1);
     stack_push(R3);
     stack_push(R4);
 }
-PORT(004274e0) {
+PORT(00427460) { put_aside_too(); }
+void take_back_too(void) {
     uint32_t left = stack_pop();
     R4 = stack_pop();
     R3 = stack_pop();
@@ -370,7 +376,8 @@ PORT(004274e0) {
     stack_push(left);
     give_ar1_back();
 }
-PORT(004275b0) {
+PORT(004274e0) { take_back_too(); }
+void put_aside_for_text(void) {
     keep_ar1();
     stack_push(R0);
     stack_push(R1);
@@ -379,7 +386,8 @@ PORT(004275b0) {
     stack_push(R4);
     stack_push(R6);
 }
-PORT(00427680) {
+PORT(004275b0) { put_aside_for_text(); }
+void take_back_after_text(void) {
     R6 = stack_pop();
     R4 = stack_pop();
     R3 = stack_pop();
@@ -388,6 +396,7 @@ PORT(00427680) {
     R0 = stack_pop();
     give_ar1_back();
 }
+PORT(00427680) { take_back_after_text(); }
 
 /* The process goes back to where it was called from: a step in the top byte, and the routine. */
 void process_return(void) {

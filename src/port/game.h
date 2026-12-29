@@ -109,6 +109,7 @@ void process_forget_callers(void);
 
 void process_create(uint32_t routine);
 void process_start(uint32_t routine, uint32_t id);
+void process_start_once(uint32_t routine, uint32_t id);            /* unless there is one with that id */
 void process_end(void);
 void process_end_self(void);
 void process_restart(void);
@@ -124,6 +125,15 @@ void process_kill_like(uint32_t id, uint32_t mask);
 void process_find_id(uint32_t id);
 void process_look_for(uint32_t id);
 void process_kill_own(uint32_t id);                /* those that were started for the object AR6 */
+void process_push(uint32_t value);                 /* on the running one's own stack */
+void registers_aside(void);                        /* the running process keeps its registers on its stack, */
+void registers_back(void);                         /* and takes them back */
+void registers_push(void);                         /* stack.cpp: all of them go on the arcade's stack, */
+void registers_pop(void);                          /* and come back */
+void put_aside_for_text(void);                     /* some of them, around a routine that makes text */
+void take_back_after_text(void);
+void put_aside_too(void);                          /* fewer of them. They come back in the wrong places: the arcade has a */
+void take_back_too(void);                          /* return address on top of them, and MK4.EXE has not */
 
 /* ---- chance (chance.cpp) ----------------------------------------------------------------------------- */
 
@@ -254,6 +264,58 @@ void object_draw_solid(void);
 ref  parts_from_model(void);                       /* AR1; the first of its parts in AR0, or 0 with zero set */
 void motion_with(uint32_t number);                 /* that part's motion of object AR6, in AR1 */
 void object_free(ref object);
+void object_unseen(void);                          /* AR0 */
+void object_seen(void);
+void menu_lines_free(void);                        /* scene.cpp: the menu bars and the cursor */
+
+/* menus.cpp. What somebody has just pressed: any button that may stand for yes, or only the one that does, or for no. */
+int  menu_choose(void);
+int  menu_accept(void);
+int  menu_back(void);
+int  menu_start(void);
+int  menu_any(void);
+int  player_1_chooses(void);                       /* like menu_choose, for one of them */
+int  player_2_chooses(void);
+uint32_t menu_read_buttons(void);
+#define menu_keys   REGISTER(0x004D30B4u)          /* what has just been pressed: half a word for each player */
+#define menu_starts REGISTER(0x004D30C0u)
+void menu_sound_moved(void);
+void menu_sound_chosen(void);
+void menu_cursor(uint32_t mesh);
+void menu_bar(uint32_t mesh, fixed x, fixed y, fixed z);
+void menu_text(uint32_t text, fixed x, fixed y);
+void menu_centre(uint32_t text, fixed y);
+void menu_size(fixed scale);                       /* the object AR0 */
+void menu_place(ref object, uint32_t point);       /* a struct vector's address */
+void models_go_from_menus(void);
+void scores_reset(void);
+void player_joins(unsigned player);                /* 1 or 2 */
+void player_ready(void);
+void new_game(void);
+
+/* options.cpp: menus whose lines hold a setting. The running process keeps the line that is lit and the texts. */
+struct setting {
+    int8_t up, down;                               /* where these keys lead; -1 is nowhere */
+    uint32_t left, right, chosen;                  /* routines, or 0. Carry means that there was nothing to do */
+    int8_t slot;                                   /* the word of the process that has the text's object */
+    uint32_t text;
+    fixed x, y, z;
+};
+static_assert(sizeof(struct setting) == 36, "a line is nine words");
+void setting_lit(uint32_t menu);
+void settings_change(uint32_t menu);
+void settings_show(uint32_t menu, int count, void (*says)(int row));
+void settings_begin(uint32_t menu, int count, uint32_t bars);              /* a bit for each line that has a bar behind it */
+void settings_end(uint32_t menu, int count);                               /* the texts go */
+void words_from(uint32_t format, uint32_t a, uint32_t b);                              /* what a line says */
+void words_add(uint32_t text);                     /* and what comes behind it */
+void sizes_show(void);
+#define MENU_WORDS 0x005413D0u                     /* where words_from puts it */
+void menu_picture(void);                           /* behind everything */
+void menu_object(void);                            /* AR0, in the middle */
+void objects_reset(void);
+void scene_clear(void);                            /* and with them all other processes and all sounds */
+void scene_is_plain(void);                         /* R0: 0 or 1 (guess: whether there is an arena behind it) */
 ref  part_create(void);
 void part_free(ref part, ref object);
 ref  part_with(ref object, uint32_t number);
@@ -267,6 +329,8 @@ void object_free_quietly(ref object);
 ref  object_find_kind(uint32_t kind);
 void find_kind(void);                         /* AR0 is one of the kind R0, or 0 */
 void object_free_kind(uint32_t kind);
+void object_free_of_kind(void);               /* R0 */
+void object_hide_of_kind(void);
 void objects_init(void);
 void object_start(ref object);
 void object_stop(ref object);
@@ -336,7 +400,6 @@ static inline void parts_find_places(void) { port_call(0x004B8380u); }
 #define practising     GLOBAL(uint32_t, 0x005413B8u)   /* the practice mode: nobody loses health */
 #define struck        GLOBAL(uint32_t, 0x00535F18u)    /* somebody has been hit in this round */
 #define no_blows      GLOBAL(uint32_t, 0x0052B6A4u)    /* none lands any more */
-#define finish_timer  GLOBAL(uint32_t, 0x00535E14u)
 enum : uint32_t {                                  /* characters, as in the list of names at 004F11D8 */
     SCORPION, RAIDEN, SONYA, LIU_KANG, SUB_ZERO, FUJIN, SHINNOK, REIKO, QUAN_CHI, TANYA, REPTILE, KAI,
     JAREK, JAX, CAGE, GORO, KITANA, NOOB_SAIBOT
@@ -353,7 +416,11 @@ static inline uint32_t throws_like(uint32_t character) { return as_another(chara
 #define the_arena     GLOBAL(int32_t, 0x0053849Cu)
 #define arena_radius  GLOBAL(fixed, 0x005383ECu)
 #define kodes         GLOBAL(uint32_t, 0x00528AC0u)    /* a bit for each that two players can enter before a match */
-enum { ENDLESS_RUN = 0x4000 };
+enum {                                             /* and what the game calls them */
+    KODE_NO_THROWS = 1, KODE_FREE_WEAPON = 2, KODE_ARMED = 4, KODE_SILENT = 8, KODE_EXPLOSIVE = 0x10, KODE_RANDOM_WEAPONS = 0x20,
+    KODE_NO_POWER = 0x40, KODE_MANY_WEAPONS = 0x80, KODE_CHANGELINGS = 0x100 /* Randper Kombat */, KODE_NO_RAIN = 0x200,
+    KODE_WEAPONS_ONLY = 0x400, KODE_NOOB_SAIBOT = 0x800, KODE_RED_RAIN = 0x1000, KODE_NO_MAXIMUM = 0x2000, KODE_ENDLESS_RUN = 0x4000,
+};
 #define frames_passed GLOBAL(uint32_t, 0x00538418u)
 
 /* What the frame works out about the two of them. */
@@ -460,6 +527,18 @@ void test_character(uint32_t which);
 void own_costume(void);                            /* match.cpp */
 int  plays_in_pairs(void);
 void until_he_fights(void);                   /* for process_call: until AR6 is one of the two */
+void is_woman(void);                               /* carry: the character R0 is one */
+void nobody_is_meat(void);
+void looks_of(void);                               /* match.cpp: AR0 is what there is to know about how the character R0 looks */
+void which_player(void);                           /* R0: whose the model of AR6 is, by its place */
+void arena_next(void);
+void arena_music(void);
+void somebody_plays(void);                         /* carry: at least one */
+void both_are_players(void);                       /* carry */
+void choice_is_kept(void);                         /* who fights, for the rounds after this one */
+void choice_comes_back(void);
+void kodes_reset(void);
+void is_hit(void);                                 /* reactions.cpp */
 void is_meat(void);
 void turns_to_ice(void);                           /* the fighter AR6 */
 void own_colours(void);                                /* zero is set if AR6 is not */
@@ -516,6 +595,7 @@ void object_settle(ref object);
 void both_play(void (*play)(void));
 void object_blend(void);
 void part_unpack_places(void);
+void part_unpack_angles(void);                     /* the list AR1 has the angles of the part AR0 and of those that hang from it */
 void motion_step(ref part, ref motion);
 void object_set_scripts(void);
 void animation_waits(ref animation);
@@ -678,6 +758,8 @@ void drone_begins(void);
 enum { SOUNDS_1, SOUNDS_2, SOUNDS_3, SOUNDS_4 };   /* lists of them */
 void play_sound(int32_t number);
 void play_numbered(void);
+void scene_sound(void);                            /* scenes.cpp: number R0 of those for the end of a match */
+static inline void play_this(uint32_t number) { R2 = number; play_numbered(); }
 void play_from_list(int list, uint32_t which);
 void play_voice(void);
 void play_one_of(uint32_t list);
@@ -798,10 +880,159 @@ void places_for_two(void);
 void place_find(void);                             /* R0, or -1 */
 void place_keep(void);
 void models_go(uint32_t group);
+void models_read_now(void);
+void models_for_fight(void);
 void fighters_read(void);                          /* in the version for a fatality */
 void model_read(void);                        /* the model AR0 */
 void model_read_and_tell(void);               /* the word AR4 is 1 then */
 void model_read_into(void);                   /* place R1 */
+void banks_read(uint32_t a, uint32_t b, uint32_t c, uint32_t d);
+void characters_read(uint32_t first, uint32_t second);
+
+/* ---- the course of a match (rounds.cpp, continues.cpp) --------------------------------------------------- */
+
+void body_for_place(void);                    /* body_make, and his textures are read again if that is needed */
+void body_read_and_made(void);
+void after_match(void);
+void last_music(void);                             /* of the game that is over */
+void announce_finish(void);                             /* the loser stands there, and the winner has some seconds */
+void is_among_best(void);                          /* best.cpp. Carry: R0 matches in a row are enough for the list */
+void best_begin(void);
+void enters_initials(void);                   /* player R2. For process_call */
+void credits(void);                           /* credits.cpp. All of these for process_call */
+void more_credits(void);
+void names_pass(void);
+void film_of_end(void);                       /* character R4's */
+void screen_gets_dark(void);                  /* by R1 every frame */
+void winner_is_said(void);                    /* messages.cpp. For process_call: who has won the round */
+
+/* ---- what a fighter looks like (looks.cpp) ----------------------------------------------------------- */
+
+void body_make(void);                         /* AR6 for place R1: character R0 in costume R2; zero is set if there is no room */
+void body_read(void);                         /* the model of character R0 for place R1 is read */
+void textures_read(void);
+
+/* ---- text (texts.cpp) ------------------------------------------------------------------------------------ */
+
+void text_make(void);                              /* AR1 as an object of the kind R0 in the font R1, from F3 and F4 on: AR0 */
+void text_make_up_to(void);                        /* its right end is there */
+void text_make_centred(void);                      /* its middle is there */
+void number_from_left(void);                  /* the number R0, of the kind R2; R6 is 2 for two digits at least */
+void number_up_to(void);
+void number_centred(void);
+void letters_packed(void);                         /* the words from AR0 on, as bytes at AR1 */
+int  flat_from_mesh(void);                    /* bars.cpp: a flat object from the mesh AR1: 0, with zero set, if there was no room */
+void versus_if_two(void);                     /* versus.cpp. For process_call: the screen before a match of two players */
+void one_more_match(void);
+void arena_words(void);                            /* rounds.cpp: AR5 is what there is to know of arena R0 */
+void arena_loads(void);                            /* and arena R0 is read from the disc */
+void read_buttons(void);                           /* credits.cpp: R0 and R1 are what everybody presses, a bit for each button */
+void any_button(void);                             /* carry: somebody presses one that is not for a direction */
+void shows_patience(void);                         /* own_moves.cpp. For process_call: words that ask for some while the disc is read */
+void patience_over(void);
+void scene_for_title(void);                        /* attract.cpp: an empty one, and the models that all before a game need */
+void picture_for_words(void);                      /* credits.cpp: what is behind names and lists */
+void nobody_yet(void);                             /* choosing.cpp */
+void back_to_title(void);                          /* menus.cpp */
+void camera_shakes(void);                          /* continues.cpp. For process_call */
+void bodies_read(void);                            /* the models of both fighters */
+void lights_plain(void);                           /* arenas.cpp: without an arena */
+enum { FILM_ENDED = 10 };
+int  film_plays(uint32_t film, uint32_t may_end);  /* theatre.cpp: 0, or FILM_ENDED if somebody has pressed something */
+
+/* ---- what kind of game it is --------------------------------------------------------------------------- */
+
+#define scene_number        GLOBAL(uint32_t, 0x0053848Cu)      /* which one of the scenes without a fight */
+#define active_player       GLOBAL(uint8_t, 0x00541510u)       /* 1 or 2: who chooses in the menus. If one plays alone, it is his game then */
+#define in_pairs            GLOBAL(uint32_t, 0x0053FF84u)      /* each player has two fighters, who take turns */
+#define is_endurance        GLOBAL(uint32_t, 0x00541694u)      /* whoever wins goes into the next match with the health that he has left */
+#define endurance_begins    GLOBAL(uint32_t, 0x0054136Cu)      /* with the first of them, that is */
+#define is_ultimate         GLOBAL(uint32_t, 0x005414ECu)      /* an endurance with one life, and a rating at the end: */
+#define body_count          GLOBAL(int32_t, 0x00541380u)       /* how many he has beaten, */
+#define perfect_kills       GLOBAL(uint32_t, 0x00541328u)      /* how many of them without a scratch, */
+#define fatalities_done     GLOBAL(uint32_t, 0x00541368u)      /* and how many with a fatality */
+#define is_versus_endurance GLOBAL(uint32_t, 0x005414E8u)      /* an endurance of two players */
+#define is_series           GLOBAL(uint32_t, 0x005414DCu)      /* the matches of those on a list (teams.h): a tournament, */
+#define is_teams            GLOBAL(uint32_t, 0x00541690u)      /* or two teams, */
+#define is_all_pairs        GLOBAL(uint32_t, 0x005417B4u)      /* or everybody against everybody */
+#define skill_1             GLOBAL(int32_t, 0x00541370u)       /* and how well the computer plays for each */
+#define skill_2             GLOBAL(int32_t, 0x005413C4u)
+#define has_versus          GLOBAL(uint32_t, 0x004F1404u)      /* the screen before a match */
+#define match_shown         GLOBAL(int32_t, 0x00533D64u)       /* and the number of the match that it shows */
+#define difficulty          GLOBAL(int32_t, 0x00538170u)       /* as set, from 0 to 5 */
+#define tower_chosen        GLOBAL(uint32_t, 0x0053FF30u)      /* the ladder: which of the five towers, */
+#define rung                GLOBAL(uint32_t, 0x00538340u)      /* and how far he is up there, from 1 on. 0 before the first match */
+#define rounds_to_win       GLOBAL(uint32_t, 0x004F1608u)
+#define rounds_1            GLOBAL(uint32_t, 0x00538660u)      /* rounds that each has won in this match, */
+#define rounds_2            GLOBAL(uint32_t, 0x00535E24u)
+#define streak_1            GLOBAL(uint32_t, 0x00538360u)      /* and matches in a row */
+#define streak_2            GLOBAL(uint32_t, 0x00538680u)
+#define alternate_1         GLOBAL(uint32_t, 0x005380F8u)      /* the other fighter of a pair, */
+#define alternate_2         GLOBAL(uint32_t, 0x005381D0u)
+#define partner_1           GLOBAL(ref, 0x005360E0u)           /* his body */
+#define partner_2           GLOBAL(ref, 0x005360E4u)
+#define partner_1_process   GLOBAL(ref, 0x00535FC0u)           /* and his process */
+#define partner_2_process   GLOBAL(ref, 0x00535FC4u)
+#define chosen_1            GLOBAL(uint32_t, 0x00538710u)      /* the four that were chosen for a match of pairs */
+#define chosen_2            GLOBAL(uint32_t, 0x00535E20u)
+#define chosen_other_1      GLOBAL(uint32_t, 0x00535E5Cu)
+#define chosen_other_2      GLOBAL(uint32_t, 0x0053814Cu)
+#define costume_1           GLOBAL(uint32_t, 0x0053FE44u)      /* the costumes the players have chosen, from 0 to 3, */
+#define costume_2           GLOBAL(uint32_t, 0x0053FE48u)
+#define look_1              GLOBAL(uint32_t, 0x00538490u)      /* and what the two and their partners wear then, so that they can be told apart (looks.cpp) */
+#define look_2              GLOBAL(uint32_t, 0x00528A7Cu)
+#define look_3              GLOBAL(uint32_t, 0x0053FDB4u)
+#define look_4              GLOBAL(uint32_t, 0x0053FDB8u)
+#define meat_1              GLOBAL(uint32_t, 0x0053FD68u)      /* he has the body of Meat (OpenMKGold's docs/meat.md) */
+#define meat_2              GLOBAL(uint32_t, 0x0053FD6Cu)
+#define goro_is_open        GLOBAL(uint8_t, 0x005416A4u)       /* he can be chosen (selection.cpp) */
+#define reiko_has_won       GLOBAL(uint8_t, 0x005416ACu)       /* and with both of these so can Noob Saibot */
+#define noob_is_known       GLOBAL(uint8_t, 0x005416B0u)
+#define reads_disc          GLOBAL(uint32_t, 0x00533D2Cu)      /* what a match needs is read from the disc. If not, it is there (guess) */
+#define body_loads          GLOBAL(uint8_t, 0x0054169Cu)       /* models of fighters are read only while this is set */
+#define be_patient          GLOBAL(ref, 0x005413BCu)           /* the words shown while the disc is read */
+#define the_cursor          GLOBAL(ref, 0x00541770u)           /* of the menus */
+
+/* ---- more that several files go by ----------------------------------------------------------------------------------------- */
+
+#define all_light      GLOBAL(uint32_t, 0x005414D0u)           /* how bright everything is: 256 as it should be */
+#define is_silent      GLOBAL(uint32_t, 0x0053FD40u)           /* 1 after some tours, negative for no sounds at all */
+#define notes_height   GLOBAL(uint8_t, 0x004D3714u)            /* tick.cpp */
+#define kodes_stay     GLOBAL(uint8_t, 0x0053FFC0u)            /* for the same match again */
+#define nobody_plays   GLOBAL(uint32_t, 0x00536014u)           /* the players' buttons do nothing */
+#define fights_go_on   GLOBAL(uint32_t, 0x0053FD48u)           /* although it is not a round */
+#define finish_is_over GLOBAL(uint32_t, 0x00535E84u)           /* the finishing move */
+#define the_loser      GLOBAL(ref, 0x005383E4u)                /* his process */
+#define first_in_world GLOBAL(ref, 0x00533D70u)                /* the first object on each of these lists */
+#define first_in_7174  GLOBAL(ref, 0x00538240u)
+#define keep_side      GLOBAL(int32_t, 0x005383ACu)            /* for so many frames the camera stays on its side, */
+#define no_edge        GLOBAL(int32_t, 0x00535E74u)            /* the arena has no edge, and nobody is too far from the other, */
+#define may_touch      GLOBAL(int32_t, 0x00535E14u)            /* or too close to him */
+#define part_taken_1   GLOBAL(fixed, 0x00538364u)              /* this part of what a blow would take off, for each */
+#define part_taken_2   GLOBAL(fixed, 0x005383F4u)
+#define held_at_x      GLOBAL(fixed, 0x00538128u)              /* where a throw began */
+#define held_at_z      GLOBAL(fixed, 0x00538124u)
+#define camera_process GLOBAL(ref, 0x0053FD78u)
+#define camera_turn    GLOBAL(ref, 0x0053FF08u)                /* the rotation that everything is seen with */
+#define old_random     GLOBAL(uint32_t, 0x0053C2DCu)           /* the arcade's random numbers. Here it always stays the same */
+
+/* ---- the best players (best.cpp) --------------------------------------------------------------------------- */
+
+#define THE_BEST REF(0x005384BCu)                  /* a word for each letter and for how often he has won, best first */
+#define initials REF(0x00536030u)                  /* the three that are being entered or shown, each as a place on the wheel */
+void best_checked(void);
+void number_get(void);                             /* R0 from AR2 */
+void entering_begins(void);
+void initials_as_places(void);                     /* they were letters */
+void initials_show(void);
+void letter_said(void);                            /* place R0 */
+
+/* ---- the top of the screen (bars.cpp) --------------------------------------------------------------------- */
+
+void clock_show(void);
+void winner_has_one_more(void);               /* match */
+void streaks_show(void);
+void rounds_show(void);
 
 /* ---- memory blocks (heap.cpp) ----------------------------------------------------------------------- */
 
@@ -818,12 +1049,14 @@ void glow_add(uint32_t colour);
 void glow_add_times(uint32_t colour, uint32_t times);
 void glow_from(ref object);
 void part_shade(ref motion);
+void lit_from_camera(void);                        /* the object AR0, by the light for effects */
+void lamp_on(void);
 
 /* ---- angles and vectors (vectors.cpp) --------------------------------------------------------------- */
 
-#define QUARTER_TURN 1.5707963705062866_f
-#define HALF_TURN    3.1415927410125732_f
-#define FULL_TURN    6.2831854820251465_f           /* the game also keeps them in variables: */
+#define QUARTER_TURN 1.5708_f
+#define HALF_TURN    3.1416_f
+#define FULL_TURN    6.283185_f           /* the game also keeps them in variables: */
 
 #define VECTOR(r) EDIT(struct vector, r)
 #define half_turn  GLOBAL(fixed, 0x004D3320u)
@@ -854,6 +1087,7 @@ fixed direction_of(fixed x, fixed z);              /* 0 along z, a quarter turn 
 fixed sine_of(fixed angle);                        /* the angle, brought into the turn, is left in R2 */
 fixed cosine_of(fixed angle);
 void sine_and_cosine(void);
+void on_circle(void);                              /* F0 and F1: F5 from the point F3 and F4, at the angle F2 */
 fixed inverse_of(fixed number);
 fixed root_of(fixed number);
 fixed divide_of(fixed a, fixed b);

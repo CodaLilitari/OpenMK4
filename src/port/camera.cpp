@@ -190,7 +190,7 @@ void camera_catch_up(void) {
     o->position.x = F4;
     o->position.z = F5;
     fixed speed = then - 0.3_f;
-    speed = (0.0_f > speed ? -speed : speed) * 4.285714149475098_f;
+    speed = (0.0_f > speed ? -speed : speed) * 4.28571_f;
     F3 = 0.03_f > speed ? 0.03_f : speed;
     F4 = F2 * (F3 * towards[0].x);
     F5 = F2 * (F3 * towards[0].z);

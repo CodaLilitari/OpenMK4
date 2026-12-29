@@ -9,8 +9,6 @@
 #include "effects.h"
 #include "scenes.h"
 
-#define first_in_world GLOBAL(ref, 0x00533D70u)     /* the first object on each of these lists */
-#define first_in_7174  GLOBAL(ref, 0x00538240u)
 #define first_in_7178  GLOBAL(ref, 0x0053FDD0u)
 #define first_in_717c  GLOBAL(ref, 0x00535FF0u)
 
@@ -673,7 +671,7 @@ static void lies_flat(ref script) {
         AR1 = pool->parts;
         PART(AR1)->flags = R0 = PART(AR1)->flags & ~(uint32_t)CLOSE;
         if (script == REF(0x004EA898u)) AR1 = ar1;
-        pool->angles.x = 1.5707964_f;
+        pool->angles.x = 1.5708_f;
         pool->angles.y = random_float(full_turn);
         pool->position = vector{x, -0.02_f, z};
         F0 = x;
@@ -705,7 +703,7 @@ void blood_picture(void) {
         if (LEAVE) return;
         it->flags = R0 = it->flags | 1024;
         it->position = vector{x, y, F2};
-        it->angles.z = random_float(6.2831855_f);
+        it->angles.z = random_float(6.283186_f);
     } else {
         if (LEAVE) return;
         F1 = y;
@@ -794,7 +792,7 @@ void depth_of_place(void) {
     const struct vector *eye = &OBJECT(AR0)->position, *at = VIEW(struct vector, AR2);
     GLOBAL(struct vector, 0x005383A0u) = vector{eye->x - at->x, eye->y - at->y, eye->z - at->z};
     AR2 = REF(0x005383A0u);
-    AR1 = GLOBAL(ref, 0x0053FF08u);
+    AR1 = camera_turn;
     AR0 = REF(0x00536018u);
     rotate(AR0, AR1, AR2);
     F0 = GLOBAL(fixed, 0x00536020u);
@@ -1040,6 +1038,16 @@ static void drop_flies(void) {
     if (!LEAVE) R0 = 1;
 }
 PORT(00474380) { drop_flies(); }
+PORT(004740c0) {                                   /* half as fast, with AR0 and AR6 on the arcade's stack */
+    drop_flies();
+    if (LEAVE) return;
+    if (!(FLAGS & ZERO)) {
+        struct vector *v = &OBJECT(AR6)->velocity;
+        *v = vector{v->x * 0.5_f, v->y * 0.5_f, F0 = v->z * 0.5_f};
+    }
+    AR6 = stack_pop();
+    AR0 = stack_pop();
+}
 static void drop_times(uint32_t kind, fixed times) {
     ref ar6 = AR6, ar0 = AR0;
     AR0 = kind;

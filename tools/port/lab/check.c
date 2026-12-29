@@ -28,7 +28,6 @@ static int trial;                                  /* and it is none of the game
 static int original_runs;
 int last_fresh;
 int comparing_now(void) { return original_runs; }
-int went_outside;
 
 uint32_t seed = 1;
 uint32_t dice(void) {
@@ -51,7 +50,7 @@ static int page_of(uint32_t a) {
 }
 
 /* One level of "as it was": the pages written since it began, and their old contents. */
-enum { MOST_PAGES = 2048 };
+enum { MOST_PAGES = 6144 };
 struct past { int count; int page[MOST_PAGES]; uint8_t (*old)[PAGE]; uint8_t written[PAGES]; int tracking; };
 static struct past outer, inner;                   /* outer: around a trial of many frames; inner: around one call */
 
@@ -93,9 +92,24 @@ static void past_end(struct past *p) {
     for (int i = 0; i < 2; i++) mprotect((void *)(uintptr_t)tracked[i].start, tracked[i].end - tracked[i].start, PROT_READ | PROT_WRITE);
 }
 
-static uint64_t kept_clock;
-void world_keep(void) { past_begin(&outer); kept_clock = clock_us; }
-void world_back(void) { past_restore(&outer); past_end(&outer); clock_us = kept_clock; }
+/* What belongs to it outside of the game's memory: its time, and what the stand-ins for Windows keep. */
+struct outside { uint64_t clock; uint8_t windows[1024]; };
+static void outside_keep(struct outside *o) {
+    size_t bytes;
+    const void *state = windows_state(&bytes);
+    if (bytes > sizeof o->windows) fail("windows_state has become too large");
+    memcpy(o->windows, state, bytes);
+    o->clock = clock_us;
+}
+static void outside_back(const struct outside *o) {
+    size_t bytes;
+    void *state = windows_state(&bytes);
+    memcpy(state, o->windows, bytes);
+    clock_us = o->clock;
+}
+static struct outside before_all;
+void world_keep(void) { past_begin(&outer); outside_keep(&before_all); }
+void world_back(void) { past_restore(&outer); past_end(&outer); outside_back(&before_all); }
 
 /* ---- calls that may go wrong ---------------------------------------------------------------------------------- */
 
@@ -190,9 +204,10 @@ static int forgotten(uint32_t a) {
 }
 
 /* The list of what is to be drawn has 28 bytes for each piece, copied from the PC's stack. Four of them, two halves of
- * the last two words, are often left as they were there. */
+ * the last two words, are often left as they were there. Of a sound, two bytes are. */
 static uint32_t meant(uint32_t a) {
-    enum { DRAWN = 0xF6F1E0, DRAWN_END = DRAWN + 28 * 3000 };
+    enum { DRAWN = 0xF6F1E0, DRAWN_END = DRAWN + 28 * 3000, SOUNDS = 0xF8D9A0, SOUNDS_END = SOUNDS + 28 * 2200 };
+    if (a >= SOUNDS && a < SOUNDS_END) return (a - SOUNDS) % 28 ? 0xFFFFFFFFu : 0xFFFF0000u;
     if (a < DRAWN || a >= DRAWN_END) return 0xFFFFFFFFu;
     uint32_t in = (a - DRAWN) % 28;
     return in == 20 ? 0x0000FFFFu : in == 24 ? 0xFFFF0000u : 0xFFFFFFFFu;
@@ -272,7 +287,7 @@ static int same_as_theirs(const struct routine *r) {
         for (uint32_t w = 0; w < PAGE / 4; w++) {
             uint32_t a = page_address(inner.page[i]) + 4 * w;
             int number = register_number(a);
-            if (ours[w] == their[w] || (leaves && forgotten(a)) || above_a_stack(a, sp)) continue;
+            if (!((ours[w] ^ their[w]) & meant(a)) || (leaves && forgotten(a)) || above_a_stack(a, sp)) continue;
             if (number >= 0 && !(r->after >> number & 1)) continue;             /* nobody reads this register after it */
             if (number >= 0 && on_pc_stack(their[w])) continue;
             if (is_private(a) && ours[w] == ((const uint32_t *)(const void *)inner.old[i])[w]) continue;            /* ours has left it alone */
@@ -340,37 +355,38 @@ static void why_not(struct routine *r, int why) {
 
 /* 1 the same, 0 different, -1 given up: then nothing has happened. */
 static int compare(struct routine *r, const struct frame *f, uint32_t *result) {
-    uint64_t clock_before = clock_us, clock_after;
+    struct outside before_it, after_it = {0};
     uint32_t their_eax = 0, call[9], sp;
     inside = 1;
-    went_outside = called_windows = 0;
+    called_windows = 0;
+    outside_keep(&before_it);
     past_begin(&inner);
     original_runs = 1;
-    int why = try_call(r->address + MIRROR, f, 10, &their_eax);
+    int why = try_call(r->address + MIRROR, f, trial ? 10 : 300, &their_eax);      /* a model is read in its own time */
     original_runs = 0;
     sp = WORD(STACK_POINTER) * 4;
     if (WORD(LEAVES) > 1 || sp < STACK_START - 32 || sp >= STACK_END) why = 4;     /* a trial made it write over the registers */
     if (trial && went_deep()) why = 4;
-    if (went_outside || (trial && called_windows)) why = 5;
+    if (trial && called_windows) why = 5;
     last_fresh = fresh_after(!why);
     if (why) {
         past_restore(&inner);
         past_end(&inner);
-        clock_us = clock_before;
+        outside_back(&before_it);
         inside = 0;
         r->given_up++;
         why_not(r, why);
         return -1;
     }
-    clock_after = clock_us;
-    clock_us = clock_before;
+    outside_keep(&after_it);
+    outside_back(&before_it);
     their_count = inner.count;
     for (int i = 0; i < their_count; i++) {
         their_page[i] = inner.page[i];
         memcpy(theirs[i], (void *)(uintptr_t)page_address(inner.page[i]), PAGE);
     }
     past_restore(&inner);
-    uint32_t before[17];                           /* what it was called with */
+    uint32_t before[17];                           /* the registers it was called with */
     for (int i = 0; i < 17; i++) before[i] = WORD(registers[i].at);
 
     call[0] = 0xDEADBEEFu;                         /* the result, and the arguments */
@@ -379,7 +395,7 @@ static int compare(struct routine *r, const struct frame *f, uint32_t *result) {
     note = r->different ? NULL : r->note;
     note_end = r->note + sizeof r->note;
     int same;
-    why = try_call((uint32_t)(uintptr_t)r->body, &one, 100, NULL);     /* it has the same to do, so it does come back */
+    why = try_call((uint32_t)(uintptr_t)r->body, &one, trial ? 100 : 3000, NULL);     /* it has the same to do, so it does come back */
     if (why) {
         same = 0;
         write_note(why == 1 ? "ours crashed at %08x, on %08x; " : "ours did not come back; ", crash_at, crash_on);
@@ -388,6 +404,12 @@ static int compare(struct routine *r, const struct frame *f, uint32_t *result) {
         if (r->returns && call[0] != their_eax) {
             same = 0;
             write_note("returns %x, ours %x; ", their_eax, call[0]);
+        }
+        struct outside our_end = {0}, their_end = after_it;
+        outside_keep(&our_end);
+        if (memcmp(our_end.windows, their_end.windows, sizeof our_end.windows)) {
+            same = 0;
+            write_note("a file or the heap is left otherwise; ");
         }
     }
     if (!same) {
@@ -403,7 +425,7 @@ static int compare(struct routine *r, const struct frame *f, uint32_t *result) {
     past_restore(&inner);
     for (int i = 0; i < their_count; i++) memcpy((void *)(uintptr_t)page_address(their_page[i]), theirs[i], PAGE);
     past_end(&inner);
-    clock_us = clock_after;
+    outside_back(&after_it);
     inside = 0;
     *result = their_eax;
     r->compared++;
@@ -429,6 +451,20 @@ static void log_call(char way, const struct routine *r) {
     fprintf(call_log, "%c %06x  %016llx  random %x", way, r->address, (unsigned long long)world_changes(NULL), WORD(RANDOM));
     write_registers(call_log);
     fputc('\n', call_log);
+}
+
+/* Two things of the PC's own that a trial has no business with: a film takes minutes, and the window's menus are not at hand.
+ * There they only leave a mark. Whether somebody ends a film depends on its number then. */
+enum { FILM = 0x4BD380, WINDOW_MENU = 0x4B5740, MARK = HEAP_END - 4 };
+static uint32_t film(uint32_t number, uint32_t may_end) {
+    if (!trial) return ((uint32_t (*)(uint32_t, uint32_t))(uintptr_t)(FILM + MIRROR))(number, may_end);
+    WORD(MARK) = WORD(MARK) * 31 + 2 * number + may_end + 1;
+    return may_end && number % 3 == 1 ? 10 : 0;
+}
+static uint32_t window_menu(uint32_t which) {
+    if (!trial) return ((uint32_t (*)(uint32_t))(uintptr_t)(WINDOW_MENU + MIRROR))(which);
+    WORD(MARK) = WORD(MARK) * 31 + which;
+    return 0;
 }
 
 int one_move, other_move, depth, deep;
@@ -488,10 +524,13 @@ void check_set_up(enum mode how) {
     if (mode == PORT || mode == ORIGINAL) return;
     theirs = mmap(NULL, MOST_PAGES * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mode == COMPARED) {
-        enum { ROOM = 1 << 20 };                   /* with a page above that nobody can write to */
-        uint8_t *stack = mmap(NULL, ROOM + PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        mprotect(stack + ROOM, PAGE, PROT_NONE);
-        apart_top = (uint32_t)(uintptr_t)stack + ROOM - 1024;
+        enum { ROOM = 1 << 20 };                   /* with a page on either side that nobody can write to */
+        uint8_t *stack = mmap(NULL, ROOM + 2 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        mprotect(stack, PAGE, PROT_NONE);          /* a list that goes round in a circle would lead down for good */
+        mprotect(stack + PAGE + ROOM, PAGE, PROT_NONE);
+        apart_top = (uint32_t)(uintptr_t)stack + PAGE + ROOM - 1024;
+        hook(FILM, film);
+        hook(WINDOW_MENU, window_menu);
     }
     uint8_t *t = mmap(NULL, (size_t)routine_count * 16, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     for (int i = 0; i < routine_count; i++, t += 16) {

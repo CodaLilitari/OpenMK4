@@ -487,7 +487,7 @@ PORT(00430bc0) {                             /* a quarter of the way round, from
     case 2:
         F6 = F6 * 1.08_f;
         if (F6 > 0.06_f) F6 = 0.06_f;
-        if (!(F7 > 0.78571397_f)) step = 3;
+        if (!(F7 > 0.78571_f)) step = 3;
         break;
     default:
         step = 3;
@@ -606,7 +606,6 @@ PORT(00431c60) { circles(); }
 #define sum_x GLOBAL(fixed, 0x005383B8u)
 #define sum_y GLOBAL(fixed, 0x005383BCu)
 #define sum_z GLOBAL(fixed, 0x005383C0u)
-
 
 /* (R3, R4) turned by the angle R2, or mirrored as well. */
 static void turned_by(uint32_t turn) {

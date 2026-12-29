@@ -486,7 +486,7 @@ PORT(004597d0) { state_set(8); next_command(); }
 PORT(0045b3f0) { state_clear(1); next_command(); }
 PORT(004595c0) { SELF->spare[6] = next_word(); next_command(); }
 PORT(0045acc0) { GLOBAL(ref, 0x0053FD04u) = AR6; next_command(); }
-PORT(0045bb40) { R0 = GLOBAL(uint32_t, 0x00535E84u) = 1; next_command(); }
+PORT(0045bb40) { R0 = finish_is_over = 1; next_command(); }
 PORT(00459850) { after_move(); and_next(); }
 
 /* ---- blows ------------------------------------------------------------------------------------------------------------------------ */
@@ -615,3 +615,47 @@ void go_through(uint32_t state) {
     port_go_on(AR0);
 }
 PORT(00471240) { go_through(R0); }
+
+PORT(0048e0c0) { }                                 /* several lists of moves have this where nothing is to happen */
+
+/* ---- not asked for any more ----------------------------------------------------------------------------------------------- */
+
+PORT(0048e5d0) {
+    AR3 = REF(c->argument[0]);
+    R0 = *VIEW(uint32_t, AR3++);
+}
+PORT(0048e5f0) {                                   /* what to do when he lands */
+    AR3 = REF(c->argument[0]);
+    SELF->on_landing = R0 = *VIEW(uint32_t, AR3++);
+}
+PORT(00490880) {                                   /* he jumps */
+    AR0 = REF(c->argument[0]);
+    OBJECT(AR6)->velocity.y = F0 = *VIEW(fixed, AR0++);
+    OBJECT(AR6)->fall = F0 = *VIEW(fixed, AR0++);
+}
+PORT(00491220) {
+    const struct vector *at = &OBJECT(AR0)->position;
+    F1 = at->z * at->z;
+    F0 = at->x * at->x + F1;
+}
+PORT(0042d000) {
+    const struct vector *at = &OBJECT(AR6)->position;
+    F3 = (at->x - F1) * (at->x - F1);
+    F4 = (at->z - F2) * (at->z - F2) + F3;
+}
+PORT(0043c340) {                                   /* which way the opponent is */
+    opponent_on_right();
+    if (LEAVE) return;
+    AR4 = SELF->opponent;
+    F5 = FLAGS & CARRY ? 1.0_f : -1.0_f;
+}
+PORT(00487e70) {                                   /* a point on a circle: at the angle F2, F5 from the point F3 and F4 */
+    uint32_t r2 = R2;
+    F1 = cosine_of(F2);
+    F0 = sine_of(F2);
+    F1 = F5 * F1 + F3;
+    F0 = F5 * F0 + F4;
+    R2 = r2;
+}
+PORT(0048bfd0) { }
+PORT(004a2770) { }
