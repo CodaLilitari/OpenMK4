@@ -563,6 +563,11 @@ void trials_now(int rounds) {
 #define CHARACTER_1  0x535EC8u
 #define CHARACTER_2  0x536060u
 #define ROUND_WINNER 0x535F14u
+#define ROUNDS_TO_WIN 0x4F1608u
+#define ROUNDS_1     0x538660u
+#define ROUNDS_2     0x535E24u
+#define HEALTH_1     0x53865Cu
+#define HEALTH_2     0x535EACu
 enum { FATALITIES = 64, FATALITY_COUNT = 4, CHARACTERS = 18, LONGER = 16 };                 /* where the former are on the first list */
 static struct { uint32_t routine, move, as; } moves[512];                                   /* as: a character's number, and 1 more */
 static uint32_t move_count, next_move, moves_made;
@@ -585,7 +590,10 @@ static void collect_moves(void) {
         moves[move_count++].as = 1 + n / FATALITY_COUNT;
     }
 }
+/* It has to be the last round, and the other one has nothing left, or the scene is over before a finishing move is. */
 static void becomes_winner(uint32_t side, uint32_t character) {
+    WORD(side ? ROUNDS_2 : ROUNDS_1) = WORD(ROUNDS_TO_WIN) - 1;
+    WORD(side ? HEALTH_1 : HEALTH_2) = 0;
     WORD(side ? CHARACTER_2 : CHARACTER_1) = WORD((WORD(PROCESSES + 4 * side) << 2) + 0x34) = character;
     WORD(ROUND_WINNER) = side + 1;
 }
@@ -621,7 +629,10 @@ void moves_now(int rounds, int frames) {
         watching = wanted && watched;
         other_move = one_move && !wanted;
         depth = 0;                                 /* the last one may have ended in the middle of something */
+        original_counts(1);
         run_frames(moves[which].as ? LONGER * frames : frames);
+        original_counts(0);
+        fresh_after(1);
         watching = 0;
         other_move = one_move != 0;
         if (wanted && changes_path) {

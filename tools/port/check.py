@@ -9,7 +9,9 @@ Builds the lab, which runs the 1998 game inside a 32-bit Linux process, and then
      of routines that a fight seldom needs;
   3. lets the fighters begin each of their moves, some with a weapon, and play on for a second with random buttons, once with
      the original and once with the port. The game's memory has to end up the same. Then the calls within those moves are
-     compared, too.
+     compared, too;
+  4. lets random keys wander through the menus and into every kind of game, once with the original and once with the port, and
+     compares all of the game's memory every ten frames.
 
 GAME is a folder with MK4.EXE and FILESYS.DAT of the 1998 CD: its DATA folder, or an installed game. It is only read.
 Needs gcc and g++ that can build 32-bit programs (g++-multilib on Debian and Ubuntu) and Python's capstone.
@@ -226,12 +228,15 @@ def report_unseen(lab, totals, left):
 
 
 def check_moves(lab, seeds, frames, more):
-    """Whether they end the same, and how often each routine was compared in them, and what none has reached."""
+    """Whether they end the same, and how often each routine was compared in them, and what none has reached. The original makes
+    them from the copy of its code that counts what has run."""
     same, made = True, 0
     options = ["--moves", frames, "--rounds", 60]           # in each of the 8 or 10 pauses of a fight: every move at least once
     paths = [(seed, ("arcade", "versus")[n % 2], way, lab.work / f"moves-{seed}-{way or 'original'}.tsv")
              for n, seed in enumerate(seeds) for way in ("", "port")]
-    lab.play_all([(fight, *options, "--seed", seed, "--sums", path, *([f"--{way}", *more] if way else [])) for seed, fight, way, path in paths])
+    left = [lab.work / f"moves-unseen-{seed}.tsv" for seed in seeds]
+    lab.play_all([(fight, *options, "--seed", seed, "--sums", path, *([f"--{way}", *more] if way else ["--original", "--unseen", left[n // 2]]))
+                  for n, (seed, fight, way, path) in enumerate(paths)])
     for (seed, fight, _, original), (*_, port) in zip(paths[::2], paths[1::2]):
         sums, ours = original.read_text().splitlines(), port.read_text().splitlines()
         made += len(sums)
@@ -247,7 +252,25 @@ def check_moves(lab, seeds, frames, more):
     lab.play_all([(("arcade", "versus")[n % 2], "--moves", frames, "--rounds", 8, "--seed", seed, "--check", r, "--unseen", u, *more)
                   for n, (seed, r, u) in enumerate(zip(seeds, reports, unseen))])
     totals = add_up(reports)
-    return print_totals(totals, "Call by call within such moves") and same, totals, left_by_all(unseen)
+    alike = print_totals(totals, "Call by call within such moves")
+    return alike and same, totals, left_by_all(unseen + left if same else unseen)
+
+
+def check_sessions(lab, seeds, frames, more):
+    """Whether the game's memory is the same all the time, whatever is pressed, and what the original has not reached."""
+    seeds, same = [0, *seeds], True                         # 0 presses nothing, and sees what is shown while nobody plays
+    paths = [(seed, way, lab.work / f"session-{seed}-{way or 'original'}.tsv") for seed in seeds for way in ("", "port")]
+    left = {seed: lab.work / f"session-unseen-{seed}.tsv" for seed in seeds}
+    lab.play_all([("arcade", "--wander", seed, "--stop", frames, "--worlds", path, *([f"--{way}", *more] if way else ["--original", "--unseen", left[seed]]))
+                  for seed, way, path in paths])
+    for (seed, _, original), (*_, port) in zip(paths[::2], paths[1::2]):
+        sums, ours = original.read_text().splitlines(), port.read_text().splitlines()
+        first = next((a.split()[0] for a, b in zip(sums, ours) if a != b), None)
+        if first or len(sums) != len(ours):
+            print(f"  random keys, seed {seed}: something is different in frame {first or 10 * min(len(sums), len(ours))}, or up to nine before")
+            same = False
+    print(f"Random keys: {frames * len(seeds):,} frames{', all alike' if same else ''}", flush=True)
+    return same, left_by_all(left.values()) if same else None
 
 
 def main(command, argv):
@@ -263,6 +286,7 @@ def main(command, argv):
     parser.add_argument("--seeds", default="1,2,3,4", help="one run for each, which differ in their random numbers (1,2,3,4)")
     parser.add_argument("--trials", type=int, default=600, help="rounds of trials every 50 frames of a fight (600)")
     parser.add_argument("--moves", type=int, default=60, help="frames for each of the moves, and 16 times that for a finishing move (60; 0: no moves)")
+    parser.add_argument("--wander", type=int, default=12000, help="frames with random keys (12000; 0: none)")
     parser.add_argument("--only", help="only these routines or files of the port, such as 0046cd20,hits.cpp")
     args = parser.parse_args(argv)
     started = time.time()
@@ -278,6 +302,11 @@ def main(command, argv):
         left &= left_in_moves
         for address, total in in_moves.items():
             totals[address][1] += total[1]
+    if args.wander:
+        same, left_in_sessions = check_sessions(lab, seeds, args.wander, more)
+        ok &= same
+        if same:
+            left &= left_in_sessions
     report_unseen(lab, totals, left)
     print(f"{'Everything agrees' if ok else 'SOMETHING DIFFERS'} ({time.time() - started:.0f} s). Reports: {lab.work}")
     return 0 if ok else 1

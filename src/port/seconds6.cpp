@@ -146,7 +146,7 @@ PORT(0044f670) {
         raises_storm();
         return;
     }
-    second_goes_on(0x004E4F68u);
+    second_goes_on(0x004E4F60u);
     AR4 = REF(0x004FE744u);
     process_call(changes_to, 0x0044F670u, 1);
 }

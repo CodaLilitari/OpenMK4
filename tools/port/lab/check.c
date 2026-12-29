@@ -27,7 +27,9 @@ static int inside;                                 /* a comparison is running */
 static int trial;                                  /* and it is none of the game's own calls */
 static int original_runs;
 int last_fresh;
-int comparing_now(void) { return original_runs; }
+static int counts;
+int comparing_now(void) { return original_runs || counts; }
+void original_counts(int now) { counts = now && mode == ORIGINAL_SEEN; }
 
 uint32_t seed = 1;
 uint32_t dice(void) {

@@ -26,6 +26,8 @@
 /* ---- what the command line says ------------------------------------------------------------------------------------- */
 
 static struct { uint32_t first, last; int key; } keys[256];
+static uint32_t wanders;
+static int only_watches;
 static int key_count;
 static uint32_t stop_frame = 1200;
 static FILE *trace;
@@ -37,9 +39,12 @@ static void usage(void) {
     fprintf(stderr,
         "lab --game FOLDER ...      runs the MK4.EXE in it, the 1998 CD build's\n"
         "  --keys SCRIPT            FIRST-LAST:KEY ...: frames, and a virtual key code in hexadecimal\n"
+        "  --wander SEED            random keys instead: through all the menus, and into every kind of game (0: none at all)\n"
         "  --stop FRAME             (1200)\n"
         "  --extra NAME             turns one of OpenMK4's options on: skull (only with --port)\n"
         "  --trace FILE             both fighters, frame by frame\n"
+        "  --worlds FILE            a sum over all of the game's memory, every ten frames\n"
+        "  --world FRAME FILE       all that has another value then than at the beginning\n"
         "  --poke FRAME:ADDRESS=N   writes a word at the end of that frame (address and word in hexadecimal)\n"
         "  --picture FRAME FILE     what is on the screen then, as a PPM file\n"
         "with the port (these also need --facts FOLDER, the one analyse.py has written into):\n"
@@ -79,6 +84,87 @@ static int scripted(int key) {
     if (!frame && ++polls <= 300) return 0;
     for (int i = 0; i < key_count; i++) if (keys[i].key == key && frame >= keys[i].first && frame <= keys[i].last) return 1;
     return 0;
+}
+
+/* --wander: random keys, which lead through all the menus and into every kind of game. In a fight they are the players', some of them in a
+ * row as for a special move, and now and then one of the two has hardly any health left, mostly the computer's fighter, so that a player
+ * gets to the end. Nobody leaves the game. */
+static uint32_t wander_dice(void) {
+    wanders ^= wanders << 13;
+    wanders ^= wanders >> 17;
+    return wanders ^= wanders << 5;
+}
+static int any_kind_of_game(void) {                /* the main menu: one of its lines, but not the last. And one or two for each player */
+    enum { RUN_LIST = 0x528ABC, ROUTINE = 0x08, LINE = 0x30, NEXT = 0xE4, MAIN_MENU = 0x4A2A50, KINDS = 5, MAY_JOIN = 0x4A9C70 };
+    int is_there = 0;
+    for (uint32_t p = WORD(RUN_LIST), i = 0; p && i < 64; p = WORD(p + NEXT), i++) {
+        if (WORD(p + ROUTINE) == MAIN_MENU) is_there = 1, WORD(p + LINE) = wander_dice() % KINDS;
+        if (WORD(p + ROUTINE) == MAY_JOIN) WORD(p + LINE) = wander_dice() % 2;
+    }
+    return is_there;
+}
+/* What takes a player long is there at once, now and then: a kode, the top of the ladder, many matches won, a cheat, the hidden characters. */
+static void helps_along(uint32_t phase) {
+    enum { VERSUS = 5, LADDER = 9, KODES = 0x528AC0, KODE_COUNT = 15, TOWERS = 0x53FF38, TOWER_CHOSEN = 0x53FF30, RUNG = 0x538340, STREAKS = 0x538360,
+           STREAKS_2 = 0x538680, CHEATS = 0x5416B4, EASY_MOVES = 0x541A00 };
+    static const uint32_t hidden[] = {0x5416A4, 0x5416AC, 0x5416B0};
+    uint32_t what = wander_dice() % 128, much = wander_dice();
+    if (phase == VERSUS && what < 16) WORD(KODES) |= 1u << much % KODE_COUNT;
+    if (phase == LADDER && what < 24 && WORD(RUNG)) {
+        uint32_t list = WORD(4 * WORD(TOWERS) + 16 * WORD(TOWER_CHOSEN) + 12), storeys = 0;
+        while (storeys < 20 && WORD(4 * (list + storeys))) storeys++;
+        if (storeys > 3) WORD(RUNG) = storeys - much % 3;
+    }
+    if (what == 32) WORD(much & 0x100 ? STREAKS : STREAKS_2) = much % 40;
+    if (what == 33) WORD(CHEATS + 4 * (much >> 8 & 3)) = much & 1;
+    if (what == 34) WORD(EASY_MOVES) = much >> 16 & 1;
+    if (what == 35) for (int i = 0; i < 3; i++) *(uint8_t *)(uintptr_t)hidden[i] = 1;
+}
+static int in_a_row(int player, const uint8_t *his, uint8_t *down) {
+    enum { MOST = 5, DIRECTIONS = 4, OTHERS = 5 };
+    static struct { int left; uint8_t key[MOST]; } rows[2];
+    if (!rows[player].left) {
+        if (wander_dice() % 3) return 0;
+        rows[player].left = 3 + wander_dice() % 3;
+        for (int i = 0; i < rows[player].left; i++) rows[player].key[i] = his[i ? wander_dice() % DIRECTIONS : DIRECTIONS + wander_dice() % OTHERS];
+    }
+    down[rows[player].key[--rows[player].left]] = 1;
+    return 1;
+}
+static int wandering(int key) {
+    enum { FIGHT = 4, BUTTONS = 9, HEALTH_1 = 0x53865C, HEALTH_2 = 0x535EAC, FIRST_PLAYS = 0x538388, SECOND_PLAYS = 0x535E08, HARDLY_ANY = 0x28F };
+    static const uint8_t players[2][BUTTONS] = {{0x57, 0x5A, 0x41, 0x53, 0x55, 0x4A, 0x54, 0x47, 0x48}, {0x26, 0x28, 0x25, 0x27, 0x69, 0x66, 0x67, 0x64, 0x65}};
+    static uint32_t polls, now = 0xFFFFFFFF, until;
+    static uint8_t down[256];
+    uint32_t frame = FRAME;
+    if (only_watches || (!frame && ++polls <= 300)) return 0;
+    if (frame != now) {
+        now = frame;
+        int fight = WORD(0x528A44) == FIGHT;
+        const int plays[2] = {WORD(FIRST_PLAYS) != 0, WORD(SECOND_PLAYS) != 0};
+        if (fight && wander_dice() % 256 == 0) {
+            int second = plays[0] != plays[1] && wander_dice() % 8 ? plays[0] : (int)(wander_dice() >> 16 & 1);
+            WORD(second ? HEALTH_2 : HEALTH_1) = HARDLY_ANY;
+        }
+        if (frame + 1 == until) memset(down, 0, sizeof down);          /* so that a key can be pressed twice in a row */
+        if (frame >= until) {
+            memset(down, 0, sizeof down);
+            until = frame + 2 + wander_dice() % 10;
+            for (int p = 0; p < 2; p++) {
+                const uint8_t *his = players[p];
+                if (fight && in_a_row(p, his, down)) until = frame + 5;
+                else if (fight) for (int i = 0; i < BUTTONS; i++) down[his[i]] = wander_dice() >> 16 & (i < 4 ? 3 : 7) ? 0 : 1;
+                else if (wander_dice() % 6 == 0) down[his[wander_dice() % BUTTONS]] = 1;
+                if (!plays[p] && wander_dice() % (fight ? 1000 : 60) == 0) down[0x31 + p] = 1;       /* who does not play can join in */
+            }
+            if (!fight && wander_dice() % 6 == 0) down[0x0D] = 1;
+            if (!fight) {
+                if (any_kind_of_game()) for (int i = 0; i < 4; i++) down[players[0][i]] = down[players[1][i]] = 0;
+                helps_along(WORD(0x528A44));
+            }
+        }
+    }
+    return down[key & 255];
 }
 
 /* Words to be written, and pictures to be kept. */
@@ -182,8 +268,29 @@ static void write_frame(void) {
     fprintf(trace, "\n");
 }
 
+static FILE *worlds, *world;                       /* world: all of it, at one frame */
+static uint32_t world_frame;
+static void write_world(void) {
+    enum { SCRATCH = 0xF6EE40, SCRATCH_END = 0xF6EEB0 };           /* where the drawing keeps the corners of its last triangle */
+    static int kept;
+    if (!kept) for (uint32_t a = SCRATCH; a < SCRATCH_END; a += 4) private_add(a);
+    if (!kept++) {
+        world_keep();
+        original_counts(1);
+    } else if (worlds && FRAME % 10 == 0) {
+        fprintf(worlds, "%u\t%016llx\n", FRAME, (unsigned long long)world_changes(NULL));
+        fresh_after(1);
+    }
+    if (world && FRAME == world_frame) {
+        world_changes(world);
+        fclose(world);
+        world = NULL;
+    }
+}
+
 static void finish(void) {
     if (trace) fclose(trace);
+    if (worlds) fclose(worlds);
     if (sums) fclose(sums);
     if (call_log) fclose(call_log);
     if (counts_path) {
@@ -200,6 +307,7 @@ static void step(void) {                           /* in the place of GAME_STEP 
     check_new_frame();
     ((void (*)(void))(uintptr_t)(GAME_STEP + MIRROR))();
     if (trace) write_frame();
+    if (worlds || world) write_world();
     poke_now();
     dump_now();
     if (FRAME % 50 == 0 && (WORD(FIGHTER_1) || someone_chooses())) {
@@ -252,6 +360,7 @@ void game_ends(uint32_t code) {
         game_ended = 1;
         __builtin_trap();
     }
+    if (wanders) finish();                         /* a session may lead there. It has to be in the same frame then */
     fprintf(stderr, "lab: the game ended itself with %u, in frame %u\n", code, FRAME);
     _exit(5);
 }
@@ -376,6 +485,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(option, "--only")) only = VALUE;
         else if (!strcmp(option, "--trials")) trial_rounds = (int)NUMBER(10);
         else if (!strcmp(option, "--unseen")) unseen_path = VALUE;
+        else if (!strcmp(option, "--wander")) wanders = 1 + (uint32_t)NUMBER(10) * 0x9E3779B1u, only_watches = wanders == 1;
+        else if (!strcmp(option, "--worlds")) worlds = open_file(VALUE, "w");
+        else if (!strcmp(option, "--world")) world_frame = (uint32_t)NUMBER(10), world = open_file(VALUE, "w");
         else if (!strcmp(option, "--moves")) move_frames = (int)NUMBER(10);
         else if (!strcmp(option, "--rounds")) move_rounds = (int)NUMBER(10);
         else if (!strcmp(option, "--sums")) sums_path = VALUE;
@@ -401,7 +513,7 @@ int main(int argc, char **argv) {
                        "\tp2_hp\tp2_x\tp2_y\tp2_z\tp2_anim\tp2_move_fn\n");
     }
     other_move = one_move != 0;
-    key_is_down = scripted;
+    key_is_down = wanders ? wandering : scripted;
     if (picture_count) picture_shown = keep_picture;
     catch_signals();
     char path[1024];

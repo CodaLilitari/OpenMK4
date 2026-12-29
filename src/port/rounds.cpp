@@ -403,20 +403,9 @@ static void time_is_up(void) {
         object_free_kind(587);
         process_sleep(8, TIME_IS_UP, 3);
     } else {
-        uint32_t winner = 0;
-        if (!plays_in_pairs()) {
-            winner = who_has_more();
-        } else {                                   /* whoever still has a partner */
-            R0 = partner_1;
-            if (R0) {
-                R0 = partner_2;
-                if (!(R0)) winner = 1;
-            } else {
-                R0 = partner_2;
-                if (R0) winner = 2;
-                else winner = who_has_more();
-            }
-        }
+        uint32_t winner;                                 /* in pairs, whoever is the only one who still has a partner */
+        if (plays_in_pairs() && !partner_1 != !partner_2) winner = partner_1 ? 1 : 2;
+        else winner = who_has_more();
         if (winner) round_winner = R0 = winner;
         process_return();
     }
@@ -934,7 +923,7 @@ static void match(void) {
         R7 = EDIT(uint32_t, AR1)[0x5C / 4];
         goes_on_in(AR0, NEXT_OF_PAIR);
         struct process *his = EDIT(struct process, AR0);
-        his->ar6 = AR6;
+        his->ar5 = AR6;
         his->doing = 0x2012;
         his->spare[3] = R6;
         his->spare[4] = R7;

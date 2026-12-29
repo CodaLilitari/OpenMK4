@@ -10,7 +10,6 @@ enum { LOGO = 27, BATTLE, BATTLE_NUMBER, DIGIT, HALF, WAVE, CURTAIN };          
 
 #define digits         GLOBAL(uint32_t, 0x005383F0u)       /* six of them, four bits each */
 #define kode_is_in     GLOBAL(uint32_t, 0x00538384u)       /* no more digits are taken */
-#define kode_given     GLOBAL(int32_t, 0x005416C0u)        /* the number of one that is on without being entered (guess), or 0 */
 
 /* ---- pictures ----------------------------------------------------------------------------------------------------------- */
 
@@ -279,15 +278,8 @@ static void kode_does(void) {
     uint32_t r1 = R1;
     ref ar0 = AR0;
     R0 = digits;
-    AR0 = KODES;
-    if (kode_given > 0) {
-        AR0 = KODES - 2 + 2 * (uint32_t)kode_given;
-    } else {
-        while ((R1 = *VIEW(uint32_t, AR0)) != R0 && R1 != 0xFFFFFFFFu) {
-            AR0 += 2;
-        }
-    }
-    if (kode_given > 0 || R1 != 0xFFFFFFFFu) {
+    for (AR0 = KODES; (R1 = *VIEW(uint32_t, AR0)) != R0 && R1 != 0xFFFFFFFFu;) AR0 += 2;
+    if (R1 != 0xFFFFFFFFu) {
         R0 = VIEW(uint32_t, AR0)[1];
         port_call(R0);
         if (LEAVE) return;

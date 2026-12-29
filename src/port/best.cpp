@@ -138,7 +138,7 @@ static void initials_harmless(void) {
             AR0 = R0 + BUT_THESE;
             const uint32_t *other = VIEW(uint32_t, AR0);
             for (int i = 0; i < 3; i++) his[i] = R0 = other[i];
-            AR0 += 2;
+            AR0 += 3;
             return;
         }
         AR0 += 3;

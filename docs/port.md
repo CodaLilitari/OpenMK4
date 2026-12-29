@@ -187,11 +187,12 @@ What the C++ has to respect:
 
 ## How it is checked
 
-`python3 -B tools/port check GAME --work FOLDER` builds the **lab** ([`tools/port/lab`](../tools/port/lab)): a program that loads `MK4.EXE` at its own addresses inside a 32-bit Linux process and stands in for the 139 Windows functions it imports. Time is made up, so every run is the same. It needs no Windows, no screen and no emulator, and plays both fights of [traces.md](traces.md) in about two seconds. The check has three parts:
+`python3 -B tools/port check GAME --work FOLDER` builds the **lab** ([`tools/port/lab`](../tools/port/lab)): a program that loads `MK4.EXE` at its own addresses inside a 32-bit Linux process and stands in for the 139 Windows functions it imports. Time is made up, so every run is the same. It needs no Windows, no screen and no emulator, and plays both fights of [traces.md](traces.md) in about two seconds. The check has four parts:
 
 1. **The two recorded fights.** The lab plays them with the original's code and then with the port in its place. Then a small program ([`alone.c`](../tools/port/alone/alone.c)) plays them with the engine's 64-bit build of the port, without any of the original's code in the process. The trace of each has to be the one that was recorded from the unmodified game on Windows, all 1,200 and 1,750 frames of it.
 2. **Call by call.** Whenever the game calls a routine the port has, the original runs first. Then the memory is put back, ours runs, and everything that either of them wrote is compared. The game goes on from the original's work, so a check never changes a run. The two fights get to a small part of the routines only, so there are **trials** too: every 50 frames, thousands of calls on what is there at the moment, with a fighter and his process, objects, parts and small numbers. In a third of them the process is one of a finishing scene, with both fighters in its own words. A routine with code that no comparison has reached yet gets more of them, with one of the two in the air, with a weapon, at another step, or with exactly the number in a field that the routine compares it with. What leads to new code is built upon. While the characters are being chosen there are no fighters. Then the trials are for that screen alone. Menus, ladder, teams and the way after a match get what they go by: a lit line and its texts, a list of those who take part, a tower. A second round then goes only to the routines that still have something left. When the original crashes, never comes back, opens a window or ends the game, the trial is given up. Files may be read: where the Windows stand-ins are in a file, and what they have of the heap, is put back and compared as the memory is.
-3. **Moves.** A fighter begins one of the game's 228 moves and reactions, now and then with a weapon in his hand, and the game's logic plays on for 60 frames with random buttons. Or he becomes one of the 18 characters and begins one of the finishing moves. Those get 960 frames, and what they need is read from the disc. All of it is done once by the original alone and once with the port in place, and a sum over all the memory it has changed has to be the same. Then the calls within such moves are compared one by one.
+3. **Moves.** A fighter begins one of the game's 228 moves and reactions, now and then with a weapon in his hand, and the game's logic plays on for 60 frames with random buttons. Or he becomes one of the 18 characters and begins one of the finishing moves. Those get 960 frames, in the last round of a match, so that the scene comes to its end, and what they need is read from the disc. All of it is done once by the original alone and once with the port in place, and a sum over all the memory it has changed has to be the same. Then the calls within such moves are compared one by one.
+4. **Random keys.** They lead through the menus and into every kind of game, for thousands of frames. What takes a player long is there at once, now and then: a fighter with hardly any health left, a kode, the top of the ladder, a cheat. One more session goes by without any key, to see what is shown while nobody plays. Each is played once by the original and once by the port, and every ten frames a sum over all of the game's memory has to be the same, with the list of all that is drawn.
 
 **What counts as the same.** Every word of the game's memory, and every arcade register that somebody may read afterwards. [`analyse.py`](../tools/port/analyse.py) finds out which those are. It follows all paths through the whole program, and where a call goes through a pointer, it counts every routine whose address is used anywhere. `eax` counts where a caller reads it. These may differ:
 
@@ -200,18 +201,29 @@ What the C++ has to respect:
 - after a process has given up the CPU, the registers that the scheduler does not keep, and the stack pointer (see above);
 - 4 of the 28 bytes of each entry in the list of what is to be drawn (`0x00F6F1E0`), 4 more if it is an upright rectangle, which has two corners and not three, and 2 of the 28 that belong to each of the 2,200 sounds (`0x00F8D9A0`). The original copies them from its stack without having set them.
 
-**The result of 29 December 2026**, with four seeds and 900 trials at a time (`--seeds 1,2,3,4 --trials 900`, ten minutes on two cores):
+**The result of 29 December 2026**, with four seeds, 900 trials at a time and long sessions of random keys (`--seeds 1,2,3,4 --trials 900 --wander 20000`, eleven minutes on two cores):
 
 | Part | Compared | Differences |
 | --- | --- | ---: |
 | The two fights | all 2,950 frames, with the original's code, with the port, and with the port alone in 64 bits | 0 |
-| Call by call | 508,470 calls to 4,176 routines | 0 |
+| Call by call | 509,081 calls to 4,180 routines | 0 |
 | Moves | 2,160, a quarter of them finishing moves | 0 |
-| Call by call within moves | 53,164 calls to 42 routines, those that still had code left to see | 0 |
+| Call by call within moves | 53,166 calls to 43 routines, those that still had code left to see | 0 |
+| Random keys | five sessions, 100,000 frames in all | 0 |
 
-145,128 of the 152,691 instructions of the original routines ran in one of these comparisons, 95.0%. Before the PC version's own routines came in, twelve seeds had compared 1,503,707 calls and 6,480 moves of the rest without a difference, and reached 96.4%.
+148,962 of the 152,691 instructions of the original routines ran in one of these comparisons, 97.6%. Sixty more sessions of random keys, 1.2 million frames, agreed as well.
 
-**56 routines were never compared**, 35 with twelve seeds. One ends the game (`0x004A2780`), and with two others the original itself crashes in every trial. The rest need something that no trial has hit upon, such as a certain part of a certain model. Each of them has been read beside the original instead.
+**What no comparison has reached** has been read beside the original instead, all of it: 54 routines, and the branches in others that `unseen.txt` lists. Much of that can't happen. The PC version's compiler left the code behind tests whose answer is always the same (`0x00405420`, `0x004A1C10`). One routine ends the game (`0x004A2780`), and with two others the original itself crashes in every trial. The rest needs something that nothing has hit upon, such as a certain part of a certain model.
+
+**Seven mistakes** had slipped through the calls and the moves. Random keys and that reading found them on 29 December:
+
+- The next man of a pair stepped in with the wrong register, and the game crashed (`0x00420300`).
+- When time ran out in a fight of pairs and nobody's partner had been used up, nobody won (`0x004218B0`).
+- Fujin's second fatality went on at the wrong place of a script and stopped the game (`0x0044F670`).
+- Lightning, explosions and other pictures that are added to what is behind them were drawn in a checkered pattern (`0x004BB180`).
+- On screens that are drawn list by list, such as the one for choosing a fighter, two lists lay in the wrong order (`0x004B9230`).
+- With the cheat for the arenas' fatalities on, each screen before a match of two players gave everybody a large head (`0x00492A90`).
+- One register in the list of the best players ended up wrong, but nobody reads it (`0x00459020`).
 
 **What this can't show.** A branch that never ran in a comparison proves nothing. The check writes the list of those into `unseen.txt`; most are for things that take more than a few changed values to set up. A trial need not make sense: now and then one overwrites a table or jumps into the middle of something, and the two then go wrong in different ways. A difference "in a trial" has to be looked at, but need not be a fault. One without these words always is.
 

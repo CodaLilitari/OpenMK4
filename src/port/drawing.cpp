@@ -248,7 +248,7 @@ static void corners_take(struct triangle *t) {     /* and which way round they g
 #define only_front    GLOBAL(uint32_t, 0x00AB2D30u)
 
 /* How a phase of the game, or one of its scenes, is drawn. */
-struct scene_way { uint8_t shadows, unused; uint16_t push; uint8_t behind, from_last; };
+struct scene_way { uint8_t shadows, unused; uint16_t push; uint8_t by_distance, from_last; };
 #define scene_ways 0x004F41C8u
 #define phase_ways 0x004F4230u
 #define way_now GLOBAL(uint32_t, 0x00AB2CECu)
@@ -463,6 +463,8 @@ static void origin_moves(const struct origin *from, ref particle, ref above, int
     fine_at = {from->fine.x + fine_by[0], from->fine.y + fine_by[1], from->fine.z + fine_by[2]};
 }
 
+/* A picture says how it mixes with what is behind it. One of the four ways is drawn like another one. */
+static uint16_t mixing_of(const struct picture *m) { return (uint16_t)((GLOBAL(uint8_t, 0x004F41C0u + (m->mixing & 3u)) & 3) << 7); }
 /* The part's picture, and then once more for each of its particles. */
 static void picture_add(uint32_t picture, ref above) {
     if (nothing_drawn) return;
@@ -471,7 +473,7 @@ static void picture_add(uint32_t picture, ref above) {
     uint8_t right = (uint8_t)(m->u + m->wide), low = (uint8_t)(m->v + m->high);
     struct triangle a = {}, b = {};
     a.colour[0] = b.colour[0] = grey(grey_level());
-    a.how = b.how = (uint16_t)((m->mixing & 3) << 7 | page_now(model_data(AR1), m->page));
+    a.how = b.how = (uint16_t)(mixing_of(m) | page_now(model_data(AR1), m->page));
     const uint8_t first[3][2] = {{m->u, m->v}, {right, m->v}, {right, low}}, second[3][2] = {{m->u, m->v}, {right, low}, {m->u, low}};
     memcpy(a.texture, first, sizeof first);
     memcpy(b.texture, second, sizeof second);
@@ -531,7 +533,7 @@ static void letters_add(void) {
         if (l->mesh) data = model_data(AR1 = VIEW(struct mesh, l->mesh)->model);
         if (data) {
             const struct picture *m = &PICTURE(mesh_at(data, VIEW(struct mesh, l->mesh)->number));
-            t.how = (uint16_t)((t.how & ~(MIXING | PAGE | MORE_PAGE)) | (m->mixing & 3) << 7 | page_now(data, m->page));
+            t.how = (uint16_t)((t.how & ~(MIXING | PAGE | MORE_PAGE)) | mixing_of(m) | page_now(data, m->page));
             corners_of((int16_t)(m->x + (l->x.bits >> 7)), (int16_t)(m->y + (l->y.bits >> 7)), m);
             const uint8_t texture[3][2] = {{m->u, m->v}, {}, {(uint8_t)(m->u + m->wide), (uint8_t)(m->v + m->high)}};
             memcpy(t.texture, texture, sizeof texture);
@@ -1246,7 +1248,7 @@ static void scene_draw(void) {
         }
         list_depth = 0;
         if (!shows_on(0x00538160u, false)) return;
-        list_depth = WAY.behind ? 0x100 : 0x60;
+        list_depth = WAY.by_distance ? 0 : 0x60;
         flashes = 0;
         if (!shows_on(0x0053FDD0u, GLOBAL(uint32_t, 0x0053FE40u))) return;
         list_depth = game_phase == 7 ? 0xF800 : 0;

@@ -68,6 +68,7 @@ void trials_report(const char *path);              /* how much of the originals 
 int  fresh_after(int counted);
 extern int last_fresh;                             /* how many stretches of code the last comparison was the first to reach */
 int  comparing_now(void);
+void original_counts(int now);                     /* with the original answering: what it does now will be compared with the port's */
 void moves_now(int rounds, int frames);
 void run_frames(int frames);
 extern FILE *sums;                                 /* a line for each simulated move */
