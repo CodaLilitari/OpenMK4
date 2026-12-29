@@ -36,9 +36,8 @@ from record_original_traces import SCENARIOS                                # th
 RECORDED = {"arcade": "bf5ff83130e25c4909c8269de9b807b82769d0fc3eb84d453254c9f50aafe7fc",
             "versus": "08ed60cb7a4e948ca27bf92ed328b3853a012c94dc1783fbe65ca4c426f548fd"}
 
-# 32 bits, because the game's pointers are addresses. No optimisation that would make a crash hard to read. And no -fdse:
-# with it, GCC (13.3 at least) forgets a write to a fixed address if only its upper half is read again, as in `R0 >> 16`.
-FLAGS = ["-m32", "-fno-pie", "-O1", "-fno-dse", "-g", "-Wall", "-Wextra", "-Wshadow"]
+# 32 bits, because the game's pointers are addresses. No optimisation that would make a crash hard to read.
+FLAGS = ["-m32", "-fno-pie", "-O1", "-g", "-Wall", "-Wextra", "-Wshadow"]
 C_FLAGS = [*FLAGS, "-std=gnu11", "-Wstrict-prototypes", "-Wmissing-prototypes", "-Wno-pointer-to-int-cast"]
 CXX_FLAGS = [*FLAGS, "-std=c++20", "-Wpedantic", "-Wno-missing-braces", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
 # MK4.EXE wants the addresses from 0x400000 on, where Linux would put the lab itself.
@@ -58,12 +57,19 @@ def ported():
     return found
 
 
+def careful(compiler):
+    """GCC (13.3 at least) forgets a write to a fixed address if only its upper half is read again, as in `R0 >> 16`. Clang
+    does not, and has no such switch."""
+    known = subprocess.run([*compiler, "-fno-dse", "-E", "-x", "c", os.devnull], capture_output=True).returncode == 0
+    return ["-fno-dse"] if known else []
+
+
 def build(sources, program, folder):
     """Compiles what has changed, and links it."""
     folder.mkdir(parents=True, exist_ok=True)
     headers = max(p.stat().st_mtime for p in [*PORT.glob("*.h"), *LAB.glob("*.h"), Path(__file__)])
     c, cxx = shlex.split(os.environ.get("CC", "gcc")), shlex.split(os.environ.get("CXX", "g++"))
-    more = shlex.split(os.environ.get("CFLAGS", ""))
+    more = [*careful(c), *shlex.split(os.environ.get("CFLAGS", ""))]
 
     def compile_one(source):
         o = folder / f"{source.parent.name}-{source.stem}.o"

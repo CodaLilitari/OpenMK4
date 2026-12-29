@@ -158,6 +158,7 @@ You need Linux (WSL will do) with `gcc`, `g++` and their 32-bit libraries (`g++-
 What the C++ has to respect:
 
 - **Build it with `-fno-dse`** if you use GCC. A register and its upper half are often written and read as one address, and GCC (13.3 at least) then forgets writes: after `R0 = x`, `R0 >> 16` may read the old value. Clang does not need this.
+- **Don't rely on the order in which operands are worked out.** GCC and Clang differ. `*place_of(x) = y{…, AR0}` reads `AR0` before `place_of` has changed it, or after, as the compiler likes. Two lines instead of one settle it. `CC=clang CXX=clang++ python3 -B tools/port check …` runs the comparison with Clang's build and finds such things.
 - **Leave what others read.** Some code goes on with values a routine left in the arcade's registers. The port's routine must leave the same there. Registers that nobody reads any more are free, and the check knows which.
 - **Return at once when `LEAVE` is set** after calling something that may set it.
 - **Draw as many random numbers as the original**, in the same order.

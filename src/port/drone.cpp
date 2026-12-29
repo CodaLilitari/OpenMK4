@@ -19,8 +19,13 @@ static ref for_side(ref first, ref second) {
 }
 
 static void plan_keep(void) {
-    *EDIT(struct plan, for_side(PLAN_1, PLAN_2)) = plan{{R4, R5, R6, R7}, AR4, AR5,
-                                                                 VIEW(struct plan, AR0)->unused};
+    struct plan *plan = EDIT(struct plan, for_side(PLAN_1, PLAN_2));
+    plan->r[0] = R4;
+    plan->r[1] = R5;
+    plan->r[2] = R6;
+    plan->r[3] = R7;
+    plan->ar4 = AR4;
+    plan->ar5 = AR5;
 }
 void plan_take_up(void) {
     const struct plan *plan = VIEW(struct plan, for_side(PLAN_1, PLAN_2));
