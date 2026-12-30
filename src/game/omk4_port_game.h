@@ -26,6 +26,7 @@ typedef enum Omk4PortWish {
     OMK4_WISH_GRAPHICS, /* the engine's own menu for these */
     OMK4_WISH_FILES,    /* and the one for the game's files */
     OMK4_WISH_GOLD,     /* the disc of Mortal Kombat Gold has to be chosen: then omk4_port_game_gold() */
+    OMK4_WISH_PROTOTYPE, /* the prototype's program has to be chosen: then omk4_port_game_prototype() */
     OMK4_WISH_LEAVE
 } Omk4PortWish;
 
@@ -66,6 +67,9 @@ void omk4_port_game_settings(Omk4PortGame *game);
 bool omk4_port_game_gold(Omk4PortGame *game, const char *path);
 /* Does it look like one? */
 bool omk4_port_game_is_gold(const char *path);
+/* The same for the prototype of Mortal Kombat 4 for the Dreamcast: its program, or a folder with that. */
+bool omk4_port_game_prototype(Omk4PortGame *game, const char *path);
+bool omk4_port_game_is_prototype(const char *path);
 
 #ifdef __cplusplus
 }

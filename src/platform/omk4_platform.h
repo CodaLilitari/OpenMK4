@@ -131,6 +131,9 @@ bool omk4_platform_show_disk_image_dialog(Omk4Platform *platform,
 /* For the player's copy of Mortal Kombat Gold, a Dreamcast disc. */
 bool omk4_platform_show_gold_dialog(Omk4Platform *platform,
                                     const char *default_location);
+/* And for the program of the Dreamcast prototype. */
+bool omk4_platform_show_prototype_dialog(Omk4Platform *platform,
+                                         const char *default_location);
 Omk4DialogResult omk4_platform_poll_dialog(Omk4Platform *platform,
                                            char *out_path,
                                            size_t out_cap,

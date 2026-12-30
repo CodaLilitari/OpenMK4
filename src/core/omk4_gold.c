@@ -100,7 +100,7 @@ static int64_t file_size(FILE *f)
     return fseeko(f, 0, SEEK_END) ? -1 : (int64_t)ftello(f);
 #endif
 }
-static uint8_t *file_read_all(const char *path, size_t *bytes)
+uint8_t *omk4_file_read_all(const char *path, size_t *bytes)
 {
     FILE *f = file_open(path);
     uint8_t *data = NULL;
@@ -340,7 +340,7 @@ uint8_t *omk4_gold_read(Omk4GoldDisc *d, const char *name, size_t *bytes)
     if (!d || !name) return NULL;
     if (d->folder[0]) {
         char path[OMK4_MAX_PATH];
-        if (omk4_fsys_find_file_ci(d->folder, name, path, sizeof path) == OMK4_OK) data = file_read_all(path, &size);
+        if (omk4_fsys_find_file_ci(d->folder, name, path, sizeof path) == OMK4_OK) data = omk4_file_read_all(path, &size);
     } else {
         uint32_t lba, length;
         if (!file_find(d, name, &lba, &length) || !length || length > 0x10000000u || !(data = malloc(length + (size_t)SECTOR))) return NULL;

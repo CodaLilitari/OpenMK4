@@ -36,6 +36,17 @@ static void light_numbers(fixed a, fixed b, fixed c, fixed d) {
 }
 void lights_plain(void) { light_numbers(2.0_f, 2.0_f, 1.0_f, 1.0_f); }
 PORT(0042ae00) { lights_plain(); }
+static bool storm_begins(void) {                   /* the sky turns */
+    R0 = 1;
+    part_and_motion_with(R0);
+    if (LEAVE) return false;
+    struct motion *sky = MOTION(AR1);
+    sky->spin.y = -0.00035_f;
+    sky->flags |= TURNS;
+    GLOBAL(uint32_t, 0x004D3140u) = R0 = 0x60000000u;
+    process_start(LIGHTNING, 36);
+    return true;
+}
 /* Arena R0: AR6 is the object. */
 static void arena_begins(void) {
 #ifdef OMK4_APART
@@ -81,6 +92,9 @@ static void arena_begins(void) {
     AR0 = AR6;
     list_prepend(drawn_fe08, AR0);
     skull_floor();
+#ifdef OMK4_APART
+    if (the_arena == THE_CLIFF && !storm_begins()) return;
+#endif
     R0 = arena->begins;
     if (R0) {
         port_call(R0);
@@ -99,16 +113,9 @@ PORT(0042acd0) {                              /* the Prison has a fan */
     process_start(TURNS_FASTER, 129);
     arcade_prison();
 }
-/* Rain, or leaves in the wind, and the sky turns. */
+/* With leaves in the wind. */
 PORT(00429f20) {
-    R0 = 1;
-    part_and_motion_with(R0);
-    if (LEAVE) return;
-    struct motion *sky = MOTION(AR1);
-    sky->spin.y = -0.00035_f;
-    sky->flags |= TURNS;
-    GLOBAL(uint32_t, 0x004D3140u) = R0 = 0x60000000u;
-    process_start(LIGHTNING, 36);
+    if (!storm_begins()) return;
     R0 = kodes;
     TESTED = R0 & KODE_NO_RAIN;
     if (!(R0 & KODE_NO_RAIN)) {

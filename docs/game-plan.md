@@ -96,6 +96,8 @@ Added on 28 December 2026. Each gets a switch of its own, and Classic stays as i
 
 They belong to the real game and not to the approximation. All of them are there since 29 December: The Skull, the [arcade effects](arcade-effects.md), the [graphics](dreamcast-graphics.md), and [the characters and the bonus roster](gold-fighters.md).
 
+Added on 29 December 2026, from a prototype for the Dreamcast that Andrei found: its **finer arenas** ([graphics](dreamcast-graphics.md#finer-arenas-from-a-prototype)), and what was cut: **hell and a cliff**, which turned out to be in the PC version's files as well, and with them Gold's own four arenas ([more arenas](more-arenas.md)).
+
 ## Status summary (16 December 2026)
 
 All four phases are implemented and verified end-to-end across Linux (GCC 15.2.0 & Clang 21.1.8), Windows 64-bit (MinGW-w64 cross-build + native Windows OpenGL 3.3 execution), 32-bit MSVC x86 hook DLL, and the Python tool suite:

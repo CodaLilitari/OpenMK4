@@ -473,7 +473,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(option, "--poke")) read_poke(VALUE);
         else if (!strcmp(option, "--extra")) {
             const char *name = VALUE;
-            if (!strcmp(name, "skull")) extras.skull = 1;
+            if (!strcmp(name, "skull")) extras.lost_arenas = 1;
             else usage();
         }
         else if (!strcmp(option, "--dump")) dump_frame = NUMBER(10), dump_path = VALUE;

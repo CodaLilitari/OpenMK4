@@ -440,6 +440,7 @@ static inline int is_woman(uint32_t character) {
     return character == SONYA || character == TANYA || (character == KITANA && roster_on) || character == MILEENA;
 }
 #define the_arena     GLOBAL(int32_t, 0x0053849Cu)
+enum : uint32_t { ARENA_RECORDS = 0x004E0948 };     /* 16 words for each arena (arenas.cpp) */
 #define arena_radius  GLOBAL(fixed, 0x005383ECu)
 #define kodes         GLOBAL(uint32_t, 0x00528AC0u)    /* a bit for each that two players can enter before a match */
 enum {                                             /* and what the game calls them */

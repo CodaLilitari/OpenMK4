@@ -47,6 +47,8 @@ void omk4_port_start(const Omk4PortHost *host);
 /* For the Dreamcast game's graphics (extras.h): 1ST_READ.BIN from the disc of Mortal Kombat Gold, the US version 1.006. Its bytes have to
  * stay where they are. NULL: there is no such disc (any more). */
 void omk4_port_gold(const uint8_t *program, size_t bytes);
+/* The lists of the prototype for the Dreamcast (omk4_proto_lists), or NULL: there is none. A file whose name begins with a star is the prototype's. */
+void omk4_port_prototype(const uint8_t *lists, size_t bytes);
 /* The names of the models from it, as on the disc but without .GEO or .IMG. NULL behind the last one. */
 const char *omk4_port_gold_file(uint32_t file);
 /* That game's fighters take part. When extras.roster changes, it counts from the main menu on. */

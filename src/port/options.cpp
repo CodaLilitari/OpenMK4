@@ -4,6 +4,7 @@
  */
 #include "extras.h"
 #include "game.h"
+#include "lost.h"
 #include "roster.h"
 #include "outside.h"
 
@@ -106,9 +107,12 @@ static uint32_t name_of_fighter(uint32_t who) {
 }
 /* They may have been chosen the last time, and not be there today. */
 static void must_be_there(uint32_t &who) { if (who >= PRACTISE && !(roster_on && (from_gold(who) || is_ours(who)))) who = 0; }
+static void must_be_open(uint32_t &arena) { if (!arena_is_open((int32_t)arena)) arena = 0; }
+static uint32_t name_of_arena(uint32_t arena) { return arena == arena_listed(arena) ? GLOBAL(uint32_t, 0x004F11A0u + 4 * arena) : lost_arena_name(arena); }
 #else
 static void next_fighter(uint32_t &who, void (*step)(uint32_t &value, uint32_t count)) { step(who, PRACTISE); }
 static uint32_t name_of_fighter(uint32_t who) { return GLOBAL(uint32_t, 0x004F11D8u + 4 * who); }
+static uint32_t name_of_arena(uint32_t arena) { return GLOBAL(uint32_t, 0x004F11A0u + 4 * arena); }
 #endif
 PORT(004a2f70) { next_fighter(practice_1, one_back); }
 PORT(004a2f90) { next_fighter(practice_2, one_back); }
@@ -119,8 +123,14 @@ PORT(004a3010) { one_on(practice_level, LEVELS); }
 PORT(004a3030) { one_on(opponent_does, OPPONENTS); }
 PORT(004a3050) { one_back(opponent_does, OPPONENTS); }
 PORT(004a3070) { shows_buttons ^= 1; }
-PORT(004a3080) { one_back(practice_arena, (uint32_t)arenas_open()); }
-PORT(004a30a0) { one_on(practice_arena, (uint32_t)arenas_open()); }
+PORT(004a3080) {
+    if (more_arenas()) practice_arena = (uint32_t)arena_beside((int32_t)practice_arena, -1);
+    else one_back(practice_arena, THE_SKULL);
+}
+PORT(004a30a0) {
+    if (more_arenas()) practice_arena = (uint32_t)arena_beside((int32_t)practice_arena, 1);
+    else one_on(practice_arena, THE_SKULL);
+}
 
 /* ---- the lines of such a menu ------------------------------------------------------------------------------------------------------ */
 
@@ -218,7 +228,7 @@ static void practice_says(int row) {
     case 2: words_from(0x004F2320u, name_of_fighter(practice_2), 0); break;
     case 3: words_from(0x004F2310u, name_of(0x004F1220u, practice_level), 0); break;
     case 4: words_from(0x004F2304u, name_of(0x004F1240u, opponent_does), 0); break;
-    case 5: words_from(0x004F22F4u, name_of(0x004F11A0u, practice_arena), 0); break;
+    case 5: words_from(0x004F22F4u, name_of_arena(practice_arena), 0); break;
     case 6: words_from(0x004F22E0u, name_of(OFF_OR_ON, (uint32_t)shows_buttons), 0); break;
     }
 }
@@ -377,6 +387,7 @@ PORT(004a33d0) {
 #ifdef OMK4_APART
         must_be_there(practice_1);
         must_be_there(practice_2);
+        must_be_open(practice_arena);
 #endif
         settings_begin(PRACTICE_MENU, PRACTICE_LINES, ~0u);
         row_now = BEGINS;

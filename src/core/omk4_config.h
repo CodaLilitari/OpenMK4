@@ -103,11 +103,14 @@ typedef struct Omk4PlayConfig {
     bool     light_sourcing;
     bool     wide_screen;     /* Enhanced shows what is beside the 1998 picture, if the window has room for it */
     bool     arcade_effects;  /* what the arcade's board showed, and the PC version does not */
-    bool     skull;           /* The Skull can be chosen like any other arena */
+    bool     lost_arenas;     /* The Skull, the cliff and hell can be chosen like any other arena */
     bool     gold_graphics;   /* fighters, weapons and arenas as in Mortal Kombat Gold, the Dreamcast game, */
     bool     gold_fighters;   /* and the fighters that only that game has, */
+    bool     gold_arenas;     /* and its four arenas, */
     char     gold_disc[OMK4_MAX_PATH]; /* whose disc is there: a .chd or .gdi image, or a folder with its files */
     bool     cyborg_oil;      /* the cyborgs among those fighters bleed oil */
+    bool     prototype_graphics; /* arenas as in a prototype for the Dreamcast, */
+    char     prototype[OMK4_MAX_PATH]; /* whose program is there, or a folder with it */
 } Omk4PlayConfig;
 
 typedef struct Omk4Config {

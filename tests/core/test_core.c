@@ -291,14 +291,17 @@ static void test_tga_config_cdmusic_synthetic(void)
     Omk4Config c1, c2;
     omk4_config_set_defaults(&c1);
     const Omk4PlayConfig usual = c1.play;
-    CHECK(usual.original && !usual.arcade_effects && !usual.skull && !usual.gold_graphics && !usual.gold_fighters && !usual.gold_disc[0],
+    CHECK(usual.original && !usual.arcade_effects && !usual.lost_arenas && !usual.gold_graphics && !usual.gold_fighters && !usual.gold_arenas && !usual.gold_disc[0] &&
+          !usual.prototype_graphics && !usual.prototype[0],
           "cfg: nothing new unless somebody asks for it");
     Omk4PlayConfig *play = &c1.play;
     bool *switches[] = {&play->original, &play->versus_screen, &play->blood, &play->easy_fatalities, &play->light_sourcing, &play->wide_screen,
-                        &play->arcade_effects, &play->skull, &play->gold_graphics, &play->gold_fighters, &play->cyborg_oil};
+                        &play->arcade_effects, &play->lost_arenas, &play->gold_graphics, &play->gold_fighters, &play->gold_arenas,
+                        &play->cyborg_oil, &play->prototype_graphics};
     for (size_t i = 0; i < sizeof switches / sizeof *switches; i++) *switches[i] = !*switches[i];
     play->continues = 7u;
     snprintf(play->gold_disc, sizeof(play->gold_disc), "/tmp/my disc.gdi");
+    snprintf(play->prototype, sizeof(play->prototype), "/tmp/my prototype/MK4S4FL.elf");
     c1.video.mode = OMK4_VIDEO_CLASSIC_4_3;
     c1.video.width = 2560u;
     c1.video.height = 1440u;
@@ -338,10 +341,13 @@ static void test_tga_config_cdmusic_synthetic(void)
     CHECK(c2.net.input_delay == 3u && c2.net.max_rollback == 10u, "cfg net");
     CHECK(c2.play.original != usual.original && c2.play.versus_screen != usual.versus_screen && c2.play.blood != usual.blood &&
           c2.play.easy_fatalities != usual.easy_fatalities && c2.play.light_sourcing != usual.light_sourcing &&
-          c2.play.wide_screen != usual.wide_screen && c2.play.arcade_effects != usual.arcade_effects && c2.play.skull != usual.skull &&
-          c2.play.gold_graphics != usual.gold_graphics && c2.play.gold_fighters != usual.gold_fighters && c2.play.cyborg_oil != usual.cyborg_oil,
+          c2.play.wide_screen != usual.wide_screen && c2.play.arcade_effects != usual.arcade_effects && c2.play.lost_arenas != usual.lost_arenas &&
+          c2.play.gold_graphics != usual.gold_graphics && c2.play.gold_fighters != usual.gold_fighters &&
+          c2.play.gold_arenas != usual.gold_arenas && c2.play.cyborg_oil != usual.cyborg_oil &&
+          c2.play.prototype_graphics != usual.prototype_graphics,
           "cfg switches of the 1998 game");
-    CHECK(c2.play.continues == 7u && strcmp(c2.play.gold_disc, "/tmp/my disc.gdi") == 0, "cfg of the 1998 game");
+    CHECK(c2.play.continues == 7u && strcmp(c2.play.gold_disc, "/tmp/my disc.gdi") == 0 &&
+          strcmp(c2.play.prototype, "/tmp/my prototype/MK4S4FL.elf") == 0, "cfg of the 1998 game");
 
     /* Synthetic CUE/BIN Red Book PCM streaming + loop test */
     char cd_dir[512];

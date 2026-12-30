@@ -108,7 +108,7 @@ def build_lab(program, folder):
 
 
 def build_alone(program, folder):
-    sources = [ROOT / "tools" / "port" / "alone" / "alone.c", ROOT / "src" / "core" / "omk4_fsys.c", *sorted(PORT.glob("*.cpp"))]
+    sources = [ROOT / "tools" / "port" / "alone" / "alone.c", *(ROOT / "src" / "core" / f"omk4_{name}.c" for name in ("fsys", "lost")), *sorted(PORT.glob("*.cpp"))]
     return build(sources, program, folder, APART_C_FLAGS, APART_CXX_FLAGS, [])
 
 

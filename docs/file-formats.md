@@ -355,6 +355,30 @@ x goes to the right, y down and z away. One unit is one of the game's. With the 
 
 **A flat picture** (kind `0x80`) has a rectangle instead of strips, and may have several, each with a page of its own: portraits, flames, letters. It is drawn in the order of the game's lists, not by its distance. Besides the four ways above there is `3`: what is behind it gets darker, the more so the brighter the picture is. The shadows on the screen before a match are made that way.
 
+## The Dreamcast prototype's models
+
+For the [finer arenas](dreamcast-graphics.md#finer-arenas-from-a-prototype). The files are the player's own: `MK4S4FL.elf` (7,281,681 bytes, SHA-256 `4f142d83…fe66b15`) and 112 models in `GEOFL`. [`omk4_proto.c`](../src/core/omk4_proto.c) reads them. Checked with all of them.
+
+They are still built like the PC version's: one `.GEO` file for each, with the meshes first and the textures behind them, and nearly always the same meshes under the same numbers. What was a whole number is a float now. Every distance counts from the place where it stands.
+
+```text
++0x00  "0.1v", then two u32: where the textures are, counted from 0x04, and how long the file is
++0x0C  16 bytes for each mesh:
+         u16  kind: 0x80 is a flat picture
+         u16  how many triangles
+         i32  to its corners, i32 to its strips, i32 to its faces
+       A strip: u16 how (1: the first triangle goes the other way round, 0x100: added to what is behind it),
+         i16 how many triangles after the first. Below 0: that was the last one
+       A corner, 24 bytes: place (x, y, z) and normal (z, x, y), all of them floats
+       A face, 28 bytes: u32 its page (and 0x100: black is a hole. Otherwise it is a colour), and u, v for each corner, 0 to 1
+```
+
+**Textures**: how many (u32), and for each its width and height (u16), how many bytes (u32), and its texels, packed as in the PC version: 5 bits for a colour, and if the uppermost bit is set, a byte follows that says how often the texel comes. All are 256 by 256, up to 19 in a file. Some files end a byte early.
+
+**A flat picture** has its width, height and place in 16 bits, 256 to a unit, as in the PC version. Where the PC version has its place on the page there is the distance to four floats: u, v, how wide and how high. Fire, smoke and blood have 1.4 to 3.3 times as many texels as the PC version's. OpenMK4 doesn't show them yet.
+
+**The lists of parts** are the PC version's, too, 28 bytes for each part, with floats for the ball around it and its place. They lie from `0x8CE5C000` to `0x8CE84000` in the Dreamcast's memory. The program's symbols are gone, but it has kept the information for a debugger (DWARF 1), with the names of 4,487 routines and 8,952 variables.
+
 ## Mortal Kombat Gold's sounds
 
 A bank is a `.KAT` file. It begins with how many sounds there are, and 44 bytes for each follow: `+0x04` where it is, `+0x08` how many bytes, `+0x0C` samples a second, `+0x14` the kind (4). Each is ADPCM as the Dreamcast's sound chip has it, two samples to a byte. Which number a sound of a bank has in the game stands in lists in `1ST_READ.BIN`. There are 25 banks: one for all fights, one for the menus, and one for each character. The numbers are the PC version's, five times the number in the name of its file; from 7,100 on they are the new fighters'.

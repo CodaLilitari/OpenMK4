@@ -48,7 +48,7 @@ The routines for the organs, the steam and the lanterns come from OpenMKGold's p
 ## What was checked
 
 - **Off means off.** With the switch off, the [comparison with the original](port.md#how-it-is-checked) finds no difference: 508,470 calls to 4,176 routines and 2,160 moves with the new code in place, and both recorded fights.
-- **On, for hours.** `alone --random SEED --with arcade --with skull` pressed anything at all for a million frames, four and a half hours of play, without a crash.
+- **On, for hours.** `alone --random SEED --with arcade --with lost` pressed anything at all for a million frames, four and a half hours of play, without a crash.
 - **Beside the arcade.** We have pictures of the arcade version's Prison and of an explosion there, from MAME. The flash has the same colours in the same order, and the steam and the lanterns look alike. The beams add 91, 90, 61, 67 and 77 (of 255) to the wall behind them, measured on five lines from top to bottom, and ours 86, 82, 76, 70 and 66.
 - `python3 -B tools/port test` covers the switch without the game.
 

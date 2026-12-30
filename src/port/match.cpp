@@ -15,14 +15,14 @@ struct looks { uint32_t of[2]; };
 
 void arena_next(void) {
     int32_t next = the_arena + 1;
-    the_arena = next >= arenas_open() ? 0 : next;
+    the_arena = more_arenas() ? arena_beside(the_arena, 1) : next >= THE_SKULL ? 0 : next;
     R0 = (uint32_t)the_arena;
 }
 PORT(00422070) { arena_next(); }
 
 /* Its music. */
 void arena_music(void) {
-    R0 = (uint32_t)the_arena;
+    R0 = arena_listed((uint32_t)the_arena);
     AR0 = R0 + REF(0x004DDD18u);
     R2 = *VIEW(uint32_t, AR0);
     R0 = game_phase;

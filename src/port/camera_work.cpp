@@ -5,6 +5,7 @@
  */
 #include "camera.h"
 #include "effects.h"
+#include "extras.h"
 #include "scenes.h"
 
 enum { ARROW = REF(0x004EA8F8u) };                       /* a model that is never shown: an object to look at */
@@ -336,7 +337,7 @@ PORT(00430420) {
     SELF->id = R0 = 18;
     camera_reset();
     eye_height();
-    R0 = (uint32_t)the_arena;
+    R0 = arena_listed((uint32_t)the_arena);
     AR1 = R0 + REF(0x004E1A30u);
     AR1 = *VIEW(uint32_t, AR1);
     stack_push(0x004304A0u);
@@ -944,7 +945,7 @@ static void film(void) {
     arrow->angles.y = 4.712389_f;
     arrow->position = vector{0.0_f, -1.7_f, 0.0_f};
     process_start_as_this(0x0041A7D0u);
-    AR5 = REF(0x004D5B88u) + (ref)the_arena;       /* how many curves there are */
+    AR5 = REF(0x004D5B88u) + arena_listed((uint32_t)the_arena);       /* how many curves there are */
     R0 = *VIEW(uint32_t, AR5);
     random_below(R0);
     AR5 = REF(0x00540C68u) + R0;

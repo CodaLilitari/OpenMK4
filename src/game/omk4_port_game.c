@@ -9,6 +9,8 @@
 #include "omk4_gold.h"
 #include "omk4_gold_film.h"
 #include "omk4_gold_ours.h"
+#include "omk4_lost.h"
+#include "omk4_proto.h"
 #include "port/engine.h"
 #include "port/extras.h"
 
@@ -17,7 +19,7 @@
 #include <string.h>
 
 enum { TICKS = 60, SOUND_FILES = 2200, VOICES = 32, MOST_CORNERS = 3000 * 6, MENU_CORNERS = 400 * 6, MOST_LINES = 24, LINE_LENGTH = 48 };
-enum { GOLD_FILES = 140, MOST_PIECES = 1400 };
+enum { GOLD_FILES = 160, MOST_PIECES = 1400 };
 enum { SCREEN_W = 640, SCREEN_H = 480 };
 enum { FILM_W = 320, FILM_H = 240 };
 _Static_assert(FILM_W == OMK4_ECM_VIDEO_WIDTH && FILM_H == OMK4_ECM_VIDEO_HEIGHT, "a film of the 1998 game");
@@ -71,9 +73,12 @@ struct Omk4PortGame {
     Omk4GoldDisc    *gold_disc;
     char             gold_path[OMK4_MAX_PATH]; /* where that is, or where there is none */
     const char      *gold_why;                 /* a sentence, if there is none */
-    bool             gold_for_fighters;        /* it was asked for because of them, and not of the graphics */
+    int              gold_for;                 /* the line of the menu that asked for it */
     GoldModel        gold[GOLD_FILES];
     bool             gold_bank_tried[OMK4_GOLD_BANKS + 1]; /* the last one is that of omk4_gold_ours.h */
+    Omk4Proto       *proto;                    /* and the same for the prototype */
+    char             proto_path[OMK4_MAX_PATH];
+    const char      *proto_why;
     Omk4ScreenPiece  piece[MOST_PIECES];
     uint32_t         pieces;
 };
@@ -130,13 +135,7 @@ static void music_goes_on(Omk4PortGame *g)
 
 /* ---- files and films -------------------------------------------------------------------------------------------------------- */
 
-static uint8_t *on_file(void *user, const char *name, size_t *bytes)
-{
-    const Omk4PortGame *g = user;
-    uint8_t *data = NULL;
-    *bytes = 0;
-    return omk4_fsys_read_path(g->parts.fsys, name, &data, bytes) == OMK4_OK ? data : NULL;
-}
+static uint8_t *on_file(void *user, const char *name, size_t *bytes) { return omk4_lost_file(((const Omk4PortGame *)user)->parts.fsys, name, bytes); }
 
 static bool somebody_presses(const Omk4PortGame *g)
 {
@@ -147,14 +146,21 @@ static bool somebody_presses(const Omk4PortGame *g)
 
 /* ---- the Dreamcast game's models --------------------------------------------------------------------------------------------- */
 
-static void gold_forget(Omk4PortGame *g)
+/* A file whose name begins with a star is the prototype's, and all others are on the disc. */
+static bool is_protos(const char *name) { return name && *name == '*'; }
+static void models_forget(Omk4PortGame *g, bool protos)
 {
-    for (int i = 0; i < GOLD_FILES; i++) {
+    for (uint32_t i = 0; i < GOLD_FILES; i++) {
+        if (is_protos(omk4_port_gold_file(i)) != protos) continue;
         omk4_renderer_screen_model_free(g->parts.renderer, g->gold[i].shown);
         free(g->gold[i].mesh);
         free(g->gold[i].run);
+        memset(&g->gold[i], 0, sizeof g->gold[i]);
     }
-    memset(g->gold, 0, sizeof g->gold);
+}
+static void gold_forget(Omk4PortGame *g)
+{
+    models_forget(g, false);
     memset(g->gold_bank_tried, 0, sizeof g->gold_bank_tried);
     omk4_port_gold(NULL, 0);
     omk4_gold_close(g->gold_disc);
@@ -170,12 +176,12 @@ static bool on_gold(void *user, uint32_t file)
 {
     Omk4PortGame *g = user;
     const char *name = omk4_port_gold_file(file);
-    if (!g->gold_disc || !name || file >= GOLD_FILES) return false;
+    if (!name || file >= GOLD_FILES || !(is_protos(name) ? g->proto != NULL : g->gold_disc != NULL)) return false;
     GoldModel *to = &g->gold[file];
     if (to->tried) return to->shown != NULL;
     to->tried = true;
     Omk4GoldModel m;
-    if (!omk4_gold_ours_read(g->gold_disc, name, &m)) return false;
+    if (!(is_protos(name) ? omk4_proto_model_read(g->proto, name + 1, &m) : omk4_gold_ours_read(g->gold_disc, name, &m))) return false;
     _Static_assert(sizeof(Omk4GoldCorner) == sizeof(Omk4ScreenCorner), "the disc's corners are the renderer's");
     to->shown = omk4_renderer_screen_model(g->parts.renderer, (const Omk4ScreenCorner *)m.corner, m.corners, m.index, m.indices);
     if (to->shown) {
@@ -210,8 +216,9 @@ static void on_gold_bank(void *user, uint32_t bank)
 /* The disc that the settings name is opened as soon as its graphics are wanted. */
 static void gold_open(Omk4PortGame *g)
 {
-    const char *path = g->parts.cfg->play.gold_disc;
-    if (!(g->parts.cfg->play.gold_graphics || g->parts.cfg->play.gold_fighters) || !strcmp(path, g->gold_path)) return;
+    const Omk4PlayConfig *play = &g->parts.cfg->play;
+    const char *path = play->gold_disc;
+    if (!(play->gold_graphics || play->gold_fighters || play->gold_arenas) || !strcmp(path, g->gold_path)) return;
     gold_forget(g);
     snprintf(g->gold_path, sizeof g->gold_path, "%s", path);
     g->gold_disc = omk4_gold_open(path, &g->gold_why);
@@ -226,13 +233,13 @@ bool omk4_port_game_is_gold(const char *path)
     omk4_gold_close(disc);
     return disc != NULL;
 }
+static bool *gold_switch(Omk4PortGame *g, int item);
 bool omk4_port_game_gold(Omk4PortGame *g, const char *path)
 {
     if (!g || !path) return false;
-    Omk4PlayConfig *play = &g->parts.cfg->play;
-    snprintf(play->gold_disc, sizeof play->gold_disc, "%s", path);
-    bool *wanted = g->gold_for_fighters ? &play->gold_fighters : &play->gold_graphics;
-    g->gold_for_fighters = false;
+    snprintf(g->parts.cfg->play.gold_disc, sizeof g->parts.cfg->play.gold_disc, "%s", path);
+    bool *wanted = gold_switch(g, g->gold_for);
+    g->gold_for = 0;
     *wanted = true;
     g->gold_path[0] = 0;
     gold_open(g);
@@ -240,6 +247,46 @@ bool omk4_port_game_gold(Omk4PortGame *g, const char *path)
     omk4_port_game_settings(g);
     g->parts.wishes(g->parts.user, OMK4_WISH_SETTINGS);
     return g->gold_disc != NULL;
+}
+
+/* The prototype, in the same way. */
+static void proto_forget(Omk4PortGame *g)
+{
+    models_forget(g, true);
+    omk4_port_prototype(NULL, 0);
+    omk4_proto_close(g->proto);
+    g->proto = NULL;
+}
+static void proto_open(Omk4PortGame *g)
+{
+    const Omk4PlayConfig *play = &g->parts.cfg->play;
+    if (!play->prototype_graphics || !strcmp(play->prototype, g->proto_path)) return;
+    proto_forget(g);
+    snprintf(g->proto_path, sizeof g->proto_path, "%s", play->prototype);
+    g->proto = omk4_proto_open(play->prototype, &g->proto_why);
+    if (!g->proto) return;
+    size_t bytes;
+    const uint8_t *lists = omk4_proto_lists(g->proto, &bytes);
+    omk4_port_prototype(lists, bytes);
+}
+bool omk4_port_game_is_prototype(const char *path)
+{
+    Omk4Proto *proto = omk4_proto_open(path, NULL);
+    omk4_proto_close(proto);
+    return proto != NULL;
+}
+bool omk4_port_game_prototype(Omk4PortGame *g, const char *path)
+{
+    if (!g || !path) return false;
+    Omk4PlayConfig *play = &g->parts.cfg->play;
+    snprintf(play->prototype, sizeof play->prototype, "%s", path);
+    play->prototype_graphics = true;
+    g->proto_path[0] = 0;
+    proto_open(g);
+    if (!g->proto) play->prototype_graphics = false;
+    omk4_port_game_settings(g);
+    g->parts.wishes(g->parts.user, OMK4_WISH_SETTINGS);
+    return g->proto != NULL;
 }
 
 /* A picture of a film, for so many frames. False: it is over now, because somebody has ended it or leaves. */
@@ -323,8 +370,14 @@ static void on_pause(void *user) { menu_opens(user, MENU_PAUSED); }
 enum { /* items */
     TEXT, GO_ON, MOVES, AGAIN, QUIT, OPTIONS, CONTROLS_1, CONTROLS_2, GRAPHICS, SOUND, PLAY, ADDED, FILES, LEAVE, BACK,
     LOOK, LIGHTING, WIDE_SCREEN, FULL_SCREEN, MORE_GRAPHICS, SOUND_VOLUME, MUSIC_VOLUME, SOUND_ON, CONTINUES, DIFFICULTY, ROUNDS, VERSUS, BLOOD, FATALITIES,
-    ARCADE, SKULL, GOLD, FIGHTERS, CYBORGS, GOLD_DISC, DEFAULT_KEYS, FIRST_KEY
+    ARCADE, LOST, GOLD, FIGHTERS, CYBORGS, GOLD_ARENAS, PROTOTYPE, GOLD_DISC, DEFAULT_KEYS, FIRST_KEY
 };
+/* What needs the Dreamcast disc. If nobody has said what for, it is the graphics. */
+static bool *gold_switch(Omk4PortGame *g, int item)
+{
+    Omk4PlayConfig *play = &g->parts.cfg->play;
+    return item == FIGHTERS ? &play->gold_fighters : item == GOLD_ARENAS ? &play->gold_arenas : &play->gold_graphics;
+}
 static const char *on_off(bool on) { return on ? "ON" : "OFF"; }
 
 #if defined(__GNUC__)
@@ -389,22 +442,37 @@ static void controls_lines(Omk4PortGame *g, int player)
     add(g, BACK, "GO BACK");
 }
 
-/* What there is to say about the Dreamcast disc, in lines that fit. */
-static void gold_lines(Omk4PortGame *g)
+/* What there is to say about the line that is chosen, in lines that fit. There are always as many, so that the menu keeps its size. */
+static void explain(Omk4PortGame *g, int item)
 {
-    const bool later = omk4_port_is_paused() && g->parts.cfg->play.gold_fighters != omk4_port_roster();
-    const char *words = g->gold_disc ? later ? "GOLD'S FIGHTERS COME AND GO IN THE MAIN MENU, NOT IN A MATCH."
-                                             : "GRAPHICS AND FIGHTERS COME FROM YOUR DISC OF MORTAL KOMBAT GOLD. "
-                                               "SMOKE, CYBER SUB-ZERO AND THE MEAT COSTUME ARE OUR OWN."
-                        : g->gold_path[0] && g->gold_why ? g->gold_why
-                        : "FOR THE LAST TWO CHOOSE YOUR OWN COPY OF MORTAL KOMBAT GOLD (US), A .CHD OR .GDI IMAGE.";
-    enum { WIDEST = 34 };
-    while (*words) {
+    enum { WIDEST = 34, LINES = 5 };
+    const Omk4PlayConfig *play = &g->parts.cfg->play;
+    const bool needs_disc = item == GOLD || item == FIGHTERS || item == GOLD_ARENAS || item == GOLD_DISC;
+    const char *words = "";
+    if (needs_disc && !g->gold_disc)
+        words = g->gold_path[0] && g->gold_why ? g->gold_why : "CHOOSE YOUR OWN COPY OF MORTAL KOMBAT GOLD (US), A .CHD OR .GDI IMAGE.";
+    else if (item == PROTOTYPE && !g->proto && g->proto_path[0] && g->proto_why) words = g->proto_why;
+    else if (item == FIGHTERS && omk4_port_is_paused() && play->gold_fighters != omk4_port_roster())
+        words = "THEY COME AND GO IN THE MAIN MENU, NOT IN A MATCH.";
+    else switch (item) {
+    case ARCADE: words = "THE ARCADE MACHINE SHOWED MORE. SOME OF IT FLASHES BRIGHTLY."; break;
+    case LOST: words = "THE SKULL, THE CLIFF AND HELL ARE IN THE GAME'S FILES, BUT IN 1998 NOBODY COULD GO THERE."; break;
+    case GOLD: words = "FIGHTERS, WEAPONS AND ARENAS LOOK AS THEY DO ON YOUR DISC OF MORTAL KOMBAT GOLD."; break;
+    case FIGHTERS: words = "SIX COME FROM YOUR DISC OF MORTAL KOMBAT GOLD. SMOKE, CYBER SUB-ZERO AND THE MEAT COSTUME ARE OUR OWN."; break;
+    case CYBORGS: words = "WHAT CYRAX, SEKTOR, SMOKE AND CYBER SUB-ZERO BLEED."; break;
+    case GOLD_ARENAS: words = "THE CHURCH, NETHEREALM, THE SOUL CHAMBER AND THE LADDER, FROM YOUR DISC OF MORTAL KOMBAT GOLD."; break;
+    case PROTOTYPE: words = "FINER ARENAS, FROM YOUR COPY OF A PROTOTYPE OF THIS GAME FOR THE DREAMCAST (OCTOBER 1998). ITS PROGRAM IS MK4S4FL.ELF."; break;
+    case GOLD_DISC: words = "MORTAL KOMBAT GOLD (US), A .CHD OR .GDI IMAGE. YOU CAN CHOOSE ANOTHER ONE."; break;
+    default: break;
+    }
+    for (int i = 0; i < LINES; i++) {
         char line[WIDEST + 1];
         int length = (int)strlen(words);
         if (length > WIDEST) for (length = WIDEST; length > 1 && words[length] != ' '; length--) {}
-        for (int i = 0; i < length; i++) line[i] = (char)(words[i] >= 'a' && words[i] <= 'z' ? words[i] - 32 : words[i]);
-        line[length] = 0;
+        const int before = (WIDEST - length) / 2;
+        memset(line, ' ', WIDEST);
+        for (int at = 0; at < length; at++) line[before + at] = (char)(words[at] >= 'a' && words[at] <= 'z' ? words[at] - 32 : words[at]);
+        line[WIDEST] = 0;
         add(g, TEXT, "%s", line);
         words += length;
         while (*words == ' ') words++;
@@ -483,19 +551,15 @@ static void menu_lines(Omk4PortGame *g)
         add(g, TEXT, "NEW IN OPENMK4");
         add(g, TEXT, "%s", "");
         add(g, ARCADE, "ARCADE EFFECTS     : %-3s", on_off(cfg->play.arcade_effects));
-        add(g, SKULL, "THE SKULL          : %-3s", on_off(cfg->play.skull));
+        add(g, LOST, "LOST ARENAS        : %-3s", on_off(cfg->play.lost_arenas));
         add(g, GOLD, "DREAMCAST GRAPHICS : %-3s", on_off(cfg->play.gold_graphics && g->gold_disc));
         add(g, FIGHTERS, "GOLD'S FIGHTERS    : %-3s", on_off(cfg->play.gold_fighters && g->gold_disc));
         if (cfg->play.gold_fighters && g->gold_disc) add(g, CYBORGS, "CYBORG BLOOD       : %-3s", cfg->play.cyborg_oil ? "OIL" : "RED");
+        add(g, GOLD_ARENAS, "GOLD'S ARENAS      : %-3s", on_off(cfg->play.gold_arenas && g->gold_disc));
+        add(g, PROTOTYPE, "PROTOTYPE ARENAS   : %-3s", on_off(cfg->play.prototype_graphics && g->proto));
         add(g, GOLD_DISC, "DREAMCAST DISC...");
         add(g, TEXT, "%s", "");
-        add(g, TEXT, "THE ARCADE MACHINE SHOWED MORE.");
-        add(g, TEXT, "SOME OF IT FLASHES BRIGHTLY.");
-        add(g, TEXT, "%s", "");
-        add(g, TEXT, "THE SKULL IS AN ARENA THAT");
-        add(g, TEXT, "WAS LEFT OUT IN 1998.");
-        add(g, TEXT, "%s", "");
-        gold_lines(g);
+        explain(g, g->selected >= 0 && g->selected < g->lines ? g->line[g->selected].item : TEXT);
         add(g, TEXT, "%s", "");
         add(g, BACK, "GO BACK");
         break;
@@ -534,23 +598,24 @@ static void item_does(Omk4PortGame *g, int item, int by)
     case LIGHTING: cfg->play.light_sourcing = !cfg->play.light_sourcing; break;
     case WIDE_SCREEN: cfg->play.wide_screen = !cfg->play.wide_screen; break;
     case ARCADE: cfg->play.arcade_effects = !cfg->play.arcade_effects; break;
-    case SKULL: cfg->play.skull = !cfg->play.skull; break;
+    case LOST: cfg->play.lost_arenas = !cfg->play.lost_arenas; break;
     case CYBORGS: cfg->play.cyborg_oil = !cfg->play.cyborg_oil; break;
-    case GOLD:
-        cfg->play.gold_graphics = !(cfg->play.gold_graphics && g->gold_disc);
+    case GOLD: case FIGHTERS: case GOLD_ARENAS: {
+        bool *wanted = gold_switch(g, item);
+        *wanted = !(*wanted && g->gold_disc);
         gold_open(g);
-        if (!cfg->play.gold_graphics || g->gold_disc) break;
-        cfg->play.gold_graphics = false;
-        g->gold_for_fighters = false;
+        if (!*wanted || g->gold_disc) break;
+        *wanted = false;
+        g->gold_for = item;
         g->parts.wishes(g->parts.user, OMK4_WISH_GOLD);
         return;
-    case FIGHTERS:
-        cfg->play.gold_fighters = !(cfg->play.gold_fighters && g->gold_disc);
-        gold_open(g);
-        if (!cfg->play.gold_fighters || g->gold_disc) break;
-        cfg->play.gold_fighters = false;
-        g->gold_for_fighters = true;
-        g->parts.wishes(g->parts.user, OMK4_WISH_GOLD);
+    }
+    case PROTOTYPE:
+        cfg->play.prototype_graphics = !(cfg->play.prototype_graphics && g->proto);
+        proto_open(g);
+        if (!cfg->play.prototype_graphics || g->proto) break;
+        cfg->play.prototype_graphics = false;
+        g->parts.wishes(g->parts.user, OMK4_WISH_PROTOTYPE);
         return;
     case SOUND_ON: cfg->audio.muted = !cfg->audio.muted; break;
     case SOUND_VOLUME: cfg->audio.sfx_volume = volume(cfg->audio.sfx_volume, by); break;
@@ -583,7 +648,7 @@ static void item_does(Omk4PortGame *g, int item, int by)
         case MORE_GRAPHICS: g->parts.wishes(g->parts.user, OMK4_WISH_GRAPHICS); return;
         case FILES: g->parts.wishes(g->parts.user, OMK4_WISH_FILES); return;
         case GOLD_DISC:
-            g->gold_for_fighters = false;
+            g->gold_for = 0;
             g->parts.wishes(g->parts.user, OMK4_WISH_GOLD);
             return;
         case LEAVE: g->parts.wishes(g->parts.user, OMK4_WISH_LEAVE); return;
@@ -886,11 +951,14 @@ void omk4_port_game_settings(Omk4PortGame *g)
                           cfg->play.blood, cfg->play.light_sourcing, cfg->play.easy_fatalities};
     omk4_port_set(&s);
     extras.arcade = cfg->play.arcade_effects;
-    extras.skull = cfg->play.skull;
+    extras.lost_arenas = cfg->play.lost_arenas;
     gold_open(g);
     extras.gold = cfg->play.gold_graphics && g->gold_disc;
     extras.roster = cfg->play.gold_fighters && g->gold_disc;
+    extras.gold_arenas = cfg->play.gold_arenas && g->gold_disc;
     extras.red_blood = !cfg->play.cyborg_oil;
+    proto_open(g);
+    extras.prototype = cfg->play.prototype_graphics && g->proto;
 }
 
 Omk4PortGame *omk4_port_game_create(const Omk4PortGameParts *parts)
@@ -918,6 +986,7 @@ void omk4_port_game_destroy(Omk4PortGame *g)
         omk4_audio_music_stop(g->parts.audio);
     }
     gold_forget(g);
+    proto_forget(g);
     free(g->film_pixels);
     free(g);
 }

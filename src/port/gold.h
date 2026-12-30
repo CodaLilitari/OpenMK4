@@ -29,6 +29,11 @@ float gold_nearer(uint32_t file);                  /* a mesh from this file has 
 Omk4PortPiece *gold_piece(struct gold_mesh mesh);
 
 struct gold_place { float turn[9], place[3]; };    /* as the camera sees it, in the game's units */
+bool gold_is_there(void);                          /* a disc, whatever it is wanted for */
+bool gold_has_file(uint32_t file);                 /* it can be shown. The first time it is read, which takes a moment */
+/* gold_arenas.cpp: where the lists of their parts are, Gold's program or a piece of the prototype's (omk4_proto.h), or null; and a frame has gone by. */
+void gold_arenas_program(const uint8_t *program, size_t bytes), gold_arenas_prototype(const uint8_t *lists, size_t bytes), gold_arenas_tick(void);
+bool gold_arena_light(uint32_t arena, float light[8]);                                   /* of one that only Gold has: words 7 to 14 of its record */
 void gold_arena_begins(uint32_t arena);            /* the PC version has put this one up */
 bool gold_has_arena(void);
 void gold_arena(const struct gold_place *from, float light, float wheel);              /* where its first part hangs, and how far the Prison's wheel has turned */

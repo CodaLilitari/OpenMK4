@@ -6,7 +6,7 @@ OpenMK4 is developed by Andrei Kiralv with AI collaborators, credited by name:
   Red (Claude, by Anthropic): game plan, prior-art survey, repository setup and
   documentation; the port of the game's own code (src/port/), the lab that
   compares it with MK4.EXE (tools/port/), and its place in the engine; the
-  arcade effects, The Skull, the Dreamcast graphics and Gold's fighters as
+  arcade effects, more arenas, the Dreamcast graphics and Gold's fighters as
   options
   Muse Code (muse-wonder-full-1.0, by Meta): Phase 0 survey (CD and GOG
   hashes, data/known-files.json, docs/binary-notes.md, tools/mk4_inspect.py);
@@ -66,6 +66,12 @@ Research that guides this project:
   mkg_meat_art.h, mkg_robot_speech.h, mkg_fork.h, mkg_harpoon.h,
   mkg_freeze_bomb.h and mkg_launcher.h there, and what bleeds oil from
   mkg_cyber_effects.h.
+
+  A prototype of Mortal Kombat 4 for the Dreamcast, of 13 October 1998
+  (Eurocom and Midway, never sold). The debugging information in its program
+  names the scenes that docs/more-arenas.md is about. Nothing of its code or
+  data is included. VincentNL and Ermaccer described it first, at
+  sega-dreamcast-info.com.
 
 Third-party code in this repository, with its licences beside it:
 

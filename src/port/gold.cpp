@@ -1,8 +1,6 @@
-/* Which of Mortal Kombat Gold's meshes stand for the PC version's, and how its arenas are put together (gold.h).
+/* Which of Mortal Kombat Gold's meshes stand for the PC version's (gold.h). Its arenas are in gold_arenas.cpp.
  *
- * The pairs were found by comparing the two games' lists of parts: the same bone, at the same place, with a mesh of the same size. The
- * arenas are read from Gold's program, which has the same kind of lists as MK4.EXE. All addresses 0x8C...... are of 1ST_READ.BIN of the
- * US version 1.006.
+ * The pairs were found by comparing the two games' lists of parts: the same bone, at the same place, with a mesh of the same size.
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
@@ -18,12 +16,17 @@
 /* ---- pairs ----------------------------------------------------------------------------------------------------------- */
 
 enum file : uint8_t {
-    WEAPONS, SHARED, SHARED_2, SHARED_3, LAIR, WELL, ELDER, TOMB, WIND, SNAKE, SHAOLIN, FOREST, PRISON, ICE_PIT, FIRST_TWIN,
+    WEAPONS, SHARED, SHARED_2, SHARED_3, SPIKES_AND_MASKS, SKULLS, FIRST_ARENA, FIRST_TWIN = FIRST_ARENA + 26,
     SAME_NAME = 254, NOTHING = 255
 };
-static const char *const own_names[FIRST_TWIN] = {
-    "WEAPON_G", "SHARED_G", "SHARE2_G", "SHARE3_G", "LAIR_GEO", "WELL_GEO", "ELDER_GE", "TOMB_GEO", "WIND_GEO", "SNAKE_GE", "SHAOLIN_", "FOREST_G",
-    "PRISON_G", "ICE_PIT_"};
+static const char *const own_names[] = {
+    "WEAPON_G", "SHARED_G", "SHARE2_G", "SHARE3_G", "MK4FONT1", "MK4FONT3",
+    /* the arenas: Gold's, and with a star the prototype's (omk4_proto.h) */
+    "LAIR_GEO", "WELL_GEO", "ELDER_GE", "TOMB_GEO", "WIND_GEO", "SNAKE_GE", "SHAOLIN_", "FOREST_G", "PRISON_G", "ICE_PIT_", "CHURCH_G", "NREALM_G",
+    "CAVE_GEO", "NIGHTS_G",
+    "*LAIR_GEO", "*WELL_GEO", "*ELDER_GE", "*TOMB_GEO", "*WIND_GEO", "*SNAKE_GE", "*SHAOLIN_", "*FOREST_G", "*PRISON_G", "*ICE_PIT_", "*SKULL_GE",
+    "*HELL_GEO"};
+static_assert(sizeof own_names / sizeof *own_names == FIRST_TWIN);
 
 /* The PC version's meshes `first` to `last` are Gold's from `to` on. ALL_ONE: they are all this one. */
 struct run { uint8_t first, last, file, to; };
@@ -46,12 +49,18 @@ static const struct run zero_a[] = {{0, 12, SAME_NAME, 0}, {13, 13, NOTHING, 0},
 static const struct run shared[] = {
     {0, 16, SHARED_3, 15},                                                               /* blood, organs */
     {17, 20, WEAPONS, 87},                                                               /* Scorpion's spear and its rope */
+    {21, 41, SHARED, 0},                                                                 /* Raiden's light when he goes elsewhere */
     {42, 57, SHARED, 21}, {58, 72, SHARED_3, 0},                                         /* fireballs, the ice clone */
     {73, 82, SHARED, 37},                                                                /* a splinter of ice, more fireballs */
+    {84, 95, SHARED, 48},                                                                /* the wind that lifts somebody */
     {96, 112, WEAPONS, 17}, {113, 123, WEAPONS, ALL_ONE | 34}, {124, 126, WEAPONS, 35}, {127, 128, WEAPONS, 41}};
 static const struct run shared_2[] = {
-    {1, 2, WEAPONS, 15}, {3, 3, WEAPONS, 46}, {11, 26, SHARED_3, 34},                    /* two weapons, a staff, one without his skin */
-    {27, 27, WEAPONS, 91}, {32, 33, SHARED_3, 32}, {34, 34, WEAPONS, 43}, {41, 56, SHARED_2, 2}};
+    {0, 0, SPIKES_AND_MASKS, 0}, {1, 2, WEAPONS, 15}, {3, 3, WEAPONS, 46},               /* spikes, two weapons, a staff */
+    {4, 7, SKULLS, 0}, {8, 10, SPIKES_AND_MASKS, 1}, {11, 26, SHARED_3, 34},             /* two skulls with their jaws, three masks, one without his skin */
+    {27, 27, WEAPONS, 91}, {28, 29, SHARED_2, 0},                                        /* what Cage leaves behind him. In his other colour it is only here */
+    {32, 33, SHARED_3, 32}, {34, 34, WEAPONS, 43}, {41, 56, SHARED_2, 2}};
+static const struct run necks[] = {{0, 13, WEAPONS, 0}};                                  /* whose heads are off */
+static const struct run eaten[] = {{0, 0, SHARED_3, 37}};                                 /* a head without its skin */
 
 static const struct twin {
     const char *name;                              /* on the PC, and for SAME_NAME on the disc, too */
@@ -80,7 +89,7 @@ static const struct twin {
     {"GO_GEO", ALL_THE_SAME, NO_MORE},
     /* what finishing moves need: a heart, bones, a scorpion, a dragon */
     {"JA_FAT_G", ALL_THE_SAME, NO_MORE}, {"NF_FAT_G", ALL_THE_SAME, NO_MORE}, {"SC_FAT2_", ALL_THE_SAME, NO_MORE}, {"LK_FAT_G", ALL_THE_SAME, NO_MORE},
-    {"SHARED_G", RUNS(shared), NO_MORE}, {"SHARE2_G", RUNS(shared_2), NO_MORE},
+    {"SHARED_G", RUNS(shared), NO_MORE}, {"SHARE2_G", RUNS(shared_2), NO_MORE}, {"COM_FAT_", RUNS(necks), NO_MORE}, {"RP_FAT_G", RUNS(eaten), NO_MORE},
 #undef RUNS
 #undef ALL_THE_SAME
 #undef NO_MORE
@@ -129,8 +138,7 @@ bool gold_has_plates(uint32_t file) {
     return false;
 }
 
-static const uint8_t *program;                     /* 1ST_READ.BIN, or null */
-static size_t program_bytes;
+static bool there_is_a_disc;
 static int8_t there[FILES];                        /* 1: the engine has it. -1: it does not. 0: nobody has asked yet */
 static uint8_t known[MODEL_NUMBERS][4];            /* 1 more than the twin of each of a record's files, NO_TWIN, or 0: nobody has looked yet */
 enum { NO_TWIN = 255 };
@@ -138,11 +146,17 @@ static bool is_there(uint32_t file) {
     if (!there[file]) there[file] = host_has_gold(file) ? 1 : -1;
     return there[file] > 0;
 }
+bool gold_has_file(uint32_t file) { return file < FILES && is_there(file); }
+bool gold_is_there(void) { return there_is_a_disc; }
 void omk4_port_gold(const uint8_t *bytes, size_t count) {
-    program = bytes;
-    program_bytes = bytes ? count : 0;
+    there_is_a_disc = bytes != nullptr;
     memset(there, 0, sizeof there);
-    roster_program(program, program_bytes);
+    gold_arenas_program(bytes, bytes ? count : 0);
+    roster_program(bytes, bytes ? count : 0);
+}
+void omk4_port_prototype(const uint8_t *lists, size_t bytes) {
+    memset(there, 0, sizeof there);
+    gold_arenas_prototype(lists, lists ? bytes : 0);
 }
 
 static const struct twin *twin_of(uint32_t record) {
@@ -157,6 +171,8 @@ static const struct twin *twin_of(uint32_t record) {
     }
     return twin == NO_TWIN ? nullptr : &twins[twin - 1];
 }
+/* Its meshes are in others of Gold's files, which need not have one with this name. */
+static bool is_spread(const struct twin *t) { return t->runs && t->runs->file != SAME_NAME; }
 static int run_look(const struct twin *t, const struct run *runs, uint32_t count, uint32_t number, struct gold_mesh *found) {
     for (uint32_t i = 0; i < count; i++) {
         const struct run &r = runs[i];
@@ -169,9 +185,9 @@ static int run_look(const struct twin *t, const struct run *runs, uint32_t count
     return 0;
 }
 int gold_twins(uint32_t record, uint32_t number, struct gold_mesh found[GOLD_AT_ONCE]) {
-    if (!extras.gold || !program || !record) return 0;
+    if (!extras.gold || !there_is_a_disc || !record) return 0;
     const struct twin *t = twin_of(record);
-    if (!t || !is_there((uint32_t)(FIRST_TWIN + (t - twins)))) return 0;
+    if (!t || (!is_spread(t) && !is_there((uint32_t)(FIRST_TWIN + (t - twins))))) return 0;
     if (!t->runs) {
         found[0] = {(uint16_t)(FIRST_TWIN + (t - twins)), (uint16_t)number};
         return 1;
@@ -192,11 +208,11 @@ void gold_file_comes(uint32_t record) {
         if (file < FILES) is_there(file);
         return;
     }
-    if (!extras.gold || !program) return;
+    if (!extras.gold || !there_is_a_disc) return;
     const struct twin *t = twin_of(record);
     if (!t) return;
-    is_there((uint32_t)(FIRST_TWIN + (t - twins)));
-    if (t->runs == shared) for (uint32_t file = WEAPONS; file <= SHARED_3; file++) is_there(file);
+    if (is_spread(t)) for (uint32_t i = 0; i < t->count; i++) is_there(t->runs[i].file);
+    else is_there((uint32_t)(FIRST_TWIN + (t - twins)));
 }
 
 /* ---- pieces -------------------------------------------------------------------------------------------------------------- */
@@ -204,7 +220,6 @@ void gold_file_comes(uint32_t record) {
 enum { MOST_PIECES = 600 };
 static Omk4PortPiece pieces[MOST_PIECES];
 static int32_t piece_count;
-static uint32_t ticks;                             /* since the arena is there */
 static int32_t made_after[MOST_PIECES];
 int32_t gold_made_after(int32_t piece) { return made_after[piece]; }
 Omk4PortPiece *gold_piece(struct gold_mesh mesh) {
@@ -225,136 +240,6 @@ void gold_frame(bool drawn, bool paused) {
         piece_count = 0;
         no_rope_yet();
     }
-    if (!paused) ticks++;
-}
-
-/* ---- arenas ------------------------------------------------------------------------------------------------------------------ */
-
-/* The arcade's board counted in words, and so does Gold where it has room for 24 bits only. */
-enum : uint32_t { BASE = 0x8C010000, ARENAS = 0x8C31B828, RADII = 0x8C3161AC };
-static uint32_t word(uint32_t address) {
-    uint32_t at = address - BASE, value = 0;
-    if (at < program_bytes && program_bytes - at >= 4) memcpy(&value, program + at, 4);
-    return value;
-}
-static float real(uint32_t address) {
-    uint32_t bits = word(address);
-    float value;
-    memcpy(&value, &bits, 4);
-    return value;
-}
-static uint32_t of_words(uint32_t words) { return 0x8C000000u | (words << 2 & 0xFFFFFFu); }
-static uint32_t in_24_bits(uint32_t step) { return 0x8C000000u | (step & 0xFFFFFFu); }
-
-/* An arena's record has 16 words, as in arenas.cpp. A piece has 8, one more than on the PC, and the number of its mesh is the seventh. */
-enum { ARENA_BYTES = 64, ITS_MODEL = 12, ITS_ANGLES = 16, ITS_SCRIPTS = 20, PIECE_BYTES = 32, PIECE_BALL = 8, PIECE_PLACE = 12, PIECE_MESH = 24 };
-enum { NOTHING_BELOW = 8, LAST_ONE = 16, NOT_DRAWN = 4, ANYWHERE = 0x80, TURNS_ALONE = 0x1000 };       /* a piece's flags */
-struct arena_walk {
-    uint32_t piece, angles, scripts;               /* the next ones */
-    uint16_t file;
-    float light, larger, sky, wheel;               /* the last two: how far part 1 has turned, about y and about z */
-    int depth;
-};
-
-/* About z first, then x, then y. */
-static void turn_from(float *m, float x, float y, float z) {
-    float sx = sinf(-x), cx = cosf(-x), sy = sinf(-y), cy = cosf(-y), sz = sinf(-z), cz = cosf(-z);
-    const float all[9] = {cy * cz + sy * sx * sz, sy * sx * cz - cy * sz, sy * cx, cx * sz, cx * cz, -sx, sx * cy * sz - sy * cz, sy * sz + sx * cy * cz, cy * cx};
-    memcpy(m, all, sizeof all);
-}
-static void turn_product(const float *a, const float *b, float *out) {
-    float all[9];
-    for (int row = 0; row < 3; row++)
-        for (int column = 0; column < 3; column++) all[3 * row + column] = a[3 * row] * b[column] + a[3 * row + 1] * b[3 + column] + a[3 * row + 2] * b[6 + column];
-    memcpy(out, all, sizeof all);
-}
-/* The mesh a part shows now. A script has a word for each step: the piece to take the mesh from, and in the seven bits above that how
- * many frames it lasts. A 0 is the end, and then it begins again. */
-static uint32_t mesh_now(uint32_t scripts, uint32_t number, uint32_t mesh) {
-    enum { MOST_STEPS = 64 };
-    uint32_t entry, script = 0, all = 0;
-    for (int i = 0; i < MOST_STEPS && (entry = word(scripts)) != 0; i++, scripts += 4) if (entry >> 24 == number) script = in_24_bits(entry);
-    if (!script) return mesh;
-    uint32_t step;
-    for (uint32_t i = 0; i < MOST_STEPS && (step = word(script + 4 * i)) != 0; i++) all += step >> 24 & 127;
-    if (!all) return mesh;
-    uint32_t now = ticks % all;
-    for (uint32_t i = 0; i < MOST_STEPS && (step = word(script + 4 * i)) != 0; i++) {
-        if (step & 0xFFFFFF) mesh = word(in_24_bits(step) + PIECE_MESH);
-        if (now < (step >> 24 & 127)) break;
-        now -= step >> 24 & 127;
-    }
-    return mesh;
-}
-/* On the Dreamcast walls can be seen from both sides, and the camera gets behind them. So in a fight Gold leaves out a part if the middle
- * of the ball round it is nearer than six units. That can make a hole, and some walls still get in the way. Here walls are seen from the
- * front only, as in the PC version, and what is too near is a backdrop. Goro's lair is dark all around, so nothing is missing there. What
- * is near would only show sides that nobody was meant to see. */
-static bool too_near(const struct gold_place *here, uint32_t ball) {
-    const float *away = here->turn + 6;
-    float z = here->place[2];
-    if (!ball) return z < 1;
-    z += away[0] * real(ball) + away[1] * real(ball + 4) + away[2] * real(ball + 8);
-    return z < 6;
-}
-/* A part and those below it. False: it was the last one below the same part. */
-static bool part_add(struct arena_walk *w, const struct gold_place *above) {
-    constexpr float WHOLE = 6.2831853f;
-    enum { DEEPEST = 12 };
-    const uint32_t piece = w->piece, head = word(piece), packed = w->angles ? word(w->angles) : 0, number = head >> 20;
-    w->piece += PIECE_BYTES;
-    if (w->angles) w->angles += 4;
-    float x = (float)(packed & 2047) * WHOLE / 2048, y = (float)(packed >> 11 & 2047) * WHOLE / 2048, z = (float)(packed >> 22) * WHOLE / 1024;
-    if (number == 1) {
-        y += w->sky;
-        z += w->wheel;
-    }
-    struct gold_place here;
-    float own[9];
-    turn_from(own, x, y, z);
-    turn_product(above->turn, own, here.turn);
-    for (int row = 0; row < 3; row++) {
-        const float *m = above->turn + 3 * row;
-        here.place[row] = m[0] * real(piece + PIECE_PLACE) + m[1] * real(piece + PIECE_PLACE + 4) + m[2] * real(piece + PIECE_PLACE + 8) + above->place[row];
-    }
-    if (!(head & NOT_DRAWN)) {
-        uint32_t mesh = word(piece + PIECE_MESH);
-        if (number && number < 255) mesh = mesh_now(w->scripts, number, mesh);
-        const bool near = !(head & ANYWHERE) && too_near(&here, word(piece + PIECE_BALL));
-        Omk4PortPiece *p = near && w->file == LAIR ? nullptr : gold_piece({w->file, (uint16_t)mesh});
-        if (p) {
-            for (int i = 0; i < 9; i++) p->turn[i] = 256 * (head & TURNS_ALONE ? own[i] * w->larger : here.turn[i]);
-            for (int i = 0; i < 3; i++) p->place[i] = 256 * here.place[i];
-            p->light = w->light;
-            p->how = near ? OMK4_PORT_FRONTS | OMK4_PORT_BACKDROP : OMK4_PORT_FRONTS;
-        }
-    }
-    if (!(head & NOTHING_BELOW)) {
-        w->depth++;
-        while (w->depth < DEEPEST && part_add(w, &here)) {}
-        w->depth--;
-    }
-    return !(head & LAST_ONE) && head;
-}
-/* In both games' order. */
-static const uint8_t arena_files[] = {LAIR, WELL, ELDER, TOMB, WIND, SNAKE, SHAOLIN, FOREST, PRISON, ICE_PIT};
-static uint32_t arena = sizeof arena_files;
-void gold_arena_begins(uint32_t number) {
-    arena = number;
-    ticks = 0;
-}
-bool gold_has_arena(void) { return extras.gold && program && arena < sizeof arena_files && is_there(arena_files[arena]); }
-void gold_arena(const struct gold_place *from, float light, float wheel) {
-    enum { TOMB_ARENA = 3, WIND_ARENA = 4, PRISON_ARENA = 8, ICE_ARENA = 9 };
-    const uint32_t record = ARENAS + ARENA_BYTES * arena, angles = of_words(word(record + ITS_ANGLES));
-    /* The fighters get as far as seven units from the middle of Gold's Ice Pit, and ten in the PC version's. All others are alike. */
-    const float its_radius = real(RADII + 4 * arena), larger = its_radius > 0 ? (float)GLOBAL(fixed, 0x004DDD48u + 4 * arena).bits / 65536 / its_radius : 1;
-    struct arena_walk w = {of_words(word(record + ITS_MODEL)), word(angles), of_words(word(record + ITS_SCRIPTS)), arena_files[arena], light, larger, 0, 0, 0};
-    if (!word(record + ITS_ANGLES)) w.angles = 0;
-    if (arena == TOMB_ARENA || arena == WIND_ARENA || arena == ICE_ARENA) w.sky = -0.00035f * (float)ticks;
-    if (arena == PRISON_ARENA) w.wheel = wheel;
-    struct gold_place root = *from;
-    for (float &x : root.turn) x *= larger;
-    part_add(&w, &root);
+    if (!paused) gold_arenas_tick();
 }
 #endif

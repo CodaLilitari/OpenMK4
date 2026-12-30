@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "../../../src/core/omk4_fsys.h"
+#include "../../../src/core/omk4_lost.h"
 #include "../../../src/port/engine.h"
 #include "../../../src/port/extras.h"
 
@@ -86,9 +87,7 @@ static uint32_t frame;
 static FILE *heard;
 static uint8_t *file(void *user, const char *name, size_t *bytes) {
     (void)user;
-    uint8_t *data = NULL;
-    *bytes = 0;
-    return omk4_fsys_read_path(&archive, name, &data, bytes) == OMK4_OK ? data : NULL;
+    return omk4_lost_file(&archive, name, bytes);
 }
 static void sound(void *user, uint32_t number, float loud, uint32_t voice) {
     (void)user;
@@ -185,14 +184,14 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--dump")) dump_path = value;
         else if (!strcmp(argv[i], "--poke")) pokes = value;
         else if (!strcmp(argv[i], "--with") && !strcmp(value, "arcade")) extras.arcade = 1;
-        else if (!strcmp(argv[i], "--with") && !strcmp(value, "skull")) extras.skull = 1;
+        else if (!strcmp(argv[i], "--with") && !strcmp(value, "lost")) extras.lost_arenas = 1;
         else if (!strcmp(argv[i], "--watch")) watched = (uint32_t)strtoul(value, NULL, 16);
         else if (!strcmp(argv[i], "--random")) plays_at_random = true, dice_state = (uint32_t)strtoul(value, NULL, 10) * 2654435761u | 1;
         else fail("what is %s?", argv[i]);
         i++;
     }
     if (!game) fail("--game FOLDER [--keys SCRIPT] [--stop FRAME] [--trace FILE] [--heard FILE] [--dump-frame N --dump FILE] [--poke SCRIPT]"
-                    " [--random SEED] [--with arcade] [--with skull]");
+                    " [--random SEED] [--with arcade] [--with lost]");
     char path[1024];
     snprintf(path, sizeof path, "%s/MK4.EXE", game);
     size_t bytes;

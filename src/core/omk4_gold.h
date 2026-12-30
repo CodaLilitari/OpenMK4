@@ -34,6 +34,8 @@ typedef struct Omk4GoldFile {
 bool omk4_gold_file_open(Omk4GoldDisc *disc, const char *name, Omk4GoldFile *file);
 bool omk4_gold_file_read(Omk4GoldDisc *disc, const Omk4GoldFile *file, uint32_t sector, uint8_t to[OMK4_GOLD_SECTOR]);
 void omk4_gold_file_close(Omk4GoldFile *file);
+/* Any file of the player's. `path` is UTF-8. From malloc, or NULL. */
+uint8_t *omk4_file_read_all(const char *path, size_t *bytes);
 /* The program 1ST_READ.BIN, which belongs to the disc. */
 const uint8_t *omk4_gold_program(const Omk4GoldDisc *disc, size_t *bytes);
 
@@ -68,7 +70,7 @@ typedef struct Omk4GoldPage {
     uint8_t *rgba; /* alpha is 0 or 255 */
 } Omk4GoldPage;
 
-enum { OMK4_GOLD_PAGES = 2 };
+enum { OMK4_GOLD_PAGES = 3 };                      /* the disc's have two at most, and those of the prototype (omk4_proto.h) three */
 typedef struct Omk4GoldModel {
     uint32_t        meshes, runs, corners, indices, pages;
     Omk4GoldMesh   *mesh;

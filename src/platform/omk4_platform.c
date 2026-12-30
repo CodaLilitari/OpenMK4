@@ -665,6 +665,11 @@ static const SDL_DialogFileFilter k_gold_disc_filters[] = {
     { "All Files",                         "*"       }
 };
 
+static const SDL_DialogFileFilter k_prototype_filters[] = {
+    { "Mortal Kombat 4 prototype (MK4S4FL.elf)", "elf" },
+    { "All Files",                               "*"   }
+};
+
 bool omk4_platform_show_folder_dialog(Omk4Platform *p,
                                       const char *default_location) {
     if (!p || !p->window) {
@@ -742,6 +747,13 @@ bool omk4_platform_show_gold_dialog(Omk4Platform *p,
                                     const char *default_location) {
     return show_file_dialog(p, k_gold_disc_filters,
                             (int)(sizeof(k_gold_disc_filters) / sizeof(k_gold_disc_filters[0])),
+                            default_location);
+}
+
+bool omk4_platform_show_prototype_dialog(Omk4Platform *p,
+                                         const char *default_location) {
+    return show_file_dialog(p, k_prototype_filters,
+                            (int)(sizeof(k_prototype_filters) / sizeof(k_prototype_filters[0])),
                             default_location);
 }
 

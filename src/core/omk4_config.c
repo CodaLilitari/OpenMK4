@@ -156,9 +156,11 @@ void omk4_config_set_defaults(Omk4Config *cfg)
     cfg->play.light_sourcing = true;
     cfg->play.wide_screen = true;
     cfg->play.arcade_effects = false;
-    cfg->play.skull = false;
+    cfg->play.lost_arenas = false;
     cfg->play.gold_graphics = false;
     cfg->play.gold_fighters = false;
+    cfg->play.gold_arenas = false;
+    cfg->play.prototype_graphics = false;
     cfg->play.cyborg_oil = true; /* there are none without them */
 }
 
@@ -255,16 +257,22 @@ Omk4Result omk4_config_load(Omk4Config *cfg, const char *path)
                 play->wide_screen = parse_bool(val);
             } else if (strcmp(key, "arcade_effects") == 0) {
                 play->arcade_effects = parse_bool(val);
-            } else if (strcmp(key, "skull") == 0) {
-                play->skull = parse_bool(val);
+            } else if (strcmp(key, "lost_arenas") == 0 || strcmp(key, "skull") == 0) { /* its old name, from when it was only one */
+                play->lost_arenas = parse_bool(val);
             } else if (strcmp(key, "gold_graphics") == 0) {
                 play->gold_graphics = parse_bool(val);
             } else if (strcmp(key, "gold_fighters") == 0) {
                 play->gold_fighters = parse_bool(val);
+            } else if (strcmp(key, "gold_arenas") == 0) {
+                play->gold_arenas = parse_bool(val);
             } else if (strcmp(key, "cyborg_oil") == 0) {
                 play->cyborg_oil = parse_bool(val);
             } else if (strcmp(key, "gold_disc") == 0) {
                 copy_str(play->gold_disc, sizeof(play->gold_disc), val);
+            } else if (strcmp(key, "prototype_graphics") == 0) {
+                play->prototype_graphics = parse_bool(val);
+            } else if (strcmp(key, "prototype") == 0) {
+                copy_str(play->prototype, sizeof(play->prototype), val);
             }
         } else if (strcmp(section, "video") == 0) {
             if (strcmp(key, "mode") == 0) {
@@ -406,11 +414,14 @@ Omk4Result omk4_config_save(const Omk4Config *cfg, const char *path)
     fprintf(fp, "light_sourcing = %d\n", cfg->play.light_sourcing ? 1 : 0);
     fprintf(fp, "wide_screen = %d\n", cfg->play.wide_screen ? 1 : 0);
     fprintf(fp, "arcade_effects = %d\n", cfg->play.arcade_effects ? 1 : 0);
-    fprintf(fp, "skull = %d\n", cfg->play.skull ? 1 : 0);
+    fprintf(fp, "lost_arenas = %d\n", cfg->play.lost_arenas ? 1 : 0);
     fprintf(fp, "gold_graphics = %d\n", cfg->play.gold_graphics ? 1 : 0);
     fprintf(fp, "gold_fighters = %d\n", cfg->play.gold_fighters ? 1 : 0);
+    fprintf(fp, "gold_arenas = %d\n", cfg->play.gold_arenas ? 1 : 0);
     fprintf(fp, "cyborg_oil = %d\n", cfg->play.cyborg_oil ? 1 : 0);
-    fprintf(fp, "gold_disc = %s\n\n", cfg->play.gold_disc);
+    fprintf(fp, "gold_disc = %s\n", cfg->play.gold_disc);
+    fprintf(fp, "prototype_graphics = %d\n", cfg->play.prototype_graphics ? 1 : 0);
+    fprintf(fp, "prototype = %s\n\n", cfg->play.prototype);
 
     fprintf(fp, "[video]\n");
     fprintf(fp, "mode = %s\n",

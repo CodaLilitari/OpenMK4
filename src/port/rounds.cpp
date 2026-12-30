@@ -4,6 +4,7 @@
  */
 #include "extras.h"
 #include "game.h"
+#include "lost.h"
 #include "roster.h"
 
 #define CONTROLLER_REMOVED 0x004A42B0u             /* a process that looks whether both still have one */
@@ -221,6 +222,9 @@ PORT(00423690) {
     R1 = (uint32_t)the_arena;
     AR0 = R1 + ARENA_RADII;
     F1 = *VIEW(fixed, AR0);
+#ifdef OMK4_APART
+    if (R1 != arena_listed(R1)) F1 = arena_room(R1);
+#endif
     arena_radius = F1;
     edge = F1 = arena_radius * arena_radius;
     port_go_on(0x00429B60u);
@@ -425,7 +429,7 @@ PORT(00422870) { one_more_round(); }
 /* Music for the arena: three pieces in a row after the one that is played during the fight. */
 #define ARENA_MUSIC REF(0x004DDD18u)
 static void piece_of_music(uint32_t which) {
-    R0 = (uint32_t)the_arena;
+    R0 = arena_listed((uint32_t)the_arena);
     AR0 = R0 + ARENA_MUSIC;
     R2 = *VIEW(uint32_t, AR0) + which;
 }
@@ -1051,11 +1055,17 @@ PORT(00420300) { match(); }
 void characters_chosen(void);
 
 /* For each arena 16 words: the models it is made of are the first two. */
-#define ARENAS 0x004E0948u
 void arena_words(void) {                           /* those of arena R0; behind the last one is a -1, and then it is the first */
+#ifdef OMK4_APART
+    if (R0 != arena_listed(R0)) {
+        AR5 = lost_arena(R0);
+        R0 = *VIEW(uint32_t, AR5);
+        return;
+    }
+#endif
     skull_models(R0);
     int32_t at = (int32_t)(R0 << 4);
-    AR5 = REF(ARENAS);
+    AR5 = REF(ARENA_RECORDS);
     for (;;) {
         R0 = VIEW(uint32_t, AR5)[at];
         if (!R0) at += 16;

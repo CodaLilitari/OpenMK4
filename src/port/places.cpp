@@ -3,6 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 (with the project's AI Attribution Addendum)
  */
+#include "extras.h"
 #include "game.h"
 #include "outside.h"
 #include "roster.h"
@@ -53,7 +54,7 @@ void banks_read(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     outside_banks(a, b, c, d);
 }
 /* What belongs to two characters, and to the arena. */
-void characters_read(uint32_t first, uint32_t second) { banks_read(bank_of(first), bank_of(second), (uint32_t)the_arena + 18, 29); }
+void characters_read(uint32_t first, uint32_t second) { banks_read(bank_of(first), bank_of(second), arena_listed((uint32_t)the_arena) + 18, 29); }
 
 /* Both fighters are read again for a finishing move. The routine that does it only works while this byte is set. */
 void fighters_read(void) {

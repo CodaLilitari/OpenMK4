@@ -429,7 +429,7 @@ typedef struct Omk4ScreenCorner {
     float u, v;     /* 0 to 1 */
 } Omk4ScreenCorner;
 typedef struct Omk4ScreenModel Omk4ScreenModel;
-enum { OMK4_SCREEN_MODEL_PAGES = 2 };
+enum { OMK4_SCREEN_MODEL_PAGES = 3 };
 Omk4ScreenModel *omk4_renderer_screen_model(Omk4Renderer           *renderer,
                                             const Omk4ScreenCorner *corners,
                                             uint32_t                corner_count,
